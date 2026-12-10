@@ -117,15 +117,13 @@ def build_html_opinion_report(
                 f"<td class='num'>{z['Lavail']:.1f}</td>"
                 f"<td class='nowrap'>하 {z['phi_Mn_pos']:.1f}<br><span style='color:#b45309;'>상 {z['phi_Mn_neg']:.1f}</span></td>"
                 f"<td class='num'>{z['phi_Vc']:,.1f}</td>"
-                f"{_status_td(z['status'], z['status_level'])}"
                 f"</tr>"
             )
         else:
             zone_rows_html.append(
                 f"<tr style='color:#94a3b8;'>"
                 f"<td style='text-align:left; padding-left:7px;'>{escape(z['name'] or '-')}</td>"
-                f"<td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td>"
-                f"{_status_td('검토제외', 'muted')}"
+                f"<td colspan='8'>검토 제외 구역</td>"
                 f"</tr>"
             )
 
@@ -334,22 +332,21 @@ def build_html_opinion_report(
     </div>
     <table>
       <colgroup>
-        <col style="width:16.5%;">
-        <col style="width:10.8%;">
-        <col style="width:6.8%;">
-        <col style="width:7.2%;">
-        <col style="width:13.5%;">
-        <col style="width:9.2%;">
-        <col style="width:7.8%;">
-        <col style="width:10.2%;">
-        <col style="width:8.2%;">
-        <col style="width:9.8%;">
+        <col style="width:18.5%;">
+        <col style="width:12.5%;">
+        <col style="width:7.5%;">
+        <col style="width:8.0%;">
+        <col style="width:15.0%;">
+        <col style="width:10.0%;">
+        <col style="width:8.5%;">
+        <col style="width:11.0%;">
+        <col style="width:9.0%;">
       </colgroup>
       <thead>
         <tr>
           <th>검토 구역명</th><th>구조형식</th><th>두께 h<br>(mm)</th><th>강도 fck<br>(MPa)</th>
           <th>슬래브 주근<br>(하부 / 상부)</th><th>스팬<br>Ls/Lg(m)</th><th>여유하중<br>Lavail</th>
-          <th>휨강도 φMn<br>(kN·m/m)</th><th>펀칭 φVc<br>(kN)</th><th>강도·배근<br>판정</th>
+          <th>휨강도 φMn<br>(kN·m/m)</th><th>펀칭 φVc<br>(kN)</th>
         </tr>
       </thead>
       <tbody>{''.join(zone_rows_html)}</tbody>

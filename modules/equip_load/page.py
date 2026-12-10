@@ -346,7 +346,6 @@ def render() -> None:
                     "out_lavail": f"{ze['Lavail']:.1f}" if ze["is_active"] else "-",
                     "out_phimn": f"{ze['phi_Mn_pos']:.1f} / {ze['phi_Mn_neg']:.1f}" if ze["is_active"] else "-",
                     "out_phivc": f"{ze['phi_Vc']:,.1f}" if ze["is_active"] else "-",
-                    "out_status": _status_icon_text(ze["status"], ze["status_level"]),
                 })
 
             # 키를 고정(구조 변경 시에만 ver 증가)해야 열 너비·스크롤이 수정 중에도 유지된다.
@@ -357,7 +356,7 @@ def render() -> None:
                 use_container_width=True,
                 hide_index=True,
                 key=f"eq_zone_unified_{st.session_state.eq_zone_ver}",
-                disabled=["out_lavail", "out_phimn", "out_phivc", "out_status"],
+                disabled=["out_lavail", "out_phimn", "out_phivc"],
                 column_config={
                     "_sel": st.column_config.CheckboxColumn("선택", width=40),
                     "name": st.column_config.TextColumn("구역명 ✏️", width=170),
@@ -376,7 +375,6 @@ def render() -> None:
                     "out_lavail": st.column_config.TextColumn("여유 Lavail", width=80),
                     "out_phimn": st.column_config.TextColumn("휨 φMn (하/상)", width=120),
                     "out_phivc": st.column_config.TextColumn("펀칭 φVc", width=80),
-                    "out_status": st.column_config.TextColumn("강도·배근 판정", width=170),
                 },
             )
 
@@ -438,9 +436,15 @@ def render() -> None:
                     else:
                         _commit_zones(rem, reset_widget=True)
             with zb_info:
-                st.caption("💡 `✏️` 표시 열을 더블클릭해 수정하면 같은 줄 우측의 `Lavail`, `φMn`, `φVc`, `판정`이 즉시 재계산됩니다.")
+                st.caption("💡 `✏️` 표시 열을 더블클릭해 수정하면 같은 줄 우측의 `Lavail`, `φMn`, `φVc`가 즉시 재계산됩니다.")
 
             zones_by_name = {z["name"]: z for z in zones_eval if z["name"]}
+            low_fck_zones = [z["name"] for z in zones_eval if z["is_active"] and z["fck"] < cmn["fck_min"]]
+            if low_fck_zones:
+                st.warning(
+                    f"⚠️ **최소 양생강도(fck < {cmn['fck_min']:.1f} MPa) 미달 구역:** {', '.join(low_fck_zones)} — "
+                    "장비 운행 전 최소 양생강도 확보가 필요합니다 (STEP 2에서 강도미달 NG 처리)."
+                )
             warn_rebar = sum(1 for z in zones_eval if z.get("rho_warn"))
             if warn_rebar > 0:
                 st.warning(
