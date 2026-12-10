@@ -52,7 +52,7 @@ def render_equipment_svg(
     lavail = float(zone.get("Lavail", 50.0)) if zone else 50.0
 
     slab_y = 142
-    slab_h = 34 if ztype != "내수압(기초판)" else 46
+    slab_h = 34 if ztype != "기초(내수압포함)" else 46
     slab_x1, slab_x2 = 48, 478
     base_y = 268
 
@@ -64,7 +64,7 @@ def render_equipment_svg(
     y_top_bar = slab_y + 6
     y_bot_bar = slab_y + slab_h - 6
 
-    if ztype == "내수압(기초판)":
+    if ztype == "기초(내수압포함)":
         eq_cx = 263
         # 매트 슬래브 상·하부 전면 복배근 표현
         rebar_svg = (
@@ -83,7 +83,7 @@ def render_equipment_svg(
             + f'지반 직접 지지 (허용지내력 {lavail:.0f} kN/㎡ · 45° 하중분산)</text>'
         )
 
-    elif ztype == "RC라멘(작은보)":
+    elif ztype == "RC라멘":
         n_spans = 3 if (ls > 0 and lg / ls >= 2.6) else 2
         gw, gh = 34, 48
         sw, sh = 28, 32
@@ -247,8 +247,8 @@ def render_equipment_svg(
             )
 
     # 장비 실루엣 + 집중하중 화살표 + 펀칭 콘
-    half_wheel = 34 if ztype == "RC라멘(작은보)" else 46
-    box_w = 114 if ztype == "RC라멘(작은보)" else 142
+    half_wheel = 34 if ztype == "RC라멘" else 46
+    box_w = 114 if ztype == "RC라멘" else 142
     eq_w1_x = eq_cx - half_wheel
     eq_w2_x = eq_cx + half_wheel
     pd_val = res["total_weight_kN"] * im
@@ -306,7 +306,7 @@ def render_equipment_svg(
 
     s1_na = res["stage1_text"].startswith("OK (J/S")
     s1_sub = "J/S 보강으로 보·기둥 하중 하부 직접 전달" if s1_na else f"weq = {res['weq_text']} kN/㎡  vs  여유 Lavail = {lavail:.1f} kN/㎡"
-    is_mat = ztype == "내수압(기초판)"
+    is_mat = ztype == "기초(내수압포함)"
 
     s2_pos_sub = "지반 지지 기초판 (하단 지압강도 검토)" if is_mat else f"+Mu = {res.get('Mu_pos', 0):.1f}  vs  φMn+(하부 {bot_rebar_txt}) = {res.get('phi_Mn_pos', 0):.1f} kN·m/m"
     s2_neg_sub = "지반 지지 기초판 (하단 지압강도 검토)" if is_mat else f"-Mu = {res.get('Mu_neg', 0):.1f}  vs  φMn-(상부 {top_rebar_txt}) = {res.get('phi_Mn_neg', 0):.1f} kN·m/m"

@@ -285,7 +285,7 @@ def render() -> None:
             # STEP 1: 구역 입력 + 단면내력(Lavail, φMn, φVc, 판정) 단일 통합 테이블
             # -----------------------------------------------------------------
             render_section_header(
-                "검토 구역별 슬래브 제원 및 단면내력 (입력 · 결과 통합표)",
+                "검토조건 설정(부재 및 설계하중)",
                 right_badge="✏️ 표시 열 직접 수정 · 즉시 우측 내력 자동 계산",
                 step_label="STEP 1",
             )
@@ -359,7 +359,7 @@ def render() -> None:
                 new_zone_inputs.append({
                     "name": nm,
                     "active": str(rec.get("active") or "O").strip(),
-                    "struct_type": str(rec.get("struct_type") or "RC라멘(작은보)").strip(),
+                    "struct_type": str(rec.get("struct_type") or "RC라멘").strip(),
                     "h_mm": int(round(_num_or_default(rec.get("h_mm"), 180.0))),
                     "fck": _num_or_default(rec.get("fck"), 24.0),
                     "rebar_dia": b_dia,
@@ -381,7 +381,7 @@ def render() -> None:
                     nxt = list(st.session_state.eq_zones_live) + [{
                         "name": f"추가 구역 {len(st.session_state.eq_zones_live) + 1}",
                         "active": "O",
-                        "struct_type": "RC라멘(작은보)",
+                        "struct_type": "RC라멘",
                         "h_mm": 180,
                         "fck": 24.0,
                         "rebar_dia": "D13",
@@ -418,7 +418,7 @@ def render() -> None:
             # -----------------------------------------------------------------
             st.markdown('<div style="height:0.7rem;"></div>', unsafe_allow_html=True)
             render_section_header(
-                "투입 장비 선택 및 3단계 구조검토 (입력 · 판정 일체형 표)",
+                "투입장비 설정(장비 및 적재하중 조건)",
                 right_badge="한 줄에서 장비·구역 수정 및 1·2·3차 판정 즉시 확인",
                 step_label="STEP 2",
             )
@@ -591,7 +591,7 @@ def render() -> None:
             if results:
                 st.markdown('<div style="height:0.65rem;"></div>', unsafe_allow_html=True)
                 render_section_header(
-                    "선택 장비 단면 모식도 · J/S 보강 위치 · 상세 계산근거",
+                    "검토 장비 개요도",
                     right_badge="실시간 SVG 시각화",
                     step_label="STEP 3",
                 )
@@ -957,7 +957,7 @@ def render() -> None:
                 as_v = KS_BAR_AREA_MM2[d_int] * (1000.0 / sp_v)
                 row_d: Dict[str, Any] = {"배근 규격": f"{dia_s}@{sp_v}", "단위폭 철근량 As (mm²/m)": f"{as_v:,.0f}"}
                 for hh in (150, 180, 250):
-                    z_tmp = {"name": "ref", "active": "O", "struct_type": "RC라멘(작은보)", "h_mm": hh, "fck": 24.0, "rebar_dia": dia_s, "rebar_spacing": sp_v, "Ls_m": 4.0, "Lg_m": 8.0, "live_load": 5.0, "D_rem": 0.0}
+                    z_tmp = {"name": "ref", "active": "O", "struct_type": "RC라멘", "h_mm": hh, "fck": 24.0, "rebar_dia": dia_s, "rebar_spacing": sp_v, "Ls_m": 4.0, "Lg_m": 8.0, "live_load": 5.0, "D_rem": 0.0}
                     ev = evaluate_zone(z_tmp, cmn)
                     row_d[f"h={hh}mm φMn (kN·m/m)"] = f"{ev['phi_Mn']:.1f}"
                 ref_rows.append(row_d)

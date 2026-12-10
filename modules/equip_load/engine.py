@@ -20,7 +20,7 @@ KS_BAR_AREA_MM2: Dict[int, float] = {
     25: 506.7,
 }
 
-STRUCT_TYPES = ["내수압(기초판)", "RC라멘(작은보)", "무량판"]
+STRUCT_TYPES = ["기초(내수압포함)", "RC라멘", "무량판"]
 JS_MODES = ["미보강", "보 중앙 J/S", "슬래브 직하부 J/S"]
 REBAR_DIAS = ["D10", "D13", "D16", "D19", "D22", "D25"]
 
@@ -70,7 +70,7 @@ def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
     active_flag = str(zone.get("active", "O")).strip().upper()
     is_active = bool(name) and active_flag == "O"
 
-    ztype = str(zone.get("struct_type", "RC라멘(작은보)")).strip()
+    ztype = str(zone.get("struct_type", "RC라멘")).strip()
     h = float(zone.get("h_mm", 0.0) or 0.0)
     fck = float(zone.get("fck", 0.0) or 0.0)
 
@@ -117,7 +117,7 @@ def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
         }
 
     # 등가 여유하중 Lavail
-    if ztype == "내수압(기초판)":
+    if ztype == "기초(내수압포함)":
         lavail = live_load if live_load > 0 else 50.0
     else:
         lavail = live_load + 0.75 * d_rem
@@ -139,7 +139,7 @@ def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
     # 최소철근비 검토 (하부근·상부근 중 하나라도 ρ < 0.0018 이면 배근간격 확인 경고)
     rho_bot = (as_bot / (1000.0 * h)) if h > 0 else 0.0
     rho_top = (as_top / (1000.0 * h)) if h > 0 else 0.0
-    rho_warn = (ztype != "내수압(기초판)") and (h > 0) and (min(rho_bot, rho_top) < 0.0018)
+    rho_warn = (ztype != "기초(내수압포함)") and (h > 0) and (min(rho_bot, rho_top) < 0.0018)
 
     if fck < fck_min:
         status = "NG (강도미달)"
@@ -333,7 +333,7 @@ def evaluate_equipment_item(
     # ------------------------------------------------------------------
     a_eq = 0.0
     weq: Optional[float] = None
-    if ztype == "내수압(기초판)":
+    if ztype == "기초(내수압포함)":
         a_eq = max((lw_m + 2.0 * h_mm / 1000.0) * (bw_m + 2.0 * h_mm / 1000.0), 0.1)
         weq = round(pd / a_eq, 1)
         weq_text = f"{weq:.1f}"
@@ -348,7 +348,7 @@ def evaluate_equipment_item(
         s1_text = "OK (J/S 하부전달)"
     else:
         a_girder = (lg ** 3) / (2.0 * (lg - min(lw_m, lg) / 2.0))
-        if ztype == "RC라멘(작은보)" and ls > 0:
+        if ztype == "RC라멘" and ls > 0:
             a_eq = min(a_girder, (ls / 0.75) * lg / 2.0)
         else:
             a_eq = a_girder
@@ -365,7 +365,7 @@ def evaluate_equipment_item(
     md_pos = meq_pos = mu_pos = 0.0
     md_neg = meq_neg = mu_neg = 0.0
 
-    if ztype == "내수압(기초판)":
+    if ztype == "기초(내수압포함)":
         pos_ok = neg_ok = s2_ok = True
         ratio_pos = ratio_neg = s2_ratio = 0.0
         s2_pos_text = s2_neg_text = s2_text = "지압검토(하단)"
@@ -431,7 +431,7 @@ def evaluate_equipment_item(
     # ------------------------------------------------------------------
     pw = total_p_kn * (0.45 if category == "지게차" else 0.25)
     vu = round(1.6 * im * pw, 1)
-    if ztype == "내수압(기초판)":
+    if ztype == "기초(내수압포함)":
         s3_ok = True
         s3_ratio = 0.0
         s3_text = "지압검토(하단)"
@@ -468,7 +468,7 @@ def evaluate_equipment_item(
     elif not s1_ok:
         final_status = "NG (보·기둥 초과)"
         final_level = "ng"
-    elif outrigger_mode == "검토" and ztype != "내수압(기초판)":
+    elif outrigger_mode == "검토" and ztype != "기초(내수압포함)":
         final_status = "조건부OK (J/S필수)"
         final_level = "warn"
     else:
@@ -540,7 +540,7 @@ def evaluate_mat_bearing(
     common: Dict[str, Any],
 ) -> Dict[str, Any]:
     """내수압 슬래브(기초판) 아웃리거 지압강도 검토."""
-    active_mats = [z for z in zones_eval if z["is_active"] and z["struct_type"] == "내수압(기초판)"]
+    active_mats = [z for z in zones_eval if z["is_active"] and z["struct_type"] == "기초(내수압포함)"]
     has_active_mat = len(active_mats) > 0
     fck_mat = float(active_mats[0]["fck"]) if active_mats else 24.0
     b_plate = float(common.get("outrigger_plate_mm", 600.0) or 600.0)
@@ -549,7 +549,7 @@ def evaluate_mat_bearing(
     mat_out_loads = [
         r["P_out_kN"]
         for r in results
-        if r["struct_type"] == "내수압(기초판)" and r["outrigger"] == "검토" and r["P_out_kN"] > 0
+        if r["struct_type"] == "기초(내수압포함)" and r["outrigger"] == "검토" and r["P_out_kN"] > 0
     ]
     p_max = max(mat_out_loads) if mat_out_loads else 0.0
     pu = round(p_max * 1.6, 1)
@@ -585,7 +585,7 @@ def default_zones() -> List[Dict[str, Any]]:
         {
             "name": "내수압 슬래브",
             "active": "O",
-            "struct_type": "내수압(기초판)",
+            "struct_type": "기초(내수압포함)",
             "h_mm": 400,
             "fck": 24.0,
             "rebar_dia": "D16",
@@ -600,7 +600,7 @@ def default_zones() -> List[Dict[str, Any]]:
         {
             "name": "주차장 중간층",
             "active": "O",
-            "struct_type": "RC라멘(작은보)",
+            "struct_type": "RC라멘",
             "h_mm": 180,
             "fck": 27.0,
             "rebar_dia": "D13",
@@ -630,7 +630,7 @@ def default_zones() -> List[Dict[str, Any]]:
         {
             "name": "기타 구역",
             "active": "X",
-            "struct_type": "RC라멘(작은보)",
+            "struct_type": "RC라멘",
             "h_mm": 150,
             "fck": 24.0,
             "rebar_dia": "D10",
