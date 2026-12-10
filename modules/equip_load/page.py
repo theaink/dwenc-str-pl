@@ -79,10 +79,45 @@ def _init_state() -> None:
 
 def _commit_zones(new_list: List[Dict[str, Any]], reset_widget: bool = False) -> None:
     """구역 목록 저장. 셀 수정 시에는 표 위젯(열 너비·스크롤·선택)을 그대로 유지하고,
-    행 추가/삭제/복원처럼 구조가 바뀔 때만 reset_widget=True 로 표를 새로 만든다."""
+    행 추가/삭제/복원처럼 구조가 바뀔 때만 reset_widget=True 로 표를 새로 만든다.
+    구역명 변경·삭제·검토제외(X) 시 STEP 2 장비 목록의 구역 참조도 함께 동기화한다."""
+    old_list = st.session_state.get("eq_zones_live", [])
+    rename_map: Dict[str, str] = {}
+    if len(old_list) == len(new_list):
+        for o, n in zip(old_list, new_list):
+            onm = str(o.get("name", "")).strip()
+            nnm = str(n.get("name", "")).strip()
+            if onm and nnm and onm != nnm:
+                rename_map[onm] = nnm
+
+    valid_active = {
+        str(z.get("name", "")).strip()
+        for z in new_list
+        if str(z.get("active", "O")).strip().upper() == "O" and str(z.get("name", "")).strip()
+    }
+
     st.session_state.eq_zones_live = deepcopy(new_list)
     if reset_widget:
         st.session_state.eq_zone_ver += 1
+
+    # STEP 2 장비 케이스의 구역명 자동 동기화 (이름 변경 반영 / 삭제·제외 구역은 미선택 처리)
+    if "eq_cases_live" in st.session_state:
+        cases_changed = False
+        synced_cases = []
+        for c in st.session_state.eq_cases_live:
+            cz = str(c.get("zone", "")).strip()
+            nz = rename_map.get(cz, cz)
+            if nz not in valid_active:
+                nz = ""
+            if nz != cz:
+                cases_changed = True
+                synced_cases.append({**c, "zone": nz})
+            else:
+                synced_cases.append(c)
+        if cases_changed:
+            st.session_state.eq_cases_live = synced_cases
+            st.session_state.eq_case_ver += 1
+
     st.rerun()
 
 
@@ -434,9 +469,10 @@ def render() -> None:
                 "굴착기 · 로더",
                 "덤프 · 기타장비",
             ]
-            active_only_zones = [z["name"] for z in zones_eval if z["is_active"]]
-            all_zone_names = [z["name"] for z in zones_eval] or ["내수압 슬래브"]
-            add_zone_options = active_only_zones if active_only_zones else all_zone_names
+            active_only_zones = list(
+                dict.fromkeys(z["name"] for z in zones_eval if z["is_active"] and z["name"])
+            )
+            active_zone_set = set(active_only_zones)
 
             ca1, ca2, ca3, ca4, ca5 = st.columns([1.25, 2.55, 1.45, 0.85, 0.95])
             with ca1:
@@ -460,12 +496,25 @@ def render() -> None:
                     key="eq_add_model_sel",
                 )
             with ca3:
-                pick_zone = st.selectbox("투입 검토 구역", add_zone_options, index=0, key="eq_add_zone_sel")
+                pick_zone = st.selectbox(
+                    "투입 검토 구역",
+                    active_only_zones,
+                    index=0 if active_only_zones else None,
+                    placeholder="STEP 1 검토 구역 없음",
+                    disabled=(not active_only_zones),
+                    key="eq_add_zone_sel",
+                )
             with ca4:
                 pick_out = st.selectbox("아웃리거", ["미검토", "검토"], index=0, key="eq_add_out_sel")
             with ca5:
                 st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
-                if st.button("➕ 장비 추가", type="primary", use_container_width=True, key="eq_add_btn"):
+                if st.button(
+                    "➕ 장비 추가",
+                    type="primary",
+                    disabled=(not active_only_zones or not pick_zone),
+                    use_container_width=True,
+                    key="eq_add_btn",
+                ):
                     nxt_cases = list(st.session_state.eq_cases_live) + [{
                         "model": pick_model,
                         "zone": pick_zone,
@@ -473,6 +522,9 @@ def render() -> None:
                         "outrigger": pick_out,
                     }]
                     _commit_cases(nxt_cases, reset_widget=True)
+
+            if not active_only_zones:
+                st.info("STEP 1에서 검토 대상(`O`)으로 설정된 구역이 없습니다. STEP 1에 구역을 입력하고 `검토 = O`로 지정하면 선택지가 표시됩니다.")
 
             # 단일 통합 3단계 장비 테이블 구성 (입력열 + 자동판정열 1:1 동일 행 매칭!)
             results = [
@@ -485,8 +537,7 @@ def render() -> None:
             used_models = [c["model"] for c in st.session_state.eq_cases_live if c.get("model")]
             editor_model_opts = list(dict.fromkeys(all_model_names + used_models))
 
-            used_zones = [c["zone"] for c in st.session_state.eq_cases_live if c.get("zone")]
-            editor_zone_opts = list(dict.fromkeys(all_zone_names + used_zones))
+            editor_zone_opts = active_only_zones
 
             c_unified_rows = []
             for idx, (c, r) in enumerate(zip(st.session_state.eq_cases_live, results), start=1):
@@ -502,7 +553,7 @@ def render() -> None:
                     "no": idx,
                     "model": c["model"],
                     "cat_spec": cat_spec_str,
-                    "zone": c["zone"],
+                    "zone": c["zone"] if c["zone"] in active_zone_set else None,
                     "payload_override": float(c["payload_override"]) if c.get("payload_override") is not None else None,
                     "weight_disp": f"{r['total_weight_kN']:.1f} ({r['self_weight_kN']:.1f}+{r['applied_payload_kN']:.1f})",
                     "outrigger": c["outrigger"],
@@ -558,7 +609,10 @@ def render() -> None:
                     elif pv is not None:
                         pv = float(pv)
                     m_val = str(rec.get("model") or st.session_state.eq_cases_live[idx]["model"]).strip()
-                    z_val = str(rec.get("zone") or st.session_state.eq_cases_live[idx]["zone"]).strip()
+                    z_raw = rec.get("zone")
+                    z_val = "" if (z_raw is None or pd.isna(z_raw)) else str(z_raw).strip()
+                    if z_val not in active_zone_set:
+                        z_val = ""
                     o_val = str(rec.get("outrigger") or "미검토").strip()
                     new_case_inputs.append({
                         "model": m_val,
@@ -578,7 +632,11 @@ def render() -> None:
                         _commit_cases(rem_c, reset_widget=True)
                 with cb2:
                     if st.button("🔄 기본 예시 복원", use_container_width=True, key="eq_case_reset_btn"):
-                        _commit_cases(default_equipment_cases(), reset_widget=True)
+                        restored = [
+                            {**c, "zone": c["zone"] if c["zone"] in active_zone_set else ""}
+                            for c in default_equipment_cases()
+                        ]
+                        _commit_cases(restored, reset_widget=True)
                 with cb_info:
                     st.caption("💡 표 안의 **`✏️` 표시 열(장비형식명 · 검토 구역 · 적재조정 · 아웃리거)**을 클릭해 바꾸면 같은 줄의 **1·2·3차 및 최종 판정**이 즉시 갱신됩니다.")
             else:
