@@ -1,0 +1,1360 @@
+"""골조 장비하중 구조검토 — A4 HTML 검토의견서(갑지) & 100% 수식 연동형 엑셀 구조계산서(.xlsx) 생성기.
+
+엑셀 계산서(.xlsx) 구성 (텍스트 하드코딩 없이 전 셀 엑셀 수식 '=' 적용):
+- Sheet 1 [1_구조검토의견서(갑지)] : Sheet 2와 100% 수식 연동되는 A4 세로 공식 갑지
+- Sheet 2 [2_장비하중_구조검토]   : 노란색 입력셀 + 중간 계산과정(d, As+, As-, Aeq, Leff, MD, Meq, Mu, Pw, Vu) 전 단계 수식 노출
+- Sheet 3 [3_케이스별_상세풀이]   : 각 투입 장비별 KDS 적용 산정식(기호식) + 수식 연동 풀이 계산서
+- Sheet 4 [4_장비제원_DB]         : 전체 1,422종(+사용자 추가) 장비 DB 내장 (오프라인에서도 드롭다운 변경 시 즉시 재계산)
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import datetime
+from html import escape
+from typing import Any, Dict, List
+
+import openpyxl
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
+
+from modules.equip_load.db import load_equipment_db
+
+
+def _status_td(text: str, level: str) -> str:
+    """별도 내부 박스(셀 밖 돌출 원인) 없이 td 셀 자체에 배경·색상과 2줄(판정 / 사유) 구조 적용."""
+    cls = {
+        "ok": "st-ok",
+        "warn": "st-warn",
+        "ng": "st-ng",
+        "muted": "st-muted",
+    }.get(level, "st-muted")
+    raw = str(text or "-").strip()
+
+    if "(" in raw and raw.endswith(")"):
+        head, detail = raw.split("(", 1)
+        head = head.strip()
+        detail = detail[:-1].strip()
+        detail = (
+            detail.replace("슬래브 상·하부휨 초과", "상·하부휨 초과")
+            .replace("슬래브 하부휨 초과", "하부휨 초과")
+            .replace("슬래브 상부휨 초과", "상부휨 초과")
+        )
+        inner = (
+            f'<div class="st-head">{escape(head)}</div>'
+            f'<div class="st-sub">{escape(detail)}</div>'
+        )
+    else:
+        inner = f'<div class="st-only">{escape(raw)}</div>'
+
+    return f'<td class="{cls}">{inner}</td>'
+
+
+def _fmt_spec_html(spec_text: str) -> str:
+    """짧은 규격(2.9ton, 0.32ton, 160 m³/h 등)은 1줄 고정, 초장문 단위(160.2㎥/min 등)는 숫자 뒤에서만 줄바꿈."""
+    s = str(spec_text or "-").strip()
+    if len(s) <= 8:
+        return f'<span class="nowrap">{escape(s)}</span>'
+    idx = 0
+    while idx < len(s) and (s[idx].isdigit() or s[idx] in "., "):
+        idx += 1
+    if 0 < idx < len(s):
+        return f'<span class="nowrap">{escape(s[:idx].strip())}</span><wbr><span class="nowrap">{escape(s[idx:].strip())}</span>'
+    return escape(s)
+
+
+def _fmt_cat_html(category: str) -> str:
+    """5자 이하 장비종류(지게차, 고소작업대 등)는 1줄 유지, 복합 장문 종류는 자연스러운 어절 경계 부여."""
+    c = str(category or "-").strip()
+    compound_breaks = {
+        "터널용고소작업차": ("터널용", "고소작업차"),
+        "도로보수트럭": ("도로보수", "트럭"),
+        "노면측정장비": ("노면측정", "장비"),
+        "모터그레이더": ("모터", "그레이더"),
+        "콘.뱃칭플랜": ("콘.", "뱃칭플랜"),
+    }
+    if c in compound_breaks:
+        p1, p2 = compound_breaks[c]
+        return f"{escape(p1)}<wbr>{escape(p2)}"
+    if " " not in c and len(c) <= 5:
+        return f'<span class="nowrap">{escape(c)}</span>'
+    return escape(c)
+
+
+def build_html_opinion_report(
+    project: Dict[str, Any],
+    common: Dict[str, Any],
+    zones_eval: List[Dict[str, Any]],
+    results: List[Dict[str, Any]],
+    mat_eval: Dict[str, Any],
+    svg_html: str = "",
+) -> str:
+    """A4 세로 인쇄 최적화 공식 구조검토의견서(갑지) HTML 생성."""
+    now_str = project.get("review_date") or datetime.now().strftime("%Y-%m-%d")
+    js_str = common["js_mode"]
+    if js_str == "슬래브 직하부 J/S":
+        js_str += f" (간격 {common['js_spacing']:.1f}m)"
+
+    ok_cnt = sum(1 for r in results if r["final_status"].startswith("OK"))
+    cond_cnt = sum(1 for r in results if r["final_status"].startswith("조건부"))
+    ng_cnt = sum(1 for r in results if r["final_status"].startswith("NG"))
+    chk_cnt = sum(1 for r in results if r["final_status"].startswith("확인필요"))
+
+    zone_rows_html = []
+    for z in zones_eval:
+        if z["is_active"]:
+            st_disp = escape(z["struct_type"]).replace("(", "<br>(")
+            zone_rows_html.append(
+                f"<tr>"
+                f"<td style='text-align:left; font-weight:700; padding-left:7px;'>{escape(z['name']).replace('(', '<br>(')}</td>"
+                f"<td>{st_disp}</td>"
+                f"<td class='num'>{z['h_mm']:.0f}</td>"
+                f"<td class='num'>{z['fck']:.1f}</td>"
+                f"<td class='nowrap'>하 {escape(z['rebar_text'])}<br><span style='color:#b45309;'>상 {escape(z.get('top_rebar_text', z['rebar_text']))}</span></td>"
+                f"<td class='num'>{escape(z['span_text'])}</td>"
+                f"<td class='num'>{z['Lavail']:.1f}</td>"
+                f"<td class='nowrap'>하 {z['phi_Mn_pos']:.1f}<br><span style='color:#b45309;'>상 {z['phi_Mn_neg']:.1f}</span></td>"
+                f"<td class='num'>{z['phi_Vc']:,.1f}</td>"
+                f"{_status_td(z['status'], z['status_level'])}"
+                f"</tr>"
+            )
+        else:
+            zone_rows_html.append(
+                f"<tr style='color:#94a3b8;'>"
+                f"<td style='text-align:left; padding-left:7px;'>{escape(z['name'] or '-')}</td>"
+                f"<td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td>"
+                f"{_status_td('검토제외', 'muted')}"
+                f"</tr>"
+            )
+
+    eq_rows_html = []
+    for idx, r in enumerate(results, start=1):
+        s1_lvl = "ok" if r["stage1_ok"] else ("muted" if r["stage1_text"] in ("-", "구역미검토") else "ng")
+        s2_lvl = "muted" if r["stage2_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if r["stage2_ok"] else "ng")
+        s3_lvl = "muted" if r["stage3_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if r["stage3_ok"] else "ng")
+
+        def _fmt_stg(txt: str) -> str:
+            return "지압검토 (하단참조)" if txt == "지압검토(하단)" else txt
+
+        zone_disp = escape(r["zone"]).replace("(", "<br>(")
+        eq_rows_html.append(
+            f"<tr>"
+            f"<td class='num'>{idx}</td>"
+            f"<td style='text-align:left; font-weight:700; padding-left:6px;'>{escape(r['model'])}</td>"
+            f"<td>{_fmt_cat_html(r['category'])}</td>"
+            f"<td style='font-size:9.7px;'>{_fmt_spec_html(r['spec_text'])}</td>"
+            f"<td style='text-align:left; padding-left:6px;'>{zone_disp}</td>"
+            f"<td class='num'>{r['total_weight_kN']:.1f}</td>"
+            f"<td class='num'>{r['P_out_kN']:.1f}</td>"
+            f"<td class='num'>{escape(r['weq_text'])}</td>"
+            f"{_status_td(_fmt_stg(r['stage1_text']), s1_lvl)}"
+            f"{_status_td(_fmt_stg(r['stage2_text']), s2_lvl)}"
+            f"{_status_td(_fmt_stg(r['stage3_text']), s3_lvl)}"
+            f"{_status_td(r['final_status'], r['final_level'])}"
+            f"</tr>"
+        )
+
+    if not mat_eval["has_active_mat"]:
+        mat_comment = "• 내수압 슬래브 검토 제외"
+    elif mat_eval["P_max"] > 0:
+        mat_comment = (
+            f"• 지반 상부 밀착 부재로 하부 지내력 50 kN/㎡ 이상 확보 조건. "
+            f"최대 아웃리거 계수하중 Pu = {mat_eval['Pu']:,.1f} kN (지압판 {mat_eval['B_mm']}×{mat_eval['B_mm']} mm) 기준 "
+            f"요구 지압강도 fck ≥ {mat_eval['fck_req']:.2f} MPa (적용 fck={mat_eval['fck_mat']:.1f} MPa) → <b>{escape(mat_eval['status'])}</b>"
+        )
+    else:
+        mat_comment = (
+            f"• 지반 상부 밀착 부재로 하부 지내력 50 kN/㎡ 이상 확보 조건. "
+            f"아웃리거 전개 없음 (콘크리트 양생강도 {common['fck_min']:.0f} MPa 이상 확보 조건)"
+        )
+
+    if ng_cnt > 0:
+        slab_comment = (
+            "• <b style='color:#dc2626;'>[주의]</b> 일부 장비가 보·기둥 여유하중, 슬래브 실제 휨강도(중앙하부 φMn+ / 단부상부 φMn-), 또는 펀칭전단(φVc) 기준을 초과(NG)합니다. "
+            "해당 장비는 적재하중 감량, 운행경로 조정, 또는 하부 J/S 보강(30t/본, 최하층 기초까지 설치) 후 투입해야 합니다."
+        )
+    else:
+        slab_comment = (
+            "• 검토된 모든 공중 슬래브 투입 장비가 1차(보·기둥 여유하중), 2차(슬래브 상·하부 실제 휨강도 φMn), "
+            "3차(바퀴 펀칭전단 φVc) 기준을 충족합니다. 단, 아웃리거 전개 시 기둥·벽체 직상부 배치 또는 하부 J/S 보강이 필수입니다."
+        )
+
+    chk_badge = f" / [확인필요(미등록): {chk_cnt}건]" if chk_cnt > 0 else ""
+    svg_block = (
+        f'<div class="report-sec keep-together">'
+        f'<div class="sec-title">■ 3. 대표 검토 단면 및 단계별 내력비 모식도</div>'
+        f'<div style="text-align:center; margin:8px 0 4px 0;">{svg_html}</div>'
+        f'</div>'
+        if svg_html
+        else ""
+    )
+    sec2_cls = "report-sec keep-together" if len(results) <= 7 else "report-sec"
+
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>구조검토의견서 - {escape(project.get('site_name', '현장명'))}</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
+<style>
+  @page {{ size: A4 portrait; margin: 14mm 12mm; }}
+  * {{
+    box-sizing: border-box;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }}
+  body {{
+    font-family: 'Pretendard', 'Malgun Gothic', sans-serif;
+    color: #0f172a; background: #eef2f6; margin: 0; padding: 16px;
+    font-size: 10.3px; line-height: 1.5; font-variant-numeric: tabular-nums;
+  }}
+  /* 화면 미리보기 폭 자체를 A4 세로 실측(210mm)과 1:1 일치시켜 인쇄 시 줄바꿈 어긋남 원천 방지 */
+  .sheet {{
+    width: 210mm; max-width: 100%; margin: 0 auto; background: #ffffff;
+    border: 1px solid #cbd5e1; border-radius: 8px; padding: 14mm 12mm;
+    box-shadow: 0 6px 20px rgba(15,23,42,0.06);
+  }}
+  .print-bar {{
+    width: 210mm; max-width: 100%; margin: 0 auto 10px auto; display: flex; justify-content: flex-end; gap: 8px;
+  }}
+  .print-btn {{
+    background: #137fec; color: #fff; border: none; border-radius: 8px;
+    padding: 8px 16px; font-weight: 800; font-size: 12.5px; cursor: pointer;
+  }}
+  .doc-header {{
+    display: flex; justify-content: space-between; align-items: flex-end;
+    border-bottom: 2.5px solid #14233c; padding-bottom: 10px; margin-bottom: 16px;
+  }}
+  .doc-brand {{ font-size: 13.5px; font-weight: 900; color: #137fec; font-style: italic; letter-spacing: -0.04em; }}
+  .doc-title {{ font-size: 22px; font-weight: 900; letter-spacing: 0.26em; color: #14233c; }}
+
+  /* 섹션(1, 2, 3, 4번) 간 1줄 이상의 여유 공간 확보 및 제목 단독 고립(Orphan) 방지 */
+  .report-sec {{
+    margin-top: 26px;
+  }}
+  .keep-together {{
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
+  .sec-title {{
+    font-size: 12.3px; font-weight: 900; color: #14233c;
+    border-left: 4px solid #137fec; padding-left: 9px; margin: 0 0 10px 0;
+    break-after: avoid;
+    page-break-after: avoid;
+  }}
+  .cond-bar {{
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;
+    padding: 7.5px 10px; font-size: 9.8px; font-weight: 700; color: #334155;
+    margin-bottom: 10px; line-height: 1.48;
+    break-after: avoid;
+    page-break-after: avoid;
+  }}
+  .cond-sep {{ color: #cbd5e1; margin: 0 5px; font-weight: 500; }}
+  .nowrap {{ white-space: nowrap; }}
+  .num {{ white-space: nowrap; font-size: 9.8px; }}
+
+  table {{ width: 100%; border-collapse: collapse; margin: 0; table-layout: fixed; }}
+  tr {{ break-inside: avoid; page-break-inside: avoid; }}
+  thead {{ display: table-header-group; }}
+  th, td {{
+    border: 1px solid #cbd5e1; padding: 7px 3.5px; text-align: center; vertical-align: middle;
+    word-break: keep-all; overflow-wrap: break-word; font-size: 9.8px;
+  }}
+  th {{
+    background: #eff6ff; color: #1e293b; font-weight: 800; font-size: 9.5px;
+    line-height: 1.32; padding: 7.5px 2.5px; white-space: nowrap;
+  }}
+
+  .meta-tbl th {{ background: #f1f5f9; font-size: 10px; }}
+  .meta-tbl td {{ text-align: left; padding: 7px 9px; font-weight: 600; font-size: 10.2px; }}
+
+  /* 판정 셀: 셀 밖으로 튀어나가는 내부 박스 제거 → 셀 배경 직접 음영 + 2줄 타이포그래피 */
+  td.st-ok {{ background: #f0fdf4; color: #15803d; padding: 5.5px 2.5px; }}
+  td.st-warn {{ background: #fffbeb; color: #b45309; padding: 5.5px 2.5px; }}
+  td.st-ng {{ background: #fef2f2; color: #dc2626; padding: 5.5px 2.5px; }}
+  td.st-muted {{ background: #f8fafc; color: #64748b; padding: 5.5px 2.5px; }}
+  .st-head {{ font-size: 10.4px; font-weight: 900; line-height: 1.18; letter-spacing: -0.01em; white-space: nowrap; }}
+  .st-sub {{ font-size: 8.5px; font-weight: 700; line-height: 1.24; margin-top: 2px; letter-spacing: -0.02em; white-space: nowrap; }}
+  .st-only {{ font-size: 9.5px; font-weight: 800; line-height: 1.2; white-space: nowrap; }}
+
+  .opinion-box th {{ white-space: normal; line-height: 1.38; }}
+  .opinion-box td {{ text-align: left; padding: 8.5px 11px; line-height: 1.62; font-size: 10.1px; }}
+  .notes {{
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;
+    padding: 11px 14px; font-size: 9.9px; color: #334155; line-height: 1.7;
+    margin-top: 12px;
+  }}
+  @media print {{
+    body {{ background: #fff; padding: 0; }}
+    .print-bar {{ display: none; }}
+    .sheet {{ width: 100%; border: none; box-shadow: none; padding: 0; border-radius: 0; }}
+  }}
+</style>
+</head>
+<body>
+<div class="print-bar">
+  <button class="print-btn" onclick="window.print()">🖨️ A4 세로 인쇄 / PDF 저장</button>
+</div>
+<div class="sheet">
+  <div class="doc-header">
+    <div>
+      <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
+      <div style="font-size:10.3px; color:#64748b; font-weight:600; margin-top:2px;">KDS 41 10 15 · KDS 14 20 20/22 · KCESI 공식 제원 적용</div>
+    </div>
+    <div class="doc-title">구 조 검 토 의 견 서</div>
+  </div>
+
+  <table class="meta-tbl">
+    <colgroup>
+      <col style="width:11%;">
+      <col style="width:33%;">
+      <col style="width:11%;">
+      <col style="width:45%;">
+    </colgroup>
+    <tr>
+      <th>사 업 명</th><td>{escape(project.get('site_name', '(현장명 입력)'))}</td>
+      <th>검 토 일</th><td>{escape(now_str)}</td>
+    </tr>
+    <tr>
+      <th>작 성 자</th><td>{escape(project.get('author', '㈜대우건설 건축기술팀'))}</td>
+      <th>연 락 처</th><td>{escape(project.get('contact', 'T : 02-2288-2788'))}</td>
+    </tr>
+    <tr>
+      <th>검 토 자</th><td>{escape(project.get('reviewer', '㈜대우건설 건축기술팀'))}</td>
+      <th>제    목</th><td><b>{escape(project.get('doc_title', '지하주차장 골조 건설장비 운행 구조안전성 검토'))}</b></td>
+    </tr>
+  </table>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 1. 검토 구역별 슬래브 단면 · 배근 · 여유하중 조건</div>
+    <div class="cond-bar">
+      <span class="nowrap">• 공통 조건: 충격계수 Im = {common['Im']:.2f}</span><span class="cond-sep">|</span><span class="nowrap">J/S 보강 = {escape(js_str)}</span><span class="cond-sep">|</span><span class="nowrap">철근 fy = {common['fy']:.0f} MPa</span><span class="cond-sep">|</span><span class="nowrap">최소강도 ≥ {common['fck_min']:.0f} MPa</span><span class="cond-sep">|</span><span class="nowrap">마감하중 = {common['finish_load']:.1f} kN/㎡</span>
+    </div>
+    <table>
+      <colgroup>
+        <col style="width:16.5%;">
+        <col style="width:10.8%;">
+        <col style="width:6.8%;">
+        <col style="width:7.2%;">
+        <col style="width:13.5%;">
+        <col style="width:9.2%;">
+        <col style="width:7.8%;">
+        <col style="width:10.2%;">
+        <col style="width:8.2%;">
+        <col style="width:9.8%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>검토 구역명</th><th>구조형식</th><th>두께 h<br>(mm)</th><th>강도 fck<br>(MPa)</th>
+          <th>슬래브 주근<br>(하부 / 상부)</th><th>스팬<br>Ls/Lg(m)</th><th>여유하중<br>Lavail</th>
+          <th>휨강도 φMn<br>(kN·m/m)</th><th>펀칭 φVc<br>(kN)</th><th>강도·배근<br>판정</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(zone_rows_html)}</tbody>
+    </table>
+  </div>
+
+  <div class="{sec2_cls}">
+    <div class="sec-title">■ 2. 투입 장비별 3단계 구조검토 결과 (보·기둥 여유 + 슬래브 상·하부 휨 φMn + 바퀴 펀칭 φVc)</div>
+    <table>
+      <colgroup>
+        <col style="width:3.5%;">
+        <col style="width:13.3%;">
+        <col style="width:8.6%;">
+        <col style="width:7.4%;">
+        <col style="width:12.8%;">
+        <col style="width:6.4%;">
+        <col style="width:6.6%;">
+        <col style="width:6.3%;">
+        <col style="width:8.5%;">
+        <col style="width:9.8%;">
+        <col style="width:7.2%;">
+        <col style="width:9.6%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>No</th><th>장비형식명</th><th>종류</th><th>규격</th><th>검토 구역</th>
+          <th>총중량<br>(kN)</th><th>아웃리거<br>(kN)</th><th>1차 weq<br>(kN/㎡)</th>
+          <th>1차 판정<br>(보·기둥)</th><th>2차 판정<br>(상·하부 휨)</th><th>3차 판정<br>(바퀴펀칭)</th><th>최종 판정</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(eq_rows_html)}</tbody>
+    </table>
+  </div>
+
+  {svg_block}
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ {'4' if svg_html else '3'}. 종합 구조검토 의견 및 시공 시 유의사항</div>
+    <table class="opinion-box">
+      <colgroup>
+        <col style="width:17%;">
+        <col style="width:83%;">
+      </colgroup>
+      <tr>
+        <th>종합 판정 요약</th>
+        <td><b>총 {len(results)}건 검토 결과</b> — [운행가능 OK: {ok_cnt}건] &nbsp;/&nbsp; [조건부OK(J/S필수): {cond_cnt}건] &nbsp;/&nbsp; [NG(보강·제한 필요): {ng_cnt}건]{chk_badge}</td>
+      </tr>
+      <tr>
+        <th>내수압 슬래브<br>검토 의견</th>
+        <td>{mat_comment}</td>
+      </tr>
+      <tr>
+        <th>중간층·지붕층<br>검토 의견</th>
+        <td>{slab_comment}</td>
+      </tr>
+    </table>
+
+    <div class="notes">
+      <b>[시공 및 장비 운행 시 필수 유의사항]</b><br>
+      1) <b>콘크리트 강도 확보:</b> 슬래브 설계기준강도 100% (또는 최소 {common['fck_min']:.0f} MPa 이상) 양생 확인 후 장비 진입할 것.<br>
+      2) <b>운행 관리:</b> 충격계수 절감을 위해 시속 5 km 이하 서행 운행(급제동·급선회 금지)하며, 운행 스팬 내 자재 야적 및 장비 2대 이상 동시 진입을 금지할 것.<br>
+      3) <b>아웃리거 보강:</b> 아웃리거 전개 또는 장시간 정차 시 기둥·벽체 직상부에 배치하거나, 각 지점 하부에 J/S(30t/본)를 최하층 기초 상부까지 설치할 것.<br>
+      4) <b>재검토 조건:</b> 장비 모델 변경, 적재중량 증가, 슬래브 배근·두께·잔여하중 변경 시 반드시 본 시스템으로 재검토할 것.
+    </div>
+  </div>
+</div>
+</body>
+</html>"""
+
+
+def _ks_bar_area_excel_expr(dia_cell: str) -> str:
+    """철근 직경 셀('D13' 또는 13)로부터 KS D 3504 공칭단면적(mm²)을 반환하는 엑셀 수식 조각."""
+    d_num = f'VALUE(SUBSTITUTE(UPPER({dia_cell}),"D",""))'
+    return (
+        f"IF({d_num}=10,71.33,"
+        f"IF({d_num}=13,126.7,"
+        f"IF({d_num}=16,198.6,"
+        f"IF({d_num}=19,286.5,"
+        f"IF({d_num}=22,387.1,"
+        f"IF({d_num}=25,506.7,PI()*({d_num}/2)^2))))))"
+    )
+
+
+def build_excel_workbook_bytes(
+    project: Dict[str, Any],
+    common: Dict[str, Any],
+    zones_eval: List[Dict[str, Any]],
+    results: List[Dict[str, Any]],
+    mat_eval: Dict[str, Any],
+) -> bytes:
+    """전 셀 실시간 엑셀 수식('=')으로 작동하는 4시트 엔지니어링 구조계산서(.xlsx) 생성."""
+    ordered_db, _ = load_equipment_db()
+    wb = openpyxl.Workbook()
+
+    # 공통 스타일 정의
+    thin = Side(style="thin", color="CBD5E1")
+    med_navy = Side(style="medium", color="14233C")
+    border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
+    border_top_navy = Border(left=thin, right=thin, top=med_navy, bottom=thin)
+
+    f_title = Font(name="맑은 고딕", size=14, bold=True, color="FFFFFF")
+    f_sub_banner = Font(name="맑은 고딕", size=9, bold=True, color="1E3A8A")
+    f_sec = Font(name="맑은 고딕", size=10.5, bold=True, color="14233C")
+    f_hdr = Font(name="맑은 고딕", size=9, bold=True, color="1E293B")
+    f_hdr_in = Font(name="맑은 고딕", size=9, bold=True, color="78350F")
+    f_val = Font(name="맑은 고딕", size=9, color="0F172A")
+    f_in = Font(name="맑은 고딕", size=9, bold=True, color="0F172A")
+    f_calc = Font(name="맑은 고딕", size=9, color="1E3A8A")
+    f_bold = Font(name="맑은 고딕", size=9, bold=True, color="0F172A")
+    f_formula_txt = Font(name="Consolas", size=8.5, color="334155")
+
+    fill_navy = PatternFill("solid", fgColor="14233C")
+    fill_banner = PatternFill("solid", fgColor="EFF6FF")
+    fill_sec = PatternFill("solid", fgColor="E2E8F0")
+    fill_hdr = PatternFill("solid", fgColor="F1F5F9")
+    fill_hdr_in = PatternFill("solid", fgColor="FEF3C7")
+    fill_input = PatternFill("solid", fgColor="FFFBEB")  # 노란색 입력 셀
+    fill_calc = PatternFill("solid", fgColor="F8FAFC")   # 파란글씨 수식 셀
+    fill_ok = PatternFill("solid", fgColor="DCFCE7")
+    fill_warn = PatternFill("solid", fgColor="FEF3C7")
+    fill_ng = PatternFill("solid", fgColor="FEE2E2")
+    fill_muted = PatternFill("solid", fgColor="F1F5F9")
+
+    font_ok = Font(name="맑은 고딕", size=9, bold=True, color="15803D")
+    font_warn = Font(name="맑은 고딕", size=9, bold=True, color="B45309")
+    font_ng = Font(name="맑은 고딕", size=9, bold=True, color="DC2626")
+
+    al_c = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    al_l = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    al_r = Alignment(horizontal="right", vertical="center", wrap_text=True)
+
+    # 시트 생성 순서: 1_갑지, 2_구조검토(메인엔진), 3_상세풀이, 4_장비제원_DB
+    ws1 = wb.active
+    ws1.title = "1_구조검토의견서(갑지)"
+    ws2 = wb.create_sheet("2_장비하중_구조검토")
+    ws3 = wb.create_sheet("3_케이스별_상세풀이")
+    ws4 = wb.create_sheet("4_장비제원_DB")
+
+    # =========================================================================
+    # SHEET 4: 4_장비제원_DB (전체 1,422종 + 예비 20행 — INDEX/MATCH 원천)
+    # =========================================================================
+    ws4.views.sheetView[0].showGridLines = True
+    ws4.merge_cells("A1:N1")
+    ws4["A1"] = "건설장비 공식 제원 데이터베이스 (대표장비 상단 배치 · KCESI 2023~2025 공식 제원 + 현장 특장차)"
+    ws4["A1"].font = f_title
+    ws4["A1"].fill = fill_navy
+    ws4["A1"].alignment = al_c
+    ws4.row_dimensions[1].height = 28
+
+    db_headers = [
+        "장비형식명", "종류", "세부구분", "제작사", "규격", "단위",
+        "자체중량(kg)", "총중량(kg)", "기계길이(mm)", "기계너비(mm)",
+        "축간거리 Lw(mm)", "윤간너비 Bw(mm)", "출처", "대표지정",
+    ]
+    for ci, h in enumerate(db_headers, start=1):
+        c = ws4.cell(3, ci, h)
+        c.font = f_hdr
+        c.fill = fill_hdr
+        c.alignment = al_c
+        c.border = border_all
+    ws4.row_dimensions[3].height = 24
+
+    db_start_row = 4
+    r_db = db_start_row
+    for item in ordered_db:
+        ws4.append([
+            item.get("model", ""),
+            item.get("category", ""),
+            item.get("sub_category", ""),
+            item.get("maker", ""),
+            float(item.get("spec", 0) or 0),
+            item.get("unit", ""),
+            float(item.get("weight_kg", 0) or 0),
+            float(item.get("gross_kg", 0) or 0),
+            float(item.get("length_mm", 0) or 0),
+            float(item.get("width_mm", 0) or 0),
+            float(item.get("wheelbase_mm", 0) or 0),
+            float(item.get("track_mm", 0) or 0),
+            item.get("source", ""),
+            "O" if item.get("is_rep") else "",
+        ])
+        r_db += 1
+    # 하단 사용자 추가용 예비 노란색 20행
+    for _ in range(20):
+        for ci in range(1, 15):
+            cell = ws4.cell(r_db, ci, "")
+            cell.fill = fill_input
+            cell.border = border_all
+        r_db += 1
+    db_end_row = r_db - 1
+
+    db_widths = [24, 15, 20, 16, 9, 8, 13, 13, 13, 13, 14, 14, 12, 10]
+    for ci, w in enumerate(db_widths, start=1):
+        ws4.column_dimensions[get_column_letter(ci)].width = w
+
+    # =========================================================================
+    # SHEET 2: 2_장비하중_구조검토 (100% 실시간 수식 계산 엔진)
+    # =========================================================================
+    ws2.views.sheetView[0].showGridLines = True
+    # 총 31열 (A ~ AE): 중간 계산 과정 열을 숨기지 않고 모두 수식으로 투명하게 공개!
+    ws2.merge_cells("A1:AA1")
+    ws2["A1"] = "골조 건설장비 운행 구조검토 계산서 (전 단계 KDS 수식 연동 · 노란색 셀 수정 시 자동 재계산)"
+    ws2["A1"].font = f_title
+    ws2["A1"].fill = fill_navy
+    ws2["A1"].alignment = al_c
+    ws2.row_dimensions[1].height = 30
+
+    ws2.merge_cells("A2:AA2")
+    ws2["A2"] = "※ [연노란색 셀]은 입력값이며, [회백색/파란글씨 셀]은 모두 실시간 엑셀 수식(=)입니다. 셀을 클릭하면 적용된 구조역학 산정식과 참조 경로를 즉시 확인할 수 있습니다."
+    ws2["A2"].font = f_sub_banner
+    ws2["A2"].fill = fill_banner
+    ws2["A2"].alignment = al_l
+    ws2.row_dimensions[2].height = 20
+
+    # -------------------------------------------------------------------------
+    # [Section 1] 공통 구조검토 조건 (Row 4~5) — 먼저 상단에 배치해 수식 참조 직관성 확보
+    # -------------------------------------------------------------------------
+    ws2.merge_cells("A4:N4")
+    ws2["A4"] = "■ 1. 공통 구조검토 조건 입력 (노란색 셀 변경 시 하단 모든 단면내력 · 모멘트 · 판정 자동 갱신)"
+    ws2["A4"].font = f_sec
+    ws2.row_dimensions[4].height = 20
+
+    # Row 5 헤더 / Row 6 입력값:
+    # A6: 충격계수 Im | B6: J/S 보강 방식 | C6: J/S 지지간격(m) | D6: 철근 fy(MPa)
+    # E6: 최소강도 fck,min(MPa) | F6: 지압판 B(mm) | G6: 시공완료 마감하중(kN/㎡) | H6:N6 J/S 적용효과 자동설명
+    cmn_headers = [
+        ("A", "충격계수\nIm", True),
+        ("B", "J/S 보강 방식\n(드롭다운)", True),
+        ("C", "J/S 지지간격\nL_js (m)", True),
+        ("D", "철근 항복강도\nfy (MPa)", True),
+        ("E", "최소 양생강도\nfck,min (MPa)", True),
+        ("F", "아웃리거 지압판\nB (mm)", True),
+        ("G", "시공완료 마감하중\nw_fin (kN/㎡)", True),
+    ]
+    for col_let, htxt, _ in cmn_headers:
+        ci = openpyxl.utils.column_index_from_string(col_let)
+        ch = ws2.cell(5, ci, htxt)
+        ch.font = f_hdr_in
+        ch.fill = fill_hdr_in
+        ch.alignment = al_c
+        ch.border = border_all
+    ws2.merge_cells("H5:N5")
+    ws2["H5"] = "선택된 J/S 보강 모드 구조역학 적용 효과 (수식 자동 안내)"
+    ws2["H5"].font = f_hdr
+    ws2["H5"].fill = fill_hdr
+    ws2["H5"].alignment = al_c
+    for ci in range(8, 15):
+        ws2.cell(5, ci).border = border_all
+    ws2.row_dimensions[5].height = 27
+
+    cmn_vals = [
+        ("A6", float(common.get("Im", 1.30)), "0.00"),
+        ("B6", str(common.get("js_mode", "보 중앙 J/S")), "@"),
+        ("C6", float(common.get("js_spacing", 2.0)), '0.0" m"'),
+        ("D6", float(common.get("fy", 500.0)), '0" MPa"'),
+        ("E6", float(common.get("fck_min", 21.0)), '0.0" MPa"'),
+        ("F6", float(common.get("outrigger_plate_mm", 600.0)), '0" mm"'),
+        ("G6", float(common.get("finish_load", 0.0)), '0.0" kN/㎡"'),
+    ]
+    for addr, val, num_fmt in cmn_vals:
+        c = ws2[addr]
+        c.value = val
+        c.font = f_in
+        c.fill = fill_input
+        c.alignment = al_c
+        c.border = border_all
+        c.number_format = num_fmt
+
+    ws2.merge_cells("H6:N6")
+    ws2["H6"] = '=IF(B6="미보강","1차(보·기둥) 원스팬 검토 + 2차(슬래브) 원스팬 Ls 검토",IF(B6="보 중앙 J/S","1차(보·기둥) J/S 하부 직접전달(OK) + 2차(슬래브)는 원스팬 Ls 유지","1차 하부전달(OK) + 2차 유효스팬 Leff = MIN(Ls, "&TEXT(C6,"0.0")&"m) 축소"))'
+    ws2["H6"].font = f_calc
+    ws2["H6"].fill = fill_calc
+    ws2["H6"].alignment = al_c
+    for ci in range(8, 15):
+        ws2.cell(6, ci).border = border_all
+    ws2.row_dimensions[6].height = 23
+
+    dv_js = DataValidation(type="list", formula1='"미보강,보 중앙 J/S,슬래브 직하부 J/S"', allow_blank=False)
+    ws2.add_data_validation(dv_js)
+    dv_js.add("B6")
+
+    # -------------------------------------------------------------------------
+    # [Section 2] 검토 구역별 슬래브 단면 · 상하부 철근량 · 단면내력 산정 (Row 8~)
+    # -------------------------------------------------------------------------
+    z_sec_row = 8
+    ws2.merge_cells(f"A{z_sec_row}:V{z_sec_row}")
+    ws2[f"A{z_sec_row}"] = "■ 2. 검토 구역별 슬래브 제원 입력 및 단면내력(As+, As-, φMn+, φMn-, φVc) 산정 수식"
+    ws2[f"A{z_sec_row}"].font = f_sec
+    ws2.row_dimensions[z_sec_row].height = 20
+
+    z_hdr_row = 9
+    # A~M (13개 입력열) + N~V (9개 중간계산·내력 수식열) = 22열
+    zone_cols = [
+        ("검토 구역명\n(입력)", True),
+        ("검토\n(O/X)", True),
+        ("구조형식\n(드롭다운)", True),
+        ("두께 h\n(mm)", True),
+        ("강도 fck\n(MPa)", True),
+        ("하부직경\n(중앙+M)", True),
+        ("하부간격\n(mm)", True),
+        ("상부직경\n(단부-M)", True),
+        ("상부간격\n(mm)", True),
+        ("단변 Ls\n(m)", True),
+        ("큰보 Lg\n(m)", True),
+        ("활하중 L\n(kN/㎡)", True),
+        ("잔여고정\nDrem", True),
+        # 이하 실시간 엑셀 수식 산출 열
+        ("유효춤 d\n=h-30(mm)", False),
+        ("하부 As+\n(mm²/m)", False),
+        ("상부 As-\n(mm²/m)", False),
+        ("최소철근비\nρ_min", False),
+        ("등가여유 Lavail\n=L+0.75Drem", False),
+        ("하부 휨강도\nφMn+ (kN·m/m)", False),
+        ("상부 휨강도\nφMn- (kN·m/m)", False),
+        ("2방향 펀칭\nφVc (kN)", False),
+        ("강도 · 최소배근\n판정 (ρ≥0.0018)", False),
+    ]
+    for ci, (htxt, is_in) in enumerate(zone_cols, start=1):
+        c = ws2.cell(z_hdr_row, ci, htxt)
+        c.font = f_hdr_in if is_in else f_hdr
+        c.fill = fill_hdr_in if is_in else fill_hdr
+        c.alignment = al_c
+        c.border = border_all
+    ws2.row_dimensions[z_hdr_row].height = 28
+
+    # 최소 5개 구역 슬롯 보장 (여유 빈 슬롯 포함해 엑셀에서도 추가 구역 입력 가능)
+    zones_padded = list(zones_eval)
+    while len(zones_padded) < 5:
+        zones_padded.append({
+            "name": "", "active": "X", "struct_type": "RC라멘(작은보)",
+            "h_mm": 0, "fck": 0.0, "rebar_dia": "D13", "rebar_spacing": 200,
+            "top_rebar_dia": "D13", "top_rebar_spacing": 150,
+            "Ls_m": 0.0, "Lg_m": 0.0, "live_load": 0.0, "D_rem": 0.0,
+        })
+
+    z_start = 10
+    z_end = z_start + len(zones_padded) - 1
+
+    dv_ox = DataValidation(type="list", formula1='"O,X"', allow_blank=True)
+    dv_st = DataValidation(type="list", formula1='"내수압(기초판),RC라멘(작은보),무량판"', allow_blank=True)
+    dv_rb = DataValidation(type="list", formula1='"D10,D13,D16,D19,D22,D25"', allow_blank=True)
+    ws2.add_data_validation(dv_ox)
+    ws2.add_data_validation(dv_st)
+    ws2.add_data_validation(dv_rb)
+
+    for idx, z in enumerate(zones_padded):
+        r = z_start + idx
+        has_name = bool(str(z.get("name", "")).strip())
+        in_vals = [
+            z.get("name", "") if has_name else "",
+            z.get("active", "X") if has_name else "",
+            z.get("struct_type", "RC라멘(작은보)") if has_name else "",
+            int(round(float(z.get("h_mm", 0) or 0))) if has_name else "",
+            float(z.get("fck", 0) or 0) if has_name else "",
+            z.get("rebar_dia", "D13") if has_name else "",
+            int(round(float(z.get("rebar_spacing", 200) or 200))) if has_name else "",
+            z.get("top_rebar_dia", z.get("rebar_dia", "D13")) if has_name else "",
+            int(round(float(z.get("top_rebar_spacing", z.get("rebar_spacing", 200)) or 200))) if has_name else "",
+            float(z.get("Ls_m", 0) or 0) if has_name else "",
+            float(z.get("Lg_m", 0) or 0) if has_name else "",
+            float(z.get("live_load", 0) or 0) if has_name else "",
+            float(z.get("D_rem", 0) or 0) if has_name else "",
+        ]
+        for ci, v in enumerate(in_vals, start=1):
+            c = ws2.cell(r, ci, v)
+            c.font = f_in
+            c.fill = fill_input
+            c.alignment = al_l if ci == 1 else al_c
+            c.border = border_all
+
+        ws2.cell(r, 4).number_format = "#,##0"
+        ws2.cell(r, 5).number_format = "0.0"
+        ws2.cell(r, 7).number_format = "#,##0"
+        ws2.cell(r, 9).number_format = "#,##0"
+        for ci in (10, 11, 12, 13):
+            ws2.cell(r, ci).number_format = "0.0"
+
+        # 수식 조각: 비활성 조건
+        inact = f'OR(A{r}="",B{r}="",B{r}="X")'
+        ab_bot = _ks_bar_area_excel_expr(f"F{r}")
+        ab_top = _ks_bar_area_excel_expr(f"H{r}")
+
+        # N: 유효춤 d = MAX(D-30, 10)
+        ws2.cell(r, 14, f"=IF({inact},0,MAX(D{r}-30,10))").number_format = "0.0"
+        # O: 하부 철근량 As+ (mm²/m) — 셀 O{r}를 φMn+ 수식이 직접 참조하므로 수식이 매우 짧고 명확해짐!
+        ws2.cell(r, 15, f"=IF(OR({inact},G{r}<=0),0,ROUND(IFERROR(({ab_bot})*(1000/G{r}),0),1))").number_format = "#,##0.0"
+        # P: 상부 철근량 As- (mm²/m) — 미입력 시 하부근 동일 자동 폴백
+        ws2.cell(r, 16, f'=IF({inact},0,IF(OR(H{r}="",I{r}<=0),O{r},ROUND(IFERROR(({ab_top})*(1000/I{r}),O{r}),1)))').number_format = "#,##0.0"
+        # Q: 최소철근비 ρ_min = MIN(As+, As-) / (1000 * h)
+        ws2.cell(r, 17, f"=IF(OR({inact},D{r}<=0),0,MIN(O{r},P{r})/(1000*D{r}))").number_format = "0.000%"
+        # R: 등가 여유하중 Lavail = L + 0.75 * Drem (내수압 기본 50)
+        ws2.cell(r, 18, f'=IF({inact},0,IF(C{r}="내수압(기초판)",IF(L{r}>0,L{r},50),L{r}+0.75*M{r}))').number_format = "0.0"
+        # S: 중앙 하부 설계휨강도 φMn+ = 0.85 * As+ * fy * (d - a/2) / 10^6  (a = As+*fy / (0.85*fck*1000))
+        ws2.cell(r, 19, f"=IF(OR({inact},O{r}<=0),0,ROUND(0.85*O{r}*$D$6*(N{r}-(O{r}*$D$6)/(2*0.85*MAX(E{r},1)*1000))/1000000,1))").number_format = "0.0"
+        # T: 단부 상부 설계휨강도 φMn- = 0.85 * As- * fy * (d - a/2) / 10^6
+        ws2.cell(r, 20, f"=IF(OR({inact},P{r}<=0),0,ROUND(0.85*P{r}*$D$6*(N{r}-(P{r}*$D$6)/(2*0.85*MAX(E{r},1)*1000))/1000000,1))").number_format = "0.0"
+        # U: 2방향 펀칭전단강도 φVc = 0.75 * 0.33 * SQRT(fck) * 4*(200+d) * d / 1000
+        ws2.cell(r, 21, f"=IF(OR({inact},D{r}<=0),0,ROUND(0.75*0.33*SQRT(MAX(E{r},0))*(4*(200+MAX(D{r}-30,0)))*MAX(D{r}-30,0)/1000,1))").number_format = "#,##0.0"
+        # V: 강도 및 최소철근비(ρ>=0.0018) 판정
+        ws2.cell(r, 22, f'=IF({inact},"검토제외",IF(E{r}<$E$6,"NG (강도미달)",IF(AND(C{r}<>"내수압(기초판)",Q{r}<0.0018),"OK (⚠배근간격 확인)","OK (강도확보)")))')
+
+        for ci in range(14, 23):
+            c = ws2.cell(r, ci)
+            c.font = f_bold if ci == 22 else f_calc
+            c.fill = fill_calc
+            c.alignment = al_c
+            c.border = border_all
+        ws2.row_dimensions[r].height = 21
+
+    dv_ox.add(f"B{z_start}:B{z_end}")
+    dv_st.add(f"C{z_start}:C{z_end}")
+    dv_rb.add(f"F{z_start}:F{z_end}")
+    dv_rb.add(f"H{z_start}:H{z_end}")
+
+    # -------------------------------------------------------------------------
+    # [Section 3] 투입 장비별 3단계 상세 수식 검토표 (중간 계산 열 100% 공개!)
+    # -------------------------------------------------------------------------
+    e_sec_row = z_end + 2
+    ws2.merge_cells(f"A{e_sec_row}:AA{e_sec_row}")
+    ws2[f"A{e_sec_row}"] = "■ 3. 투입 장비별 3단계 구조검토 상세 계산표 [1차 보·기둥(Aeq, weq) | 2차 슬래브 중앙하부(+Mu) · 단부상부(-Mu) | 3차 바퀴 펀칭(Pw, Vu)]"
+    ws2[f"A{e_sec_row}"].font = f_sec
+    ws2.merge_cells(f"AB{e_sec_row}:AE{e_sec_row}")
+    ws2[f"AB{e_sec_row}"] = "DB 자동조회 치수"
+    ws2[f"AB{e_sec_row}"].font = f_hdr
+    ws2[f"AB{e_sec_row}"].alignment = al_c
+    ws2.row_dimensions[e_sec_row].height = 20
+
+    e_hdr_row = e_sec_row + 1
+    equip_cols = [
+        ("No", False),
+        ("장비형식명\n(드롭다운)", True),
+        ("종류\n(DB)", False),
+        ("규격\n(DB)", False),
+        ("검토 구역\n(드롭다운)", True),
+        ("자체중량\nW (kN)", False),
+        ("적재조정\n(빈칸=DB)", True),
+        ("운행총중량\nP (kN)", False),
+        ("동적하중\nPd=Im·P", False),
+        # 1차 보·기둥
+        ("1차 분담면적\nAeq (㎡)", False),
+        ("1차 등분포\nweq (kN/㎡)", False),
+        ("1차 판정\n(보·기둥)", False),
+        # 2차 슬래브 휨 (중앙 하부 +M / 단부 상부 -M 중간과정 전체 공개!)
+        ("유효스팬\nLeff (m)", False),
+        ("중앙 고정휨\nMD+", False),
+        ("중앙 장비휨\nMeq+", False),
+        ("중앙 계수휨\n+Mu", False),
+        ("2차-① 중앙하부\n(+Mu / φMn+)", False),
+        ("단부 고정휨\nMD-", False),
+        ("단부 장비휨\nMeq-", False),
+        ("단부 계수휨\n-Mu", False),
+        ("2차-② 단부상부\n(-Mu / φMn-)", False),
+        # 3차 바퀴 펀칭
+        ("최대윤하중\nPw (kN)", False),
+        ("계수전단\nVu=1.6Im·Pw", False),
+        ("3차 바퀴펀칭\n(Vu / φVc)", False),
+        # 아웃리거 & 최종판정
+        ("아웃리거\n전개", True),
+        ("아웃리거축력\nPout=0.7P", False),
+        ("최종 종합 판정\n(지배원인 표시)", False),
+        # DB 조회 보조열 (AB ~ AE)
+        ("DB적재\n(kN)", False),
+        ("축간거리\nLw (m)", False),
+        ("윤간너비\nBw (m)", False),
+        ("기계너비\nW (m)", False),
+    ]
+    for ci, (htxt, is_in) in enumerate(equip_cols, start=1):
+        c = ws2.cell(e_hdr_row, ci, htxt)
+        c.font = f_hdr_in if is_in else f_hdr
+        c.fill = fill_hdr_in if is_in else fill_hdr
+        c.alignment = al_c
+        c.border = border_all
+    ws2.row_dimensions[e_hdr_row].height = 29
+
+    # 최소 10개 장비 슬롯 제공 (현재 투입 장비 + 추가 빈 슬롯)
+    cases_padded: List[Dict[str, Any]] = []
+    for res_item in results:
+        ovr = None
+        if abs(res_item["applied_payload_kN"] - res_item["db_payload_kN"]) > 0.05:
+            ovr = res_item["applied_payload_kN"]
+        cases_padded.append({
+            "model": res_item["model"],
+            "zone": res_item["zone"],
+            "ovr": ovr,
+            "outrigger": res_item["outrigger"],
+        })
+    n_active_cases = len(cases_padded)
+    while len(cases_padded) < max(10, n_active_cases + 2):
+        cases_padded.append({"model": "", "zone": "", "ovr": None, "outrigger": "미검토"})
+
+    e_start = e_hdr_row + 1
+    e_end = e_start + len(cases_padded) - 1
+
+    dv_eq = DataValidation(type="list", formula1=f"='4_장비제원_DB'!$A${db_start_row}:$A${db_end_row}", allow_blank=True)
+    dv_eq.showErrorMessage = False
+    dv_zn = DataValidation(type="list", formula1=f"=$A${z_start}:$A${z_end}", allow_blank=True)
+    dv_out = DataValidation(type="list", formula1='"미검토,검토"', allow_blank=True)
+    ws2.add_data_validation(dv_eq)
+    ws2.add_data_validation(dv_zn)
+    ws2.add_data_validation(dv_out)
+
+    db_rng_a = f"'4_장비제원_DB'!$A${db_start_row}:$A${db_end_row}"
+    z_rng_a = f"$A${z_start}:$A${z_end}"
+
+    def _z_idx(col_let: str, r_eq: int, fallback: str) -> str:
+        return f"IFERROR(INDEX(${col_let}${z_start}:${col_let}${z_end},MATCH(E{r_eq},{z_rng_a},0)),{fallback})"
+
+    for idx, c_in in enumerate(cases_padded):
+        r = e_start + idx
+        ws2.cell(r, 1, idx + 1)
+        ws2.cell(r, 2, c_in["model"])
+        ws2.cell(r, 5, c_in["zone"])
+        ws2.cell(r, 7, c_in["ovr"] if c_in["ovr"] is not None else "")
+        ws2.cell(r, 25, c_in["outrigger"])
+
+        # DB 조회 수식 (C, D, F 및 AB~AE)
+        m_db = f"MATCH(B{r},{db_rng_a},0)"
+        ws2.cell(r, 3, f'=IF(B{r}="","",IFERROR(INDEX(\'4_장비제원_DB\'!$B${db_start_row}:$B${db_end_row},{m_db}),"미등록"))')
+        ws2.cell(r, 4, f'=IF(OR(B{r}="",C{r}="미등록"),"-",IF(INDEX(\'4_장비제원_DB\'!$E${db_start_row}:$E${db_end_row},{m_db})>0,INDEX(\'4_장비제원_DB\'!$E${db_start_row}:$E${db_end_row},{m_db})&INDEX(\'4_장비제원_DB\'!$F${db_start_row}:$F${db_end_row},{m_db}),"-"))')
+        ws2.cell(r, 6, f'=IF(OR(B{r}="",C{r}="미등록"),"",ROUND(INDEX(\'4_장비제원_DB\'!$G${db_start_row}:$G${db_end_row},{m_db})/100,2))')
+
+        # AB(28): DB 적재중량 (지게차 GW=W 시 ton×10 자동 보완)
+        gw_kn = f"(INDEX('4_장비제원_DB'!$H${db_start_row}:$H${db_end_row},{m_db})/100)"
+        unit_db = f"LOWER(INDEX('4_장비제원_DB'!$F${db_start_row}:$F${db_end_row},{m_db}))"
+        spec_db = f"INDEX('4_장비제원_DB'!$E${db_start_row}:$E${db_end_row},{m_db})"
+        ws2.cell(r, 28, f'=IF(OR(B{r}="",C{r}="미등록"),"",IF({gw_kn}-F{r}>0,ROUND({gw_kn}-F{r},2),IF(AND(C{r}="지게차",{unit_db}="ton"),ROUND({spec_db}*10,2),0)))')
+        # AC(29): 축간거리 Lw (m)
+        wb_db = f"INDEX('4_장비제원_DB'!$K${db_start_row}:$K${db_end_row},{m_db})"
+        len_db = f"INDEX('4_장비제원_DB'!$I${db_start_row}:$I${db_end_row},{m_db})"
+        ws2.cell(r, 29, f'=IF(OR(B{r}="",C{r}="미등록"),"",ROUND(IF({wb_db}>0,{wb_db}/1000,{len_db}*0.7/1000),3))')
+        # AD(30): 윤간너비 Bw (m)
+        tr_db = f"INDEX('4_장비제원_DB'!$L${db_start_row}:$L${db_end_row},{m_db})"
+        wid_db = f"INDEX('4_장비제원_DB'!$J${db_start_row}:$J${db_end_row},{m_db})"
+        ws2.cell(r, 30, f'=IF(OR(B{r}="",C{r}="미등록"),"",ROUND(IF({tr_db}>0,{tr_db}/1000,{wid_db}*0.8/1000),3))')
+        # AE(31): 기계너비 W (m)
+        ws2.cell(r, 31, f'=IF(OR(B{r}="",C{r}="미등록"),"",ROUND({wid_db}/1000,3))')
+
+        # H(8): 운행 총중량 P = F + IF(G="", AB, G)
+        ws2.cell(r, 8, f'=IF(OR(B{r}="",C{r}="미등록"),"",ROUND(F{r}+IF(G{r}="",AB{r},G{r}),1))')
+        # I(9): 동적 총하중 Pd = H * Im($A$6)
+        ws2.cell(r, 9, f'=IF(H{r}="","",ROUND(H{r}*$A$6,1))')
+
+        # 구역 참조 표현식
+        zt = _z_idx("C", r, '""')       # 구조형식
+        zh = _z_idx("D", r, "0")        # 두께 h
+        zfck = _z_idx("E", r, "0")      # 강도 fck
+        zls = _z_idx("J", r, "0")       # 단변 Ls
+        zlg_raw = _z_idx("K", r, "8.4")
+        zlg = f"IF({zlg_raw}>0,{zlg_raw},8.4)"
+        zlav = _z_idx("R", r, "0")      # 여유 Lavail
+        zpm_pos = _z_idx("S", r, "0")   # φMn+
+        zpm_neg = _z_idx("T", r, "0")   # φMn-
+        zpvc = _z_idx("U", r, "0")      # φVc
+
+        empty_guard = f'OR(B{r}="",E{r}="")'
+
+        # J(10): 1차 유효분담면적 Aeq (㎡)
+        a_girder = f"(({zlg}^3)/(2*({zlg}-MIN(AC{r},{zlg})/2)))"
+        a_sub = f"IF({zls}>0,MIN({a_girder},({zls}/0.75)*{zlg}/2),{a_girder})"
+        a_mat = f"MAX((AC{r}+2*{zh}/1000)*(AD{r}+2*{zh}/1000),0.1)"
+        ws2.cell(
+            r, 10,
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF(AND({zt}<>"내수압(기초판)",OR($B$6="보 중앙 J/S",$B$6="슬래브 직하부 J/S")),"-",ROUND(IF({zt}="내수압(기초판)",{a_mat},IF({zt}="RC라멘(작은보)",{a_sub},{a_girder})),2))))',
+        )
+        # K(11): 1차 등분포하중 weq = ROUND(I / J, 1) — 바로 옆 셀(I, J)끼리 나누어 수식이 한눈에 읽힘!
+        ws2.cell(r, 11, f'=IF({empty_guard},"",IF(OR(C{r}="미등록",J{r}="-"),"-",ROUND(I{r}/MAX(J{r},0.1),1)))')
+        # L(12): 1차 판정 (보·기둥)
+        ws2.cell(
+            r, 12,
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zlav}<=0,"구역미검토",IF(AND({zt}<>"내수압(기초판)",OR($B$6="보 중앙 J/S",$B$6="슬래브 직하부 J/S")),"OK (J/S 하부전달)",IF(K{r}<={zlav},"OK ("&TEXT({zlav},"0.0")&")","NG ("&TEXT({zlav},"0.0")&")")))))',
+        )
+
+        # M(13): 2차 유효스팬 Leff (m) — 슬래브 직하부 J/S 시에만 MIN(Ls, $C$6)
+        ws2.cell(
+            r, 13,
+            f'=IF(OR({empty_guard},C{r}="미등록"),"",IF({zt}="내수압(기초판)",0,IF($B$6="슬래브 직하부 J/S",MIN({zls},MAX($C$6,0.5)),{zls})))',
+        )
+        # N(14): 중앙 고정하중 정모멘트 MD+ (무량판 0.035*wD*Leff^2 / RC라멘 wD*Leff^2/14)
+        wd_expr = f"(24*{zh}/1000+$G$6)"
+        ws2.cell(
+            r, 14,
+            f'=IF(M{r}="","",IF({zt}="내수압(기초판)",0,ROUND(IF({zt}="무량판",0.035*{wd_expr}*(M{r}^2),{wd_expr}*(M{r}^2)/14),2)))',
+        )
+        # O(15): 중앙 장비 이동하중 정모멘트 Meq+ — M{r}(Leff), I{r}(Pd), AC{r}(Lw), AD{r}(Bw) 직접 참조!
+        fax = f'IF(C{r}="지게차",0.9,0.5)'
+        m_unit_rc = f"((({fax}*I{r}*M{r}/4)+((1-{fax})*I{r}*MAX(0,M{r}-AC{r})/4))/MAX(AD{r}+0.85*M{r}+0.4,0.5))"
+        m_fp_pos = f"(0.72*(I{r}/MAX((AC{r}+0.28*M{r})*(AD{r}+0.28*M{r}),0.1))*0.0442*(M{r}^2)*IF(C{r}=\"지게차\",1,0.9))"
+        ws2.cell(
+            r, 15,
+            f'=IF(M{r}="","",IF({zt}="내수압(기초판)",0,ROUND(IF({zt}="무량판",{m_fp_pos},0.72*{m_unit_rc}),2)))',
+        )
+        # P(16): 중앙 계수 정모멘트 +Mu = ROUND(1.2*N + 1.6*O, 1) — 아주 직관적!
+        ws2.cell(r, 16, f'=IF(M{r}="","",IF({zt}="내수압(기초판)",0,ROUND(1.2*N{r}+1.6*O{r},1)))')
+        # Q(17): 2차-① 중앙 하부근 판정 (+Mu <= φMn+)
+        ws2.cell(
+            r, 17,
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zt}="내수압(기초판)","지압검토(하단)",IF({zpm_pos}<=0,"구역미검토",IF(P{r}<={zpm_pos},"OK ("&TEXT(P{r}/{zpm_pos},"0%")&")","NG ("&TEXT(P{r}/{zpm_pos},"0%")&")")))))',
+        )
+
+        # R(18): 단부 고정하중 부모멘트 MD- (무량판 0.065*wD*Leff^2 / RC라멘 wD*Leff^2/10)
+        ws2.cell(
+            r, 18,
+            f'=IF(M{r}="","",IF({zt}="내수압(기초판)",0,ROUND(IF({zt}="무량판",0.065*{wd_expr}*(M{r}^2),{wd_expr}*(M{r}^2)/10),2)))',
+        )
+        # S(19): 단부 장비 이동하중 부모멘트 Meq- (무량판 0.65*O / RC라멘 (0.38/0.72)*O = 0.38*m_unit_rc)
+        ws2.cell(
+            r, 19,
+            f'=IF(M{r}="","",IF({zt}="내수압(기초판)",0,ROUND(IF({zt}="무량판",0.65*O{r},0.38*{m_unit_rc}),2)))',
+        )
+        # T(20): 단부 계수 부모멘트 -Mu = ROUND(1.2*R + 1.6*S, 1)
+        ws2.cell(r, 20, f'=IF(M{r}="","",IF({zt}="내수압(기초판)",0,ROUND(1.2*R{r}+1.6*S{r},1)))')
+        # U(21): 2차-② 단부 상부근 판정 (-Mu <= φMn-)
+        ws2.cell(
+            r, 21,
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zt}="내수압(기초판)","지압검토(하단)",IF({zpm_neg}<=0,"구역미검토",IF(T{r}<={zpm_neg},"OK ("&TEXT(T{r}/{zpm_neg},"0%")&")","NG ("&TEXT(T{r}/{zpm_neg},"0%")&")")))))',
+        )
+
+        # V(22): 최대 윤하중 Pw = H * IF(종류="지게차", 0.45, 0.25)
+        ws2.cell(r, 22, f'=IF(H{r}="","",ROUND(H{r}*IF(C{r}="지게차",0.45,0.25),1))')
+        # W(23): 계수 펀칭전단력 Vu = ROUND(1.6 * $A$6 * V, 1)
+        ws2.cell(r, 23, f'=IF(V{r}="","",ROUND(1.6*$A$6*V{r},1))')
+        # X(24): 3차 바퀴 펀칭 판정 (Vu <= φVc)
+        ws2.cell(
+            r, 24,
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zt}="내수압(기초판)","지압검토(하단)",IF({zpvc}<=0,"구역미검토",IF({zfck}<$E$6,"NG(강도미달)",IF(W{r}<={zpvc},"OK ("&TEXT(W{r}/{zpvc},"0%")&")","NG ("&TEXT(W{r}/{zpvc},"0%")&")"))))))',
+        )
+
+        # Z(26): 아웃리거 축하중 Pout = IF(Y="검토", ROUND(H*0.7, 1), 0)
+        ws2.cell(r, 26, f'=IF(B{r}="","",IF(C{r}="미등록",0,IF(Y{r}="검토",ROUND(H{r}*0.7,1),0)))')
+
+        # AA(27): 최종 종합 판정 (하부휨 vs 상부휨 vs 펀칭 vs 보·기둥 지배 원인 정확 표시)
+        ws2.cell(
+            r, 27,
+            f'=IF({empty_guard},"",IF(C{r}="미등록","확인필요 (DB미등록)",IF(L{r}="구역미검토","구역 미검토",IF({zfck}<$E$6,"NG (강도미달)",'
+            f'IF(LEFT(X{r},2)="NG","NG (펀칭전단 초과)",'
+            f'IF(AND(LEFT(Q{r},2)="NG",LEFT(U{r},2)="NG"),"NG (슬래브 상·하부휨 초과)",'
+            f'IF(LEFT(Q{r},2)="NG","NG (슬래브 하부휨 초과)",'
+            f'IF(LEFT(U{r},2)="NG","NG (슬래브 상부휨 초과)",'
+            f'IF(LEFT(L{r},2)="NG","NG (보·기둥 초과)",'
+            f'IF(AND(Y{r}="검토",{zt}<>"내수압(기초판)"),"조건부OK (J/S필수)","OK (운행가능)"))))))))))',
+        )
+
+        # 셀 서식 및 숫자 포맷 적용
+        in_col_set = {2, 5, 7, 25}
+        for ci in range(1, 32):
+            cell = ws2.cell(r, ci)
+            cell.border = border_all
+            if ci in in_col_set:
+                cell.font = f_in
+                cell.fill = fill_input
+            elif ci == 27:
+                cell.font = f_bold
+                cell.fill = fill_calc
+            else:
+                cell.font = f_calc
+                cell.fill = fill_calc
+            cell.alignment = al_l if ci in (2, 5) else al_c
+
+        for ci in (6, 7, 8, 9, 11, 16, 20, 22, 23, 26, 28):
+            ws2.cell(r, ci).number_format = "0.0"
+        for ci in (10, 13, 14, 15, 18, 19, 29, 30, 31):
+            ws2.cell(r, ci).number_format = "0.00"
+        ws2.row_dimensions[r].height = 21
+
+    dv_eq.add(f"B{e_start}:B{e_end}")
+    dv_zn.add(f"E{e_start}:E{e_end}")
+    dv_out.add(f"Y{e_start}:Y{e_end}")
+
+    # -------------------------------------------------------------------------
+    # [Section 4] 내수압 슬래브 아웃리거 지압강도 수식 검토
+    # -------------------------------------------------------------------------
+    m_sec_row = e_end + 2
+    ws2.merge_cells(f"A{m_sec_row}:N{m_sec_row}")
+    ws2[f"A{m_sec_row}"] = "■ 4. 내수압 슬래브(기초판) 아웃리거 지압강도 수식 검토 (KDS 14 20 20: φPn = 0.65 × 0.85 × fck × B²)"
+    ws2[f"A{m_sec_row}"].font = f_sec
+    ws2.row_dimensions[m_sec_row].height = 20
+
+    m_hdr_row = m_sec_row + 1
+    m_val_row = m_sec_row + 2
+    mat_cols = [
+        (1, 2, "최대 아웃리거 축력\nPmax (kN)"),
+        (3, 4, "계수 집중하중\nPu = 1.6·Pmax (kN)"),
+        (5, 6, "지압판 면적\nB × B (mm)"),
+        (7, 8, "요구 최소강도\nfck,req (MPa)"),
+        (9, 10, "내수압 적용강도\nfck (MPa)"),
+        (11, 14, "내수압 지압강도 최종 판정"),
+    ]
+    for c1, c2, htxt in mat_cols:
+        ws2.merge_cells(start_row=m_hdr_row, start_column=c1, end_row=m_hdr_row, end_column=c2)
+        ws2.merge_cells(start_row=m_val_row, start_column=c1, end_row=m_val_row, end_column=c2)
+        ch = ws2.cell(m_hdr_row, c1, htxt)
+        ch.font = f_hdr; ch.fill = fill_hdr; ch.alignment = al_c
+        for rr in (m_hdr_row, m_val_row):
+            for cc in range(c1, c2 + 1):
+                ws2.cell(rr, cc).border = border_all
+                ws2.cell(m_val_row, cc).fill = fill_calc
+
+    # 비배열(non-CSE) MAX 수식으로 내수압 구역의 아웃리거 최대 축력 추출
+    max_terms = [
+        f'IF(AND(B{rr}<>"",{_z_idx("C", rr, "\"\"") }="내수압(기초판)",Y{rr}="검토"),Z{rr},0)'
+        for rr in range(e_start, e_end + 1)
+    ]
+    ws2.cell(m_val_row, 1, f"=MAX({','.join(max_terms)})").number_format = '0.0" kN"'
+    ws2.cell(m_val_row, 3, f"=ROUND(A{m_val_row}*1.6,1)").number_format = '0.0" kN"'
+    ws2.cell(m_val_row, 5, '=F6&" × "&F6&" mm"')
+    ws2.cell(m_val_row, 7, f"=IF(C{m_val_row}=0,0,ROUND(C{m_val_row}/(0.65*0.85*F6*F6/1000),2))").number_format = '0.00" MPa"'
+    ws2.cell(m_val_row, 9, f'=IFERROR(INDEX($E${z_start}:$E${z_end},MATCH("내수압(기초판)",$C${z_start}:$C${z_end},0)),24)').number_format = '0.0" MPa"'
+    ws2.cell(
+        m_val_row, 11,
+        f'=IF(A{m_val_row}=0,"해당 없음 (아웃리거 미전개)",IF(AND(I{m_val_row}>=G{m_val_row},I{m_val_row}>=$E$6),"OK (지압·양생강도 충족)","NG (강도 부족 / 지압판 확대)"))',
+    )
+    for c1, _, _ in mat_cols:
+        ws2.cell(m_val_row, c1).font = f_bold
+        ws2.cell(m_val_row, c1).alignment = al_c
+    ws2.row_dimensions[m_hdr_row].height = 26
+    ws2.row_dimensions[m_val_row].height = 23
+
+    # 조건부 서식 (OK=녹색, 조건부/⚠/확인필요=주황, NG=빨강)
+    for rng_str, first_cell in [
+        (f"V{z_start}:V{z_end}", f"V{z_start}"),
+        (f"L{e_start}:L{e_end}", f"L{e_start}"),
+        (f"Q{e_start}:Q{e_end}", f"Q{e_start}"),
+        (f"U{e_start}:U{e_end}", f"U{e_start}"),
+        (f"X{e_start}:X{e_end}", f"X{e_start}"),
+        (f"AA{e_start}:AA{e_end}", f"AA{e_start}"),
+        (f"K{m_val_row}:N{m_val_row}", f"K{m_val_row}"),
+    ]:
+        ws2.conditional_formatting.add(rng_str, FormulaRule(formula=[f'OR(ISNUMBER(SEARCH("⚠",{first_cell})),LEFT({first_cell},3)="조건부",LEFT({first_cell},4)="확인필요")'], fill=fill_warn, font=font_warn, stopIfTrue=True))
+        ws2.conditional_formatting.add(rng_str, FormulaRule(formula=[f'LEFT({first_cell},2)="OK"'], fill=fill_ok, font=font_ok, stopIfTrue=True))
+        ws2.conditional_formatting.add(rng_str, FormulaRule(formula=[f'LEFT({first_cell},2)="NG"'], fill=fill_ng, font=font_ng, stopIfTrue=True))
+
+    s2_widths = [
+        6, 22, 13, 10, 20, 10, 10, 11, 11,
+        11, 11, 16, 10, 10, 10, 10, 14, 10, 10, 10, 14,
+        10, 11, 14, 10, 11, 21, 9, 9, 9, 9,
+    ]
+    for ci, w in enumerate(s2_widths, start=1):
+        ws2.column_dimensions[get_column_letter(ci)].width = w
+
+    ws2.page_setup.orientation = ws2.ORIENTATION_LANDSCAPE
+    ws2.page_setup.paperSize = ws2.PAPERSIZE_A3
+    ws2.sheet_properties.pageSetUpPr.fitToPage = True
+    ws2.page_setup.fitToWidth = 1
+    ws2.page_setup.fitToHeight = 0
+
+    # =========================================================================
+    # SHEET 1: 1_구조검토의견서(갑지) — Sheet 2와 100% 수식 연동!
+    # =========================================================================
+    ws1.views.sheetView[0].showGridLines = True
+    ws1.merge_cells("A1:K1")
+    ws1["A1"] = "구  조  검  토  의  견  서"
+    ws1["A1"].font = f_title
+    ws1["A1"].fill = fill_navy
+    ws1["A1"].alignment = al_c
+    ws1.row_dimensions[1].height = 32
+
+    meta1 = [
+        ("사 업 명", project.get("site_name", "(현장명 입력)"), "검 토 일", project.get("review_date", datetime.now().strftime("%Y-%m-%d"))),
+        ("작 성 자", project.get("author", "㈜대우건설 건축기술팀"), "연 락 처", project.get("contact", "T : 02-2288-2788")),
+        ("검 토 자", project.get("reviewer", "㈜대우건설 건축기술팀"), "제    목", project.get("doc_title", "지하주차장 골조 건설장비 운행 구조안전성 검토")),
+    ]
+    for idx, (k1, v1, k2, v2) in enumerate(meta1, start=3):
+        ws1.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=2)
+        ws1.merge_cells(start_row=idx, start_column=3, end_row=idx, end_column=6)
+        ws1.merge_cells(start_row=idx, start_column=7, end_row=idx, end_column=8)
+        ws1.merge_cells(start_row=idx, start_column=9, end_row=idx, end_column=11)
+        ws1.cell(idx, 1, k1).font = f_hdr; ws1.cell(idx, 1).fill = fill_hdr; ws1.cell(idx, 1).alignment = al_c
+        ws1.cell(idx, 3, v1).font = f_in; ws1.cell(idx, 3).fill = fill_input; ws1.cell(idx, 3).alignment = al_l
+        ws1.cell(idx, 7, k2).font = f_hdr; ws1.cell(idx, 7).fill = fill_hdr; ws1.cell(idx, 7).alignment = al_c
+        ws1.cell(idx, 9, v2).font = f_in; ws1.cell(idx, 9).fill = fill_input; ws1.cell(idx, 9).alignment = al_l
+        for cc in range(1, 12):
+            ws1.cell(idx, cc).border = border_all
+        ws1.row_dimensions[idx].height = 21
+
+    ws1.merge_cells("A7:K7")
+    ws1["A7"] = "■ 1. 검토 구역별 슬래브 단면 · 배근 · 여유하중 조건 (Tab 2 실시간 수식 연동)"
+    ws1["A7"].font = f_sec
+    ws1.merge_cells("A8:K8")
+    ws1["A8"] = (
+        '="• 공통 적용 조건: 충격계수 Im = "&TEXT(\'2_장비하중_구조검토\'!A6,"0.00")'
+        '&"  |  J/S 보강 = "&\'2_장비하중_구조검토\'!B6'
+        '&IF(\'2_장비하중_구조검토\'!B6="슬래브 직하부 J/S"," (간격 "&TEXT(\'2_장비하중_구조검토\'!C6,"0.0")&"m)","")'
+        '&"  |  철근 fy = "&TEXT(\'2_장비하중_구조검토\'!D6,"0")&" MPa"'
+        '&"  |  최소강도 ≥ "&TEXT(\'2_장비하중_구조검토\'!E6,"0")&" MPa"'
+    )
+    ws1["A8"].font = f_sub_banner; ws1["A8"].fill = fill_banner; ws1["A8"].alignment = al_l
+    ws1.row_dimensions[8].height = 20
+
+    s1_z_hdrs = [
+        "검토 구역명", "구조형식", "두께 h\n(mm)", "강도 fck\n(MPa)", "중앙 하부근",
+        "단부 상부근", "스팬\nLs/Lg(m)", "여유하중\nLavail", "휨강도 φMn\n하(+) / 상(-)",
+        "펀칭 φVc\n(kN)", "강도·배근 판정",
+    ]
+    for ci, htxt in enumerate(s1_z_hdrs, start=1):
+        c = ws1.cell(9, ci, htxt)
+        c.font = f_hdr; c.fill = fill_hdr; c.alignment = al_c; c.border = border_all
+    ws1.row_dimensions[9].height = 27
+
+    r1 = 10
+    for idx in range(len(zones_padded)):
+        rz = z_start + idx
+        s2 = "'2_장비하중_구조검토'"
+        inact1 = f'OR({s2}!A{rz}="",{s2}!B{rz}="",{s2}!B{rz}="X")'
+        ws1.cell(r1, 1, f'=IF({s2}!A{rz}="","-",{s2}!A{rz})')
+        ws1.cell(r1, 2, f'=IF({inact1},"-",{s2}!C{rz})')
+        ws1.cell(r1, 3, f'=IF({inact1},"-",{s2}!D{rz})')
+        ws1.cell(r1, 4, f'=IF({inact1},"-",{s2}!E{rz})')
+        ws1.cell(r1, 5, f'=IF(OR({inact1},{s2}!G{rz}<=0),"-",{s2}!F{rz}&"@"&{s2}!G{rz})')
+        ws1.cell(r1, 6, f'=IF(OR({inact1},{s2}!I{rz}<=0),"-",{s2}!H{rz}&"@"&{s2}!I{rz})')
+        ws1.cell(r1, 7, f'=IF(OR({inact1},{s2}!J{rz}<=0),"-",TEXT({s2}!J{rz},"0.0")&" / "&TEXT({s2}!K{rz},"0.0"))')
+        ws1.cell(r1, 8, f'=IF({inact1},"-",{s2}!R{rz})').number_format = "0.0"
+        ws1.cell(r1, 9, f'=IF({inact1},"-",TEXT({s2}!S{rz},"0.0")&" / "&TEXT({s2}!T{rz},"0.0"))')
+        ws1.cell(r1, 10, f'=IF({inact1},"-",{s2}!U{rz})').number_format = "#,##0.0"
+        ws1.cell(r1, 11, f"={s2}!V{rz}")
+        for ci in range(1, 12):
+            c = ws1.cell(r1, ci)
+            c.font = f_bold if ci == 11 else f_val
+            c.alignment = al_l if ci == 1 else al_c
+            c.border = border_all
+        ws1.row_dimensions[r1].height = 20
+        r1 += 1
+    s1_z_end = r1 - 1
+
+    r1 += 1
+    ws1.merge_cells(f"A{r1}:K{r1}")
+    ws1[f"A{r1}"] = "■ 2. 투입 장비별 3단계 구조검토 결과 (Tab 2 실시간 수식 연동)"
+    ws1[f"A{r1}"].font = f_sec
+    r1 += 1
+
+    s1_e_hdrs = [
+        "장비형식명", "종류", "규격", "검토 구역", "총중량 P\n(kN)", "1차 weq\n(kN/㎡)",
+        "1차 판정\n(보·기둥)", "2차-① 중앙하부\n(+Mu/φMn+)", "2차-② 단부상부\n(-Mu/φMn-)",
+        "3차 바퀴펀칭\n(Vu/φVc)", "최종 종합 판정",
+    ]
+    for ci, htxt in enumerate(s1_e_hdrs, start=1):
+        c = ws1.cell(r1, ci, htxt)
+        c.font = f_hdr; c.fill = fill_hdr; c.alignment = al_c; c.border = border_all
+    ws1.row_dimensions[r1].height = 27
+    r1 += 1
+    s1_e_start = r1
+
+    for idx in range(len(cases_padded)):
+        re_row = e_start + idx
+        s2 = "'2_장비하중_구조검토'"
+        eg = f'{s2}!B{re_row}=""'
+        ws1.cell(r1, 1, f'=IF({eg},"-",{s2}!B{re_row})')
+        ws1.cell(r1, 2, f'=IF({eg},"-",{s2}!C{re_row})')
+        ws1.cell(r1, 3, f'=IF({eg},"-",{s2}!D{re_row})')
+        ws1.cell(r1, 4, f'=IF({eg},"-",{s2}!E{re_row})')
+        ws1.cell(r1, 5, f'=IF({eg},"-",{s2}!H{re_row})').number_format = "0.0"
+        ws1.cell(r1, 6, f'=IF({eg},"-",{s2}!K{re_row})').number_format = "0.0"
+        ws1.cell(r1, 7, f'=IF({eg},"-",{s2}!L{re_row})')
+        ws1.cell(r1, 8, f'=IF({eg},"-",{s2}!Q{re_row})')
+        ws1.cell(r1, 9, f'=IF({eg},"-",{s2}!U{re_row})')
+        ws1.cell(r1, 10, f'=IF({eg},"-",{s2}!X{re_row})')
+        ws1.cell(r1, 11, f'=IF({eg},"-",{s2}!AA{re_row})')
+        for ci in range(1, 12):
+            c = ws1.cell(r1, ci)
+            c.font = f_bold if ci == 11 else f_val
+            c.alignment = al_l if ci in (1, 4) else al_c
+            c.border = border_all
+        ws1.row_dimensions[r1].height = 20
+        r1 += 1
+    s1_e_end = r1 - 1
+
+    r1 += 1
+    ws1.merge_cells(f"A{r1}:K{r1}")
+    ws1[f"A{r1}"] = "■ 3. 종합 구조검토 의견 (수식 자동 집계)"
+    ws1[f"A{r1}"].font = f_sec
+    r1 += 1
+
+    s2 = "'2_장비하중_구조검토'"
+    ws1.merge_cells(f"A{r1}:B{r1}"); ws1.merge_cells(f"C{r1}:K{r1}")
+    ws1.cell(r1, 1, "종합 판정 요약").font = f_hdr; ws1.cell(r1, 1).fill = fill_hdr; ws1.cell(r1, 1).alignment = al_c
+    ws1.cell(
+        r1, 3,
+        f'="총 "&COUNTIF({s2}!B{e_start}:B{e_end},"<>")&"건 검토 결과 — '
+        f'[운행가능 OK: "&COUNTIF({s2}!AA{e_start}:AA{e_end},"OK*")&"건]  /  '
+        f'[조건부OK(J/S필수): "&COUNTIF({s2}!AA{e_start}:AA{e_end},"조건부*")&"건]  /  '
+        f'[NG(보강·제한 필요): "&COUNTIF({s2}!AA{e_start}:AA{e_end},"NG*")&"건]"',
+    ).font = f_bold
+    ws1.cell(r1, 3).alignment = al_l
+    for cc in range(1, 12): ws1.cell(r1, cc).border = border_all
+    ws1.row_dimensions[r1].height = 22
+    r1 += 1
+
+    ws1.merge_cells(f"A{r1}:B{r1}"); ws1.merge_cells(f"C{r1}:K{r1}")
+    ws1.cell(r1, 1, "내수압 슬래브\n지압검토 의견").font = f_hdr; ws1.cell(r1, 1).fill = fill_hdr; ws1.cell(r1, 1).alignment = al_c
+    ws1.cell(
+        r1, 3,
+        f'=IF(COUNTIFS({s2}!$C${z_start}:$C${z_end},"내수압(기초판)",{s2}!$B${z_start}:$B${z_end},"O")=0,"• 내수압 슬래브 검토 제외",'
+        f'"• 지반 상부 밀착 부재(허용지내력 50 kN/㎡ 이상 확보 조건). "&IF({s2}!A{m_val_row}>0,'
+        f'"최대 아웃리거 계수하중 Pu="&TEXT({s2}!C{m_val_row},"#,##0.0")&" kN → 요구 지압강도 fck ≥ "&TEXT({s2}!G{m_val_row},"0.00")&" MPa → "&{s2}!K{m_val_row},'
+        f'"아웃리거 전개 없음 (양생강도 "&TEXT({s2}!E6,"0")&" MPa 이상 확보 조건)"))',
+    ).font = f_val
+    ws1.cell(r1, 3).alignment = al_l
+    for cc in range(1, 12): ws1.cell(r1, cc).border = border_all
+    ws1.row_dimensions[r1].height = 28
+
+    for rng_str, fc in [(f"K10:K{s1_z_end}", "K10"), (f"G{s1_e_start}:K{s1_e_end}", f"G{s1_e_start}")]:
+        ws1.conditional_formatting.add(rng_str, FormulaRule(formula=[f'OR(ISNUMBER(SEARCH("⚠",{fc})),LEFT({fc},3)="조건부",LEFT({fc},4)="확인필요")'], fill=fill_warn, font=font_warn, stopIfTrue=True))
+        ws1.conditional_formatting.add(rng_str, FormulaRule(formula=[f'LEFT({fc},2)="OK"'], fill=fill_ok, font=font_ok, stopIfTrue=True))
+        ws1.conditional_formatting.add(rng_str, FormulaRule(formula=[f'LEFT({fc},2)="NG"'], fill=fill_ng, font=font_ng, stopIfTrue=True))
+
+    s1_widths = [19, 13, 9, 9, 11, 11, 11, 10, 14, 11, 20]
+    for ci, w in enumerate(s1_widths, start=1):
+        ws1.column_dimensions[get_column_letter(ci)].width = w
+    ws1.page_setup.orientation = ws1.ORIENTATION_PORTRAIT
+    ws1.page_setup.paperSize = ws1.PAPERSIZE_A4
+    ws1.sheet_properties.pageSetUpPr.fitToPage = True
+    ws1.page_setup.fitToWidth = 1
+    ws1.page_setup.fitToHeight = 1
+
+    # =========================================================================
+    # SHEET 3: 3_케이스별_상세풀이 (서술형 구조계산서 — 적용 KDS 식 + 실시간 수식 연동!)
+    # =========================================================================
+    ws3.views.sheetView[0].showGridLines = True
+    ws3.merge_cells("A1:G1")
+    ws3["A1"] = "투입 장비별 KDS 구조검토 상세 계산풀이 (Tab 2 실시간 수식 연동)"
+    ws3["A1"].font = f_title; ws3["A1"].fill = fill_navy; ws3["A1"].alignment = al_c
+    ws3.row_dimensions[1].height = 28
+
+    ws3.merge_cells("A2:G2")
+    ws3["A2"] = "※ 각 케이스의 산출값은 모두 '2_장비하중_구조검토' 시트를 참조하는 실시간 수식(=)이며, 우측에는 적용된 KDS 설계기준 산정식(기호식)을 함께 표기했습니다."
+    ws3["A2"].font = f_sub_banner; ws3["A2"].fill = fill_banner; ws3["A2"].alignment = al_l
+    ws3.row_dimensions[2].height = 20
+
+    r3 = 4
+    n_walkthrough = max(n_active_cases, 1)
+    for idx in range(n_walkthrough):
+        re_row = e_start + idx
+        s2 = "'2_장비하중_구조검토'"
+
+        # 케이스 헤더 바
+        ws3.merge_cells(f"A{r3}:G{r3}")
+        ws3.cell(
+            r3, 1,
+            f'="[Case {idx+1}]  "&{s2}!B{re_row}&" ("&{s2}!C{re_row}&" · "&{s2}!D{re_row}&")   @   "&{s2}!E{re_row}&"   →   최종판정: "&{s2}!AA{re_row}',
+        ).font = f_sec
+        ws3.cell(r3, 1).fill = fill_sec
+        ws3.cell(r3, 1).alignment = al_l
+        for cc in range(1, 8):
+            ws3.cell(r3, cc).border = border_top_navy
+        ws3.row_dimensions[r3].height = 23
+        r3 += 1
+
+        sub_hdrs = ["검토 단계", "세부 산정 항목", "산출값 (수식연동)", "단위", "적용 설계기준 및 기호 산정식 (계산 근거)", "", "단계 판정"]
+        ws3.merge_cells(f"E{r3}:F{r3}")
+        for ci, htxt in enumerate(sub_hdrs, start=1):
+            if ci == 6:
+                continue
+            c = ws3.cell(r3, ci, htxt)
+            c.font = f_hdr; c.fill = fill_hdr; c.alignment = al_c
+        for cc in range(1, 8):
+            ws3.cell(r3, cc).border = border_all
+        ws3.row_dimensions[r3].height = 22
+        r3 += 1
+
+        zt_s3 = f"IFERROR(INDEX({s2}!$C${z_start}:$C${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),\"-\")"
+        zlav_s3 = f"IFERROR(INDEX({s2}!$R${z_start}:$R${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
+        zpm_p_s3 = f"IFERROR(INDEX({s2}!$S${z_start}:$S${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
+        zpm_n_s3 = f"IFERROR(INDEX({s2}!$T${z_start}:$T${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
+        zpvc_s3 = f"IFERROR(INDEX({s2}!$U${z_start}:$U${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
+
+        step_rows = [
+            ("0. 하중 산정", "운행 총중량 P = 자체 W + 적재", f"={s2}!H{re_row}", "kN", "P = W_자체 + W_적재 (지게차 빈차 제원 시 정격적재 ton×10 자동 가산)", '="자체 "&TEXT(' + f"{s2}!F{re_row}" + ',"0.0")&"kN"'),
+            ("0. 하중 산정", "동적 설계하중 Pd = Im × P", f"={s2}!I{re_row}", "kN", "Pd = Im × P (KDS 41 10 15 충격계수 Im 적용)", f'="Im = "&TEXT({s2}!$A$6,"0.00")'),
+            ("1차 (보·기둥)", "유효 분담면적 Aeq", f"={s2}!J{re_row}", "㎡", "무량판: Lg³/(2(Lg-Lw/2)) | RC라멘: MIN(A_girder, (Ls/0.75)·Lg/2) | 내수압: 45°분산", f"={zt_s3}"),
+            ("1차 (보·기둥)", "등가 등분포 weq vs 여유 Lavail", f"={s2}!K{re_row}", "kN/㎡", '="weq = Pd / Aeq ≤ Lavail ("&TEXT(' + zlav_s3 + ',"0.0")&" kN/㎡, L + 0.75·Drem)"', f"={s2}!L{re_row}"),
+            ("2차-① (중앙하부)", "유효스팬 Leff 및 고정휨 MD+", f"={s2}!N{re_row}", "kN·m/m", '="Leff = "&TEXT(' + f"{s2}!M{re_row}" + ',"0.00")&"m  |  RC라멘 MD+ = wD·Leff²/14, 무량판 MD+ = 0.035·wD·Leff²"', '="Leff="&TEXT(' + f"{s2}!M{re_row}" + ',"0.0")&"m"'),
+            ("2차-① (중앙하부)", "장비 이동집중 정모멘트 Meq+", f"={s2}!O{re_row}", "kN·m/m", "RC라멘: 0.72·[f_ax·Pd·Leff/4 + (1-f_ax)·Pd·(Leff-Lw)/4] / (Bw+0.85Leff+0.4)", "연속판 정모멘트"),
+            ("2차-① (중앙하부)", "중앙 계수휨 +Mu vs 하부 φMn+", f"={s2}!P{re_row}", "kN·m/m", '="+Mu = 1.2·MD+ + 1.6·Meq+  ≤  φMn+(중앙하부) = "&TEXT(' + zpm_p_s3 + ',"0.0")&" kN·m/m"', f"={s2}!Q{re_row}"),
+            ("2차-② (단부상부)", "단부 고정휨 MD- 및 장비휨 Meq-", f"={s2}!S{re_row}", "kN·m/m", "RC라멘: MD- = wD·Leff²/10, Meq- = 0.38·M0/beff | 무량판: MD- = 0.065·wD·Leff², Meq- = 0.65·Meq+", '="MD-="&TEXT(' + f"{s2}!R{re_row}" + ',"0.00")'),
+            ("2차-② (단부상부)", "단부 계수휨 -Mu vs 상부 φMn-", f"={s2}!T{re_row}", "kN·m/m", '="-Mu = 1.2·MD- + 1.6·Meq-  ≤  φMn-(단부상부) = "&TEXT(' + zpm_n_s3 + ',"0.0")&" kN·m/m"', f"={s2}!U{re_row}"),
+            ("3차 (바퀴펀칭)", "최대 윤하중 Pw 및 계수전단 Vu", f"={s2}!W{re_row}", "kN", '="Pw = (지게차 0.45P / 일반 0.25P) = "&TEXT(' + f"{s2}!V{re_row}" + ',"0.0")&"kN  →  Vu = 1.6·Im·Pw ≤ φVc ("&TEXT(' + zpvc_s3 + ',"#,##0.0")&"kN)"', f"={s2}!X{re_row}"),
+        ]
+
+        for stg, item_nm, f_val_str, unit_s, desc_formula, judge_f in step_rows:
+            ws3.merge_cells(f"E{r3}:F{r3}")
+            ws3.cell(r3, 1, stg).font = f_hdr; ws3.cell(r3, 1).alignment = al_c
+            ws3.cell(r3, 2, item_nm).font = f_val; ws3.cell(r3, 2).alignment = al_l
+            c_v = ws3.cell(r3, 3, f_val_str)
+            c_v.font = f_calc; c_v.fill = fill_calc; c_v.alignment = al_r; c_v.number_format = "0.00"
+            ws3.cell(r3, 4, unit_s).font = f_val; ws3.cell(r3, 4).alignment = al_c
+            c_d = ws3.cell(r3, 5, desc_formula)
+            c_d.font = f_formula_txt; c_d.alignment = al_l
+            c_j = ws3.cell(r3, 7, judge_f)
+            c_j.font = f_bold; c_j.alignment = al_c
+            for cc in range(1, 8):
+                ws3.cell(r3, cc).border = border_all
+            ws3.conditional_formatting.add(f"G{r3}", FormulaRule(formula=[f'LEFT(G{r3},2)="OK"'], fill=fill_ok, font=font_ok, stopIfTrue=True))
+            ws3.conditional_formatting.add(f"G{r3}", FormulaRule(formula=[f'LEFT(G{r3},2)="NG"'], fill=fill_ng, font=font_ng, stopIfTrue=True))
+            ws3.row_dimensions[r3].height = 20
+            r3 += 1
+        r3 += 1
+
+    s3_widths = [16, 26, 13, 9, 36, 26, 18]
+    for ci, w in enumerate(s3_widths, start=1):
+        ws3.column_dimensions[get_column_letter(ci)].width = w
+    ws3.page_setup.orientation = ws3.ORIENTATION_LANDSCAPE
+    ws3.page_setup.paperSize = ws3.PAPERSIZE_A4
+    ws3.sheet_properties.pageSetUpPr.fitToPage = True
+    ws3.page_setup.fitToWidth = 1
+    ws3.page_setup.fitToHeight = 0
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

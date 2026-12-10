@@ -1,0 +1,903 @@
+"""DAEWOO E&C 건축구조 기술지원 통합 플랫폼 — 공통 디자인 시스템 & 2단 좌측 패널 CSS."""
+
+import streamlit as st
+
+PLATFORM_CSS = """
+<style>
+    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css');
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800;900&display=swap');
+
+    /* 전체 기본 폰트 통일 */
+    html, body, .stApp, h1, h2, h3, h4, button, input, textarea, label, p, li, td, th, svg text {
+        font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', sans-serif !important;
+        font-variant-numeric: tabular-nums;
+    }
+    [data-testid="stIconMaterial"], .material-symbols-rounded, .material-symbols-outlined {
+        font-family: 'Material Symbols Rounded', 'Material Symbols Outlined' !important;
+    }
+    .stApp {
+        background-color: #f4f6f9 !important;
+        color: #111418 !important;
+    }
+    /* 와이드 화면 전체 활용 (좌측 1열 모듈레일 + 좌측 2열 입력패널 + 우측 넓은 메인화면) */
+    .block-container {
+        max-width: 100% !important;
+        padding: 1.1rem 1.6rem 2.8rem 1.25rem !important;
+    }
+
+    /* =====================================================================
+       1열 (가장 좌측): 슬림 모듈 변경 전용 레일 (Deep Navy #0f1f38, 232px · 내부 여백 최소화)
+       ===================================================================== */
+    [data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #0d1b30 0%, #132744 100%) !important;
+        border-right: 1px solid #1e3a5f !important;
+        min-width: 232px !important;
+        max-width: 232px !important;
+        width: 232px !important;
+    }
+    [data-testid="stSidebar"] > div:first-child,
+    [data-testid="stSidebarContent"] {
+        padding-top: 0rem !important;
+        padding-left: 0rem !important;
+        padding-right: 0rem !important;
+    }
+    [data-testid="stSidebarHeader"] {
+        height: 1.9rem !important;
+        min-height: 1.9rem !important;
+        padding: 0.25rem 0.45rem 0 0.45rem !important;
+        margin-bottom: 0 !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+        padding: 0.15rem 0.62rem 1.8rem 0.62rem !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] button {
+        color: #94a3b8 !important;
+    }
+    .dw-sidebar-brand {
+        padding: 0.45rem 0.35rem 0.8rem 0.35rem;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+        margin-bottom: 0.7rem;
+    }
+    .dw-sidebar-brand .brand-title {
+        font-size: 1.28rem;
+        font-weight: 900;
+        color: #38bdf8;
+        letter-spacing: -0.04em;
+        font-style: italic;
+        line-height: 1.1;
+        white-space: nowrap;
+        margin: 0;
+    }
+    .dw-sidebar-brand .brand-sub {
+        font-size: 10.5px;
+        color: #94a3b8;
+        font-weight: 700;
+        margin-top: 4px;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+    }
+    .dw-nav-group-label {
+        font-size: 0.68rem;
+        font-weight: 800;
+        color: #64748b;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin: 0.5rem 0 0.28rem 0.2rem;
+    }
+    /* 좌측 레일 내 비활성/활성 모듈 버튼 (좌우 여백 슬림화 + 줄바꿈 방지) */
+    [data-testid="stSidebar"] [data-testid="stButton"] > button {
+        width: 100% !important;
+        padding-left: 0.55rem !important;
+        padding-right: 0.55rem !important;
+    }
+    [data-testid="stSidebar"] button[kind="secondary"] {
+        background-color: rgba(255, 255, 255, 0.05) !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
+        color: #cbd5e1 !important;
+        font-weight: 700 !important;
+        font-size: 0.85rem !important;
+        border-radius: 10px !important;
+        padding: 0.5rem 0.55rem !important;
+        transition: all 0.15s ease !important;
+    }
+    [data-testid="stSidebar"] button[kind="secondary"] p {
+        color: #cbd5e1 !important;
+        font-size: 0.85rem !important;
+        font-weight: 700 !important;
+        white-space: nowrap !important;
+    }
+    [data-testid="stSidebar"] button[kind="secondary"]:hover {
+        background-color: rgba(56, 189, 248, 0.16) !important;
+        border-color: #38bdf8 !important;
+        color: #ffffff !important;
+    }
+    [data-testid="stSidebar"] button[kind="secondary"]:hover p {
+        color: #ffffff !important;
+    }
+    [data-testid="stSidebar"] button[kind="primary"] {
+        background: linear-gradient(135deg, #137fec 0%, #0284c7 100%) !important;
+        border: 1px solid #38bdf8 !important;
+        color: #ffffff !important;
+        font-weight: 800 !important;
+        font-size: 0.85rem !important;
+        border-radius: 10px !important;
+        padding: 0.52rem 0.55rem !important;
+        box-shadow: 0 4px 12px rgba(19, 127, 236, 0.35) !important;
+    }
+    [data-testid="stSidebar"] button[kind="primary"] p {
+        color: #ffffff !important;
+        font-size: 0.85rem !important;
+        font-weight: 800 !important;
+        white-space: nowrap !important;
+    }
+    .dw-sidebar-footer {
+        margin-top: 1.1rem;
+        padding-top: 0.75rem;
+        border-top: 1px solid rgba(255, 255, 255, 0.10);
+        font-size: 10.5px;
+        color: #64748b;
+        text-align: center;
+        font-weight: 600;
+    }
+
+    /* =====================================================================
+       2열 (좌측 서브패널): 모듈별 기본정보 · 공통조건 입력 전용 화이트 패널
+       ===================================================================== */
+    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-input-panel-head) {
+        background: #ffffff !important;
+        border: 1px solid #dbe2ea !important;
+        border-radius: 14px !important;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
+        padding: 1.05rem 0.88rem 1.05rem 0.88rem !important;
+    }
+    .dw-input-panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 0.15rem;
+        padding-bottom: 0.6rem;
+        margin-bottom: 0.45rem;
+        border-bottom: 2px solid #eff6ff;
+        font-size: 0.9rem;
+        font-weight: 900;
+        color: #0f172a;
+        letter-spacing: -0.02em;
+        line-height: 1.3;
+    }
+    .dw-input-panel-tag {
+        font-size: 0.68rem;
+        font-weight: 800;
+        color: #137fec;
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        padding: 2px 7px;
+        border-radius: 999px;
+    }
+    .dw-sidebar-sec-title {
+        font-size: 0.81rem;
+        font-weight: 800;
+        color: #111418;
+        padding: 0.44rem 0.68rem;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-left: 4px solid #137fec;
+        border-radius: 8px;
+        margin: 0.55rem 0 0.35rem 0;
+    }
+
+    /* 상단 헤더 바 및 페이지 타이틀 */
+    .dw-topbar {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 0.72rem 1.3rem;
+        margin-bottom: 1.0rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+    }
+    .dw-topbar-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0.38rem 0.85rem;
+        background-color: #137fec;
+        color: #ffffff !important;
+        font-size: 0.76rem;
+        font-weight: 700;
+        border-radius: 9px;
+        box-shadow: 0 2px 6px rgba(19, 127, 236, 0.25);
+    }
+    .dw-topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 0.83rem;
+        font-weight: 600;
+        color: #111418;
+    }
+    .dw-page-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 0.85rem;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 0.85rem;
+        margin-bottom: 1.05rem;
+    }
+    .dw-page-header h1 {
+        color: #111418 !important;
+        font-size: 1.68rem !important;
+        font-weight: 900 !important;
+        letter-spacing: -0.03em !important;
+        line-height: 1.2 !important;
+        margin: 0 !important;
+    }
+    .dw-page-header p {
+        color: #617589 !important;
+        font-size: 0.9rem !important;
+        margin: 0.28rem 0 0 0 !important;
+        font-weight: 500;
+    }
+    .dw-member-pill {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 0.42rem 0.9rem;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: #334155;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    }
+
+    /* =====================================================================
+       플랫폼 홈: 심플 배너 & 픽토그램 모듈 카드
+       ===================================================================== */
+    .dw-home-wrap {
+        max-width: 1320px;
+        margin: 0 auto;
+    }
+    .dw-hero-compact {
+        background: linear-gradient(135deg, #0f294a 0%, #137fec 100%);
+        border-radius: 15px;
+        padding: 1.35rem 1.8rem;
+        color: #ffffff;
+        margin-bottom: 1.2rem;
+        box-shadow: 0 8px 22px rgba(19, 127, 236, 0.16);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+    }
+    .dw-hero-compact h2 {
+        margin: 0 0 0.22rem 0 !important;
+        font-size: 1.48rem !important;
+        font-weight: 900 !important;
+        color: #ffffff !important;
+        letter-spacing: -0.03em;
+    }
+    .dw-hero-compact p {
+        margin: 0 !important;
+        font-size: 0.88rem !important;
+        color: rgba(255, 255, 255, 0.88) !important;
+    }
+    .dw-hero-stats {
+        display: flex;
+        gap: 10px;
+    }
+    .dw-hero-stat {
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        border-radius: 11px;
+        padding: 0.52rem 0.95rem;
+        min-width: 96px;
+        text-align: center;
+    }
+    .dw-hero-stat .num {
+        font-size: 1.28rem;
+        font-weight: 900;
+        color: #ffffff;
+        line-height: 1.1;
+    }
+    .dw-hero-stat .lbl {
+        font-size: 0.7rem;
+        color: rgba(255, 255, 255, 0.82);
+        font-weight: 600;
+        margin-top: 2px;
+    }
+
+    .dw-picto-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 1.1rem 1.2rem;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+        margin-bottom: 0.55rem;
+        display: flex;
+        align-items: center;
+        gap: 1.05rem;
+        min-height: 128px;
+    }
+    .dw-picto-card.upcoming {
+        background: #fafbfc;
+        border-style: dashed;
+        border-color: #cbd5e1;
+        min-height: 104px;
+        padding: 0.9rem 1.05rem;
+    }
+    .dw-picto-thumb {
+        width: 124px;
+        height: 92px;
+        flex-shrink: 0;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 4px;
+    }
+    .dw-picto-card.upcoming .dw-picto-thumb {
+        width: 100px;
+        height: 76px;
+        background: #f1f5f9;
+    }
+    .dw-picto-body {
+        flex: 1;
+        min-width: 0;
+    }
+    .dw-mod-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 0.35rem;
+    }
+    .dw-mod-title {
+        font-size: 1.08rem;
+        font-weight: 800;
+        color: #0f172a;
+        letter-spacing: -0.02em;
+    }
+    .dw-mod-desc-short {
+        font-size: 0.85rem;
+        color: #475569;
+        line-height: 1.48;
+        margin-bottom: 0.45rem;
+    }
+    .dw-mod-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+    }
+    .dw-mod-tag {
+        background: #f1f5f9;
+        color: #334155;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 1.5px 7px;
+        font-size: 0.71rem;
+        font-weight: 700;
+    }
+    .dw-badge-live {
+        background: #dcfce7;
+        color: #15803d;
+        border: 1px solid #bbf7d0;
+        border-radius: 999px;
+        padding: 2.5px 9px;
+        font-size: 0.71rem;
+        font-weight: 800;
+        white-space: nowrap;
+    }
+    .dw-badge-soon {
+        background: #f1f5f9;
+        color: #64748b;
+        border: 1px solid #cbd5e1;
+        border-radius: 999px;
+        padding: 2.5px 9px;
+        font-size: 0.71rem;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+
+    /* 섹션 카드 디자인 */
+    .dw-section-card {
+        background: #ffffff;
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        overflow: hidden;
+        margin-bottom: 0.95rem;
+    }
+    .dw-section-header {
+        padding: 0.78rem 1.25rem;
+        border-bottom: 1px solid #f1f5f9;
+        background: rgba(248, 250, 252, 0.85);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .dw-section-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 1.0rem;
+        font-weight: 800;
+        color: #1e293b;
+        margin: 0;
+    }
+    .dw-accent-bar {
+        width: 6px;
+        height: 20px;
+        background-color: #137fec;
+        border-radius: 999px;
+        display: inline-block;
+    }
+    .dw-step-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background-color: #eff6ff;
+        color: #137fec;
+        border: 1px solid #bfdbfe;
+        font-size: 0.71rem;
+        font-weight: 800;
+        letter-spacing: 0.03em;
+        padding: 2px 8px;
+        border-radius: 999px;
+        line-height: 1.25;
+        flex-shrink: 0;
+    }
+    .dw-pill-blue {
+        background-color: #dbeafe;
+        color: #1d4ed8;
+        padding: 0.2rem 0.72rem;
+        border-radius: 999px;
+        font-size: 0.74rem;
+        font-weight: 700;
+    }
+
+    /* 보안코드 엑셀 잠금 카드 */
+    .dw-lock-box {
+        background: #fffbeb;
+        border: 1px solid #fde68a;
+        border-left: 4px solid #d97706;
+        border-radius: 10px;
+        padding: 0.9rem 1.15rem;
+        margin: 0.5rem 0 0.8rem 0;
+        color: #78350f;
+        font-size: 0.85rem;
+        line-height: 1.5;
+    }
+    .dw-unlock-box {
+        background: #ecfdf5;
+        border: 1px solid #a7f3d0;
+        border-left: 4px solid #059669;
+        border-radius: 10px;
+        padding: 0.85rem 1.15rem;
+        margin: 0.5rem 0 0.8rem 0;
+        color: #065f46;
+        font-size: 0.85rem;
+        line-height: 1.5;
+    }
+
+    /* 입력 컨트롤 및 메인 화면 버튼 스타일 */
+    div[data-baseweb="input"] > div,
+    div[data-baseweb="select"] > div {
+        background-color: #f6f7f8 !important;
+        border-color: #dbe0e6 !important;
+        border-radius: 8px !important;
+        font-size: 0.86rem !important;
+        font-weight: 600 !important;
+        color: #111418 !important;
+    }
+    div[data-baseweb="input"] > div:focus-within,
+    div[data-baseweb="select"] > div:focus-within {
+        border-color: #137fec !important;
+        background-color: #ffffff !important;
+        box-shadow: 0 0 0 2px rgba(19, 127, 236, 0.15) !important;
+    }
+    .stNumberInput label, .stSelectbox label, .stTextInput label, .stRadio > label {
+        color: #111418 !important;
+        font-weight: 700 !important;
+        font-size: 0.82rem !important;
+    }
+    div[role="radiogroup"] label,
+    div[role="radiogroup"] label p {
+        font-size: 0.88rem !important;
+        font-weight: 500 !important;
+        line-height: 1.5 !important;
+        color: #1e293b !important;
+    }
+    .main button[kind="primary"],
+    section.stMain button[kind="primary"] {
+        background-color: #137fec !important;
+        border-color: #137fec !important;
+        color: #ffffff !important;
+        font-weight: 700 !important;
+        border-radius: 10px !important;
+        box-shadow: 0 4px 10px rgba(19, 127, 236, 0.22) !important;
+        transition: all 0.15s ease !important;
+    }
+    .main button[kind="primary"]:hover,
+    section.stMain button[kind="primary"]:hover {
+        background-color: #0c6bce !important;
+        border-color: #0c6bce !important;
+    }
+
+    /* 1단계 메인 탭 (대형 세그먼트) */
+    [data-testid="stTabs"] [role="tablist"],
+    [data-baseweb="tab-list"] {
+        display: flex !important;
+        width: 100% !important;
+        gap: 8px !important;
+        background: #e2e8f0 !important;
+        padding: 6px !important;
+        border-radius: 13px !important;
+        border: 1.5px solid #cbd5e1 !important;
+        margin-top: 0.45rem !important;
+        margin-bottom: 0.95rem !important;
+        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+    }
+    [data-testid="stTabs"] [data-testid="stTab"],
+    [data-testid="stTabs"] [role="tab"] {
+        flex: 1 1 0% !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        height: auto !important;
+        min-height: 42px !important;
+        border-radius: 9px !important;
+        padding: 0.58rem 0.9rem !important;
+        background: rgba(255, 255, 255, 0.90) !important;
+        border: 1px solid #cbd5e1 !important;
+        color: #334155 !important;
+        cursor: pointer !important;
+        transition: all 0.16s ease !important;
+    }
+    [data-testid="stTabs"] [data-testid="stTab"] > :not(:first-child),
+    [data-testid="stTabs"] [role="tab"] > :not(:first-child),
+    [data-baseweb="tab-highlight"],
+    [data-baseweb="tab-border"] {
+        display: none !important;
+        height: 0 !important;
+    }
+    [data-testid="stTabs"] [data-testid="stTab"] p,
+    [data-testid="stTabs"] [role="tab"] p {
+        font-size: 0.92rem !important;
+        font-weight: 800 !important;
+        letter-spacing: -0.02em !important;
+        color: inherit !important;
+        margin: 0 !important;
+    }
+    [data-testid="stTabs"] [data-testid="stTab"]:hover,
+    [data-testid="stTabs"] [role="tab"]:hover {
+        background: #ffffff !important;
+        border-color: #137fec !important;
+        color: #137fec !important;
+    }
+    [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
+    [data-testid="stTabs"] [data-testid="stTab"][data-selected="true"],
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+        background: linear-gradient(135deg, #137fec 0%, #0b5ed7 100%) !important;
+        border-color: #0b5ed7 !important;
+        color: #ffffff !important;
+        box-shadow: 0 4px 12px rgba(19, 127, 236, 0.32) !important;
+    }
+    [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p,
+    [data-testid="stTabs"] [data-testid="stTab"][data-selected="true"] p,
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] p {
+        color: #ffffff !important;
+    }
+
+    /* 2단계 하위 세부 탭 */
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [role="tablist"],
+    [data-baseweb="tab-panel"] [data-baseweb="tab-list"] {
+        width: 100% !important;
+        gap: 10px !important;
+        background: #ffffff !important;
+        padding: 7px 9px !important;
+        border-radius: 11px !important;
+        border: 1px solid #e2e8f0 !important;
+        margin-top: 0.1rem !important;
+        margin-bottom: 0.85rem !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+    }
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [data-testid="stTab"],
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [role="tab"] {
+        flex: 0 1 auto !important;
+        min-height: 35px !important;
+        padding: 0.4rem 1.05rem !important;
+        border-radius: 8px !important;
+        background: #f8fafc !important;
+        border: 1px solid #e2e8f0 !important;
+        color: #475569 !important;
+        box-shadow: none !important;
+    }
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [data-testid="stTab"] p,
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [role="tab"] p {
+        font-size: 0.84rem !important;
+        font-weight: 700 !important;
+    }
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [data-testid="stTab"][data-selected="true"],
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+        background: #eff6ff !important;
+        border: 1.5px solid #137fec !important;
+        color: #137fec !important;
+        box-shadow: 0 2px 6px rgba(19, 127, 236, 0.12) !important;
+    }
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p,
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [data-selected="true"] p,
+    [data-testid="stTabPanel"] [data-testid="stTabs"] [role="tab"][aria-selected="true"] p {
+        color: #137fec !important;
+        font-weight: 800 !important;
+    }
+
+    /* KPI 카드 */
+    .dw-kpi-card {
+        background: #ffffff;
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        height: 100%;
+        margin-bottom: 0.7rem;
+    }
+    .dw-kpi-top {
+        padding: 0.95rem 1.05rem 0.75rem 1.05rem;
+    }
+    .dw-kpi-label {
+        font-size: 0.74rem;
+        font-weight: 700;
+        color: #64748b;
+        letter-spacing: -0.01em;
+        margin-bottom: 0.25rem;
+    }
+    .dw-kpi-val {
+        font-size: 1.52rem;
+        font-weight: 900;
+        color: #111418;
+        letter-spacing: -0.03em;
+        line-height: 1.15;
+    }
+    .dw-kpi-foot {
+        background: #f8fafc;
+        border-top: 1px solid #f1f5f9;
+        padding: 0.5rem 1.05rem;
+        font-size: 0.74rem;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    /* 최하위(leaf) KPI/status-card 행만 좌우 높이 자동 통일 (외곽 2단 레이아웃에 영향 없음!) */
+    [data-testid="stHorizontalBlock"]:not(:has([data-testid="stHorizontalBlock"])):has(.status-card),
+    [data-testid="stHorizontalBlock"]:not(:has([data-testid="stHorizontalBlock"])):has(.dw-kpi-card) {
+        align-items: stretch !important;
+    }
+    [data-testid="stHorizontalBlock"]:not(:has([data-testid="stHorizontalBlock"])):has(.status-card) > [data-testid="stColumn"],
+    [data-testid="stHorizontalBlock"]:not(:has([data-testid="stHorizontalBlock"])):has(.dw-kpi-card) > [data-testid="stColumn"] {
+        display: flex !important;
+        flex-direction: column !important;
+    }
+
+    /* 상세 구조검토 카드 */
+    .status-card {
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        background: #ffffff;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        margin-bottom: 0.85rem;
+        overflow: hidden;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+    }
+    .status-card h4 {
+        margin: 0;
+        padding: 0.82rem 1.25rem;
+        background: rgba(248, 250, 252, 0.8);
+        border-bottom: 1px solid #f1f5f9;
+        font-size: 0.96rem;
+        font-weight: 800;
+        color: #1e293b;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .status-card ul {
+        list-style: none;
+        margin: 0;
+        padding: 0.5rem 1.25rem 0.8rem 1.25rem;
+        flex: 1;
+    }
+    .status-card li {
+        padding: 0.5rem 0;
+        border-bottom: 1px dashed #f1f5f9;
+        font-size: 0.86rem;
+        color: #334155;
+        line-height: 1.55;
+    }
+    .status-card li:last-child {
+        border-bottom: none;
+    }
+    .badge-ok {
+        background-color: #dbeafe;
+        color: #1d4ed8;
+        padding: 0.22rem 0.7rem;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 0.76rem;
+        display: inline-block;
+    }
+    .badge-pass {
+        background-color: #dcfce7;
+        color: #15803d;
+        padding: 0.22rem 0.7rem;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 0.76rem;
+        display: inline-block;
+    }
+    .badge-ng {
+        background-color: #fee2e2;
+        color: #dc2626;
+        padding: 0.22rem 0.7rem;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 0.76rem;
+        display: inline-block;
+    }
+    .badge-warn {
+        background-color: #fef3c7;
+        color: #b45309;
+        padding: 0.22rem 0.7rem;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 0.76rem;
+        display: inline-block;
+    }
+
+    /* 최종 판정 배너 */
+    .dw-conclusion-ok {
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        border-radius: 12px;
+        padding: 1.05rem 1.4rem;
+        margin: 0.65rem 0 1.0rem 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+    }
+    .dw-conclusion-ng {
+        background: #fef2f2;
+        border: 1px solid #fecaca;
+        border-radius: 12px;
+        padding: 1.05rem 1.4rem;
+        margin: 0.65rem 0 1.0rem 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+    }
+    .dw-decision-pill-ok {
+        padding: 0.58rem 1.35rem;
+        border-radius: 12px;
+        background: #137fec;
+        color: #ffffff;
+        font-weight: 900;
+        font-size: 0.96rem;
+        box-shadow: 0 4px 10px rgba(19, 127, 236, 0.25);
+        white-space: nowrap;
+    }
+    .dw-decision-pill-ng {
+        padding: 0.58rem 1.35rem;
+        border-radius: 12px;
+        background: #dc2626;
+        color: #ffffff;
+        font-weight: 900;
+        font-size: 0.96rem;
+        box-shadow: 0 4px 10px rgba(220, 38, 38, 0.25);
+        white-space: nowrap;
+    }
+
+    /* Expander 아코디언 카드 디자인 */
+    div[data-testid="stExpander"] {
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 12px !important;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+        overflow: hidden !important;
+    }
+    div[data-testid="stExpander"] summary {
+        background: #f8fafc !important;
+        padding: 0.7rem 1.05rem !important;
+        font-weight: 700 !important;
+        color: #1e293b !important;
+        display: flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+    }
+    div[data-testid="stExpander"] summary [data-testid="stIconMaterial"] {
+        display: none !important;
+    }
+    div[data-testid="stExpander"] details > summary::before {
+        content: "▶";
+        font-size: 0.74rem;
+        color: #137fec;
+        margin-right: 6px;
+        transition: transform 0.15s ease;
+        display: inline-block;
+    }
+    div[data-testid="stExpander"] details[open] > summary::before {
+        content: "▼";
+    }
+</style>
+"""
+
+
+def inject_platform_css() -> None:
+    """대우건설 기술지원 플랫폼 공통 CSS 주입."""
+    st.markdown(PLATFORM_CSS, unsafe_allow_html=True)
+
+
+def render_input_panel_header(title: str = "기본정보 · 조건 입력", tag: str = "INPUT") -> None:
+    """좌측 2열(기본정보 입력 패널) 상단 헤더."""
+    st.markdown(
+        f'<div class="dw-input-panel-head">'
+        f'<span>⚙️ {title}</span>'
+        f'<span class="dw-input-panel-tag">{tag}</span>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_topbar(badge_text: str, status_text: str, team_text: str = "대우건설 건축기술팀") -> None:
+    """상단 공통 상태 바 렌더링."""
+    st.markdown(
+        f'<div class="dw-topbar">'
+        f'<div><span class="dw-topbar-badge">{badge_text}</span></div>'
+        f'<div class="dw-topbar-right">'
+        f'<span style="color:#617589; font-size:0.8rem;">{status_text}</span>'
+        f'<span style="color:#cbd5e1;">|</span>'
+        f'<span>{team_text}</span>'
+        f'</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_page_header(title: str, subtitle: str, right_pill_html: str = "") -> None:
+    """모듈별 상단 페이지 헤더 렌더링."""
+    pill = f'<div class="dw-member-pill">{right_pill_html}</div>' if right_pill_html else ""
+    st.markdown(
+        f'<div class="dw-page-header">'
+        f'<div><h1>{title}</h1><p>{subtitle}</p></div>'
+        f'{pill}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_section_header(title: str, right_badge: str = "", step_label: str = "") -> None:
+    """섹션 카드 상단 바."""
+    step_html = f'<span class="dw-step-badge">{step_label}</span>' if step_label else ""
+    right_html = f'<span class="dw-pill-blue">{right_badge}</span>' if right_badge else ""
+    st.markdown(
+        f'<div class="dw-section-card" style="margin-bottom:0.65rem;">'
+        f'<div class="dw-section-header">'
+        f'<div class="dw-section-title"><span class="dw-accent-bar"></span>{step_html}{title}</div>'
+        f'{right_html}'
+        f'</div></div>',
+        unsafe_allow_html=True,
+    )
