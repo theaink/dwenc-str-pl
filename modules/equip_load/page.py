@@ -949,7 +949,10 @@ def render() -> None:
             safe_site = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in proj["site_name"]).strip("_") or "현장"
             today_tag = datetime.now().strftime("%Y%m%d")
 
-            # 관리자 모드 인증 시 보고서 유의사항·의견 편집 패널을 먼저 반영해 미리보기·다운로드에 즉시 동기화
+            # 상단 1줄 액션 바 슬롯 (아래 편집창 변경사항이 같은 리런에서 HTML 다운로드에 즉시 반영되도록 슬롯 분리)
+            action_slot = st.container()
+
+            # 관리자 모드 인증 시 보고서 유의사항·의견 편집 패널 표시
             if is_admin_unlocked:
                 with st.expander("✏️ 보고서 문구 직접 편집 (관리자 모드 — 유의사항 · 종합의견)", expanded=True):
                     ec1, ec2 = st.columns([1.45, 1.0], gap="medium")
@@ -976,7 +979,7 @@ def render() -> None:
                             st.session_state.eq_notes_ver += 1
                             st.rerun()
                     with er2:
-                        st.caption("💡 수정한 문구는 아래 **실시간 미리보기**와 **HTML 의견서 다운로드**에 즉시 반영됩니다.")
+                        st.caption("💡 수정한 문구는 아래 **실시간 미리보기**와 상단 **HTML 의견서 다운로드**에 즉시 반영됩니다.")
 
             rep_svg = ""
             if results:
@@ -994,64 +997,51 @@ def render() -> None:
                 custom_slab_comment=st.session_state.eq_report_slab_comment,
             )
 
-            col_dl1, col_dl2 = st.columns([1.15, 1.0], gap="large")
-
-            with col_dl1:
-                st.markdown(
-                    '<div class="status-card">'
-                    '<h4>📄 1. 구조검토의견서 (갑지 · 인쇄용 HTML) <span class="badge-pass">상시 다운로드 가능</span></h4>'
-                    '<ul>'
-                    '<li>현장 결재·협조전 첨부용 <b>A4 세로 최적화 공식 의견서</b>입니다.</li>'
-                    '<li>브라우저에서 연 뒤 상단 <b>[인쇄 / PDF 저장]</b> 버튼으로 바로 PDF 변환·인쇄할 수 있습니다.</li>'
-                    '</ul></div>',
-                    unsafe_allow_html=True,
-                )
-                st.download_button(
-                    label="🖨️ 구조검토의견서(갑지) HTML 다운로드",
-                    data=html_doc.encode("utf-8"),
-                    file_name=f"장비하중_구조검토의견서_{safe_site}_{today_tag}.html",
-                    mime="text/html",
-                    type="primary",
-                    use_container_width=True,
-                    key="eq_dl_html_btn",
-                )
-
-            with col_dl2:
+            with action_slot:
                 if not is_admin_unlocked:
-                    st.markdown(
-                        '<div class="dw-lock-box">'
-                        '<b>🔒 2. 관리자 모드 — 계산근거 원본 다운로드 · 보고서 편집</b><br/>'
-                        '전 단계 KDS 수식(<code>=</code>)이 내장된 <b>원본 엑셀 계산서(.xlsx) 다운로드</b> 및 '
-                        '<b>검토의견서 유의사항·의견 직접 편집</b>은 관리자 모드 전환 시 활성화됩니다.'
-                        '</div>',
-                        unsafe_allow_html=True,
-                    )
-                    with st.form("eq_admin_mode_form", clear_on_submit=True):
+                    c_html, c_code, c_go = st.columns([1.45, 1.35, 0.85], gap="small")
+                    with c_html:
+                        st.download_button(
+                            label="🖨️ 구조검토의견서(갑지) HTML 다운로드",
+                            data=html_doc.encode("utf-8"),
+                            file_name=f"장비하중_구조검토의견서_{safe_site}_{today_tag}.html",
+                            mime="text/html",
+                            type="primary",
+                            use_container_width=True,
+                            key="eq_dl_html_btn",
+                        )
+                    with c_code:
                         sec_in = st.text_input(
                             "관리자 모드 보안 코드",
                             type="password",
-                            placeholder="관리자 보안 코드 입력 (계산근거 원본 · 보고서 편집)",
+                            label_visibility="collapsed",
+                            placeholder="🔒 관리자 모드 보안 코드 (원본 엑셀 · 보고서 편집)",
                             max_chars=24,
+                            key="eq_admin_code_input",
                         )
-                        if st.form_submit_button("🔓 관리자 모드로 전환", use_container_width=True):
+                    with c_go:
+                        if st.button("🔓 관리자 모드 전환", use_container_width=True, key="eq_admin_unlock_btn"):
                             if verify_admin_security_code(sec_in):
                                 st.session_state.excel_export_unlocked = True
                                 st.session_state.precision_unlocked = True
                                 st.toast("🔓 관리자 모드 전환 완료 — 원본 엑셀 다운로드 및 보고서 편집이 활성화되었습니다.", icon="✅")
                                 st.rerun()
                             else:
-                                st.error("관리자 보안 코드가 일치하지 않습니다. 건축기술팀 담당자에게 확인해 주세요.")
+                                st.error("관리자 보안 코드가 일치하지 않습니다.")
                 else:
-                    st.markdown(
-                        '<div class="dw-unlock-box">'
-                        '<b>🔓 2. 관리자 모드 활성화됨 (원본 다운로드 · 보고서 편집)</b><br/>'
-                        '상단 편집창에서 <b>보고서 유의사항·의견</b>을 수정하거나, 4개 시트 실시간 수식(<code>=</code>)이 적용된 <b>계산근거 원본 엑셀(.xlsx)</b>을 내려받을 수 있습니다.'
-                        '</div>',
-                        unsafe_allow_html=True,
-                    )
                     xlsx_bytes = build_excel_workbook_bytes(proj, cmn, zones_eval, results, mat_eval)
-                    c_x1, c_x2 = st.columns([2.2, 1.0])
-                    with c_x1:
+                    c_html, c_xlsx, c_lock = st.columns([1.45, 1.35, 0.85], gap="small")
+                    with c_html:
+                        st.download_button(
+                            label="🖨️ 구조검토의견서(갑지) HTML 다운로드",
+                            data=html_doc.encode("utf-8"),
+                            file_name=f"장비하중_구조검토의견서_{safe_site}_{today_tag}.html",
+                            mime="text/html",
+                            type="primary",
+                            use_container_width=True,
+                            key="eq_dl_html_btn",
+                        )
+                    with c_xlsx:
                         st.download_button(
                             label="📥 계산근거 원본 엑셀 (.xlsx)",
                             data=xlsx_bytes,
@@ -1061,13 +1051,13 @@ def render() -> None:
                             use_container_width=True,
                             key="eq_dl_xlsx_btn",
                         )
-                    with c_x2:
+                    with c_lock:
                         if st.button("🔒 관리자 종료", use_container_width=True, key="eq_relock_xlsx_btn"):
                             st.session_state.excel_export_unlocked = False
                             st.session_state.precision_unlocked = False
                             st.rerun()
 
-            st.markdown('<div style="height:0.65rem;"></div>', unsafe_allow_html=True)
+            st.markdown('<div style="height:0.45rem;"></div>', unsafe_allow_html=True)
             preview_height = min(max(1480 + len(results) * 50, 1550), 2400)
             with st.expander("👁️ 구조검토의견서(갑지) 실시간 미리보기", expanded=True):
                 components.html(html_doc, height=preview_height, scrolling=True)
