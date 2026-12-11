@@ -37,6 +37,7 @@ from modules.equip_load.engine import (
 from modules.equip_load.report import (
     build_excel_workbook_bytes,
     build_html_opinion_report,
+    default_opinion_notes_text,
 )
 
 
@@ -319,7 +320,7 @@ def render() -> None:
         tab1, tab2, tab3, tab4 = st.tabs([
             "📊 1. 구역 제원 · 3단계 장비 검토",
             f"⭐ 2. 대표장비 지정 · DB 관리 ({len(ordered_db):,}종)",
-            "🖨️ 3. 검토의견서(갑지) · 보안 엑셀 출력",
+            "🖨️ 3. 검토의견서(갑지) · 관리자 모드",
             "📚 4. KDS 산정기준 · 배근 참고표",
         ])
 
@@ -691,20 +692,58 @@ def render() -> None:
                 st.markdown(f'<div style="text-align:center; margin:0.4rem 0 0.8rem 0;">{svg_code}</div>', unsafe_allow_html=True)
 
                 with st.expander("📐 선택 케이스 KDS 3단계 상세 산정근거 펼쳐보기", expanded=False):
+                    _s1_lv = "ok" if sel_res["stage1_ok"] else ("muted" if sel_res["stage1_text"] in ("-", "구역미검토") else "ng")
+                    _s2p_txt = sel_res.get("stage2_pos_text", "-")
+                    _s2n_txt = sel_res.get("stage2_neg_text", "-")
+                    _s2p_lv = "muted" if _s2p_txt in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res.get("pos_ok") else "ng")
+                    _s2n_lv = "muted" if _s2n_txt in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res.get("neg_ok") else "ng")
+                    _s3_lv = "muted" if sel_res["stage3_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res["stage3_ok"] else "ng")
+                    _rebar_bot = sel_zone.get("rebar_text", "-") if sel_zone else "-"
+                    _rebar_top = sel_zone.get("top_rebar_text", "-") if sel_zone else "-"
                     st.markdown(
-                        f"""
-                        - **장비 제원:** `{sel_res['model']}` ({sel_res['category']}, {sel_res['spec_text']}) — 자체중량 `{sel_res['self_weight_kN']:.1f} kN` + 적재 `{sel_res['applied_payload_kN']:.1f} kN` = **운행 총중량 `P = {sel_res['total_weight_kN']:.1f} kN`**, 동적하중 `Im·P = {sel_res['total_weight_kN'] * cmn['Im']:.1f} kN`, 축간 `Lw = {sel_res['Lw_m']:.2f} m`, 윤간 `Bw = {sel_res['Bw_m']:.2f} m`
-                        - **1차 검토 (보·기둥 여유하중):** `{sel_res['stage1_text']}` (등가분담면적 `A_eq = {sel_res['A_eq']:.2f} ㎡`, 등가 등분포 `weq = {sel_res['weq_text']} kN/㎡`)
-                        - **2차-① 경간 중앙 하부휨 (+M, 정모멘트):** 유효스팬 `L_eff = {sel_res['L_eff']:.2f} m` → `M_D+ = {sel_res.get('MD_pos', 0):.2f}`, `M_eq+ = {sel_res.get('Meq_pos', 0):.2f}` → **`+M_u = {sel_res.get('Mu_pos', 0):.1f} kN·m/m`** vs 중앙 하부근(`{sel_zone.get('rebar_text', '-') if sel_zone else '-'}`) **`φM_n+ = {sel_res.get('phi_Mn_pos', 0):.1f} kN·m/m`** → **`{sel_res.get('stage2_pos_text', '-')}`**
-                        - **2차-② 지점 단부 상부휨 (-M, 부모멘트):** `M_D- = {sel_res.get('MD_neg', 0):.2f}`, `M_eq- = {sel_res.get('Meq_neg', 0):.2f}` → **`-M_u = {sel_res.get('Mu_neg', 0):.1f} kN·m/m`** vs 단부 상부근(`{sel_zone.get('top_rebar_text', '-') if sel_zone else '-'}`) **`φM_n- = {sel_res.get('phi_Mn_neg', 0):.1f} kN·m/m`** → **`{sel_res.get('stage2_neg_text', '-')}`** *(지배 단면: `{sel_res.get('stage2_gov', '-')}`)*
-                        - **3차 검토 (바퀴 펀칭전단):** 최대 바퀴하중 `P_w = {sel_res.get('Pw', 0.0):.1f} kN` → 계수전단 `V_u = 1.6 × Im × P_w = {sel_res['Vu']:.1f} kN` vs `φV_c = {sel_res['phi_Vc']:,.1f} kN` → **`{sel_res['stage3_text']}`**
-                        - **최종 판정:** **`{sel_res['final_status']}`**
-                        """
+                        f'<ul class="dw-calc-list">'
+                        f'<li><span class="dw-calc-label">• 장비 제원:</span> '
+                        f'<span class="dw-val-strong">{sel_res["model"]}</span> ({sel_res["category"]}, {sel_res["spec_text"]}) — '
+                        f'자체중량 <span class="dw-val-chip">{sel_res["self_weight_kN"]:.1f} kN</span> + '
+                        f'적재 <span class="dw-val-chip">{sel_res["applied_payload_kN"]:.1f} kN</span> = '
+                        f'<b>운행 총중량</b> <span class="dw-val-strong">P = {sel_res["total_weight_kN"]:.1f} kN</span>, '
+                        f'동적하중 <span class="dw-val-chip">Im·P = {sel_res["total_weight_kN"] * cmn["Im"]:.1f} kN</span>, '
+                        f'축간 <span class="dw-val-chip">Lw = {sel_res["Lw_m"]:.2f} m</span>, '
+                        f'윤간 <span class="dw-val-chip">Bw = {sel_res["Bw_m"]:.2f} m</span></li>'
+                        f'<li><span class="dw-calc-label">• 1차 검토 (보·기둥 여유하중):</span> '
+                        f'{_badge_html(sel_res["stage1_text"], _s1_lv)} '
+                        f'(등가분담면적 <span class="dw-val-chip">Aeq = {sel_res["A_eq"]:.2f} ㎡</span>, '
+                        f'등가 등분포 <span class="dw-val-chip">weq = {sel_res["weq_text"]} kN/㎡</span>)</li>'
+                        f'<li><span class="dw-calc-label">• 2차-① 경간 중앙 하부휨 (+M, 정모멘트):</span> '
+                        f'유효스팬 <span class="dw-val-chip">Leff = {sel_res["L_eff"]:.2f} m</span> → '
+                        f'<span class="dw-val-chip">MD+ = {sel_res.get("MD_pos", 0):.2f}</span>, '
+                        f'<span class="dw-val-chip">Meq+ = {sel_res.get("Meq_pos", 0):.2f}</span> → '
+                        f'<span class="dw-val-strong">+Mu = {sel_res.get("Mu_pos", 0):.1f} kN·m/m</span> vs '
+                        f'중앙 하부근(<span class="dw-val-chip">{_rebar_bot}</span>) '
+                        f'<span class="dw-val-strong">φMn+ = {sel_res.get("phi_Mn_pos", 0):.1f} kN·m/m</span> → '
+                        f'{_badge_html(_s2p_txt, _s2p_lv)}</li>'
+                        f'<li><span class="dw-calc-label">• 2차-② 지점 단부 상부휨 (-M, 부모멘트):</span> '
+                        f'<span class="dw-val-chip">MD- = {sel_res.get("MD_neg", 0):.2f}</span>, '
+                        f'<span class="dw-val-chip">Meq- = {sel_res.get("Meq_neg", 0):.2f}</span> → '
+                        f'<span class="dw-val-strong">-Mu = {sel_res.get("Mu_neg", 0):.1f} kN·m/m</span> vs '
+                        f'단부 상부근(<span class="dw-val-chip">{_rebar_top}</span>) '
+                        f'<span class="dw-val-strong">φMn- = {sel_res.get("phi_Mn_neg", 0):.1f} kN·m/m</span> → '
+                        f'{_badge_html(_s2n_txt, _s2n_lv)} '
+                        f'<span style="color:#475569; font-weight:700;">(지배 단면: {sel_res.get("stage2_gov", "-")})</span></li>'
+                        f'<li><span class="dw-calc-label">• 3차 검토 (바퀴 펀칭전단):</span> '
+                        f'최대 바퀴하중 <span class="dw-val-chip">Pw = {sel_res.get("Pw", 0.0):.1f} kN</span> → '
+                        f'계수전단 <span class="dw-val-strong">Vu = 1.6 × Im × Pw = {sel_res["Vu"]:.1f} kN</span> vs '
+                        f'<span class="dw-val-strong">φVc = {sel_res["phi_Vc"]:,.1f} kN</span> → '
+                        f'{_badge_html(sel_res["stage3_text"], _s3_lv)}</li>'
+                        f'<li><span class="dw-calc-label">• 최종 판정:</span> '
+                        f'{_badge_html(sel_res["final_status"], sel_res["final_level"])}</li>'
+                        f'</ul>',
+                        unsafe_allow_html=True,
                     )
 
             st.markdown(
                 f'<div class="status-card" style="margin-top:0.6rem;">'
-                f'<h4>내수압 슬래브(기초판) 아웃리거 지압강도 자동 검토 (KDS 14 20 20) {_badge_html(mat_eval["status"], mat_eval["level"])}</h4>'
+                f'<h4>기초(내수압포함) 아웃리거 지압강도 자동 검토 (KDS 14 20 20) {_badge_html(mat_eval["status"], mat_eval["level"])}</h4>'
                 f'<ul>'
                 f'<li><b>최대 아웃리거 축하중 (Pmax):</b> {mat_eval["P_max"]:.1f} kN &nbsp;→&nbsp; <b>계수 집중하중 (Pu = 1.6·Pmax):</b> {mat_eval["Pu"]:,.1f} kN</li>'
                 f'<li><b>지압강도 식:</b> φPn = 0.65 × 0.85 × fck × {mat_eval["B_mm"]}² / 1000 = <b>{mat_eval["coeff"]:,.1f}·fck</b> ≥ Pu ({mat_eval["Pu"]:,.1f} kN) &nbsp;→&nbsp; <b>요구강도 fck ≥ {mat_eval["fck_req"]:.2f} MPa</b> (적용 내수압 fck = {mat_eval["fck_mat"]:.1f} MPa)</li>'
@@ -888,22 +927,72 @@ def render() -> None:
                             st.rerun()
 
         # =====================================================================
-        # TAB 3: 구조검토의견서(갑지) HTML 출력 & 보안코드 잠금 엑셀(.xlsx) 다운로드
+        # TAB 3: 구조검토의견서(갑지) HTML 출력 & 관리자 모드 (원본 엑셀·보고서 편집)
         # =====================================================================
         with tab3:
             render_section_header(
-                "구조검토의견서(갑지) 다운로드 및 보안 엑셀 계산서 출력",
-                right_badge="의견서 자유출력 · 엑셀 보안코드 보호",
+                "구조검토의견서(갑지) 출력 및 관리자 모드",
+                right_badge="의견서 상시출력 · 관리자 모드(원본 다운로드·보고서 편집)",
             )
+
+            is_admin_unlocked = bool(
+                st.session_state.get("excel_export_unlocked", False)
+                or st.session_state.get("precision_unlocked", False)
+            )
+            if "eq_report_notes" not in st.session_state:
+                st.session_state.eq_report_notes = default_opinion_notes_text(cmn["fck_min"])
+            if "eq_report_slab_comment" not in st.session_state:
+                st.session_state.eq_report_slab_comment = ""
+            if "eq_notes_ver" not in st.session_state:
+                st.session_state.eq_notes_ver = 0
+
+            safe_site = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in proj["site_name"]).strip("_") or "현장"
+            today_tag = datetime.now().strftime("%Y%m%d")
+
+            # 관리자 모드 인증 시 보고서 유의사항·의견 편집 패널을 먼저 반영해 미리보기·다운로드에 즉시 동기화
+            if is_admin_unlocked:
+                with st.expander("✏️ 보고서 문구 직접 편집 (관리자 모드 — 유의사항 · 종합의견)", expanded=True):
+                    ec1, ec2 = st.columns([1.45, 1.0], gap="medium")
+                    with ec1:
+                        st.session_state.eq_report_notes = st.text_area(
+                            "시공 및 장비 운행 시 필수 유의사항 (한 줄당 1개 항목 · ':' 앞은 굵게 자동 서식)",
+                            value=st.session_state.eq_report_notes,
+                            height=145,
+                            key=f"eq_notes_editor_{st.session_state.eq_notes_ver}",
+                        )
+                    with ec2:
+                        st.session_state.eq_report_slab_comment = st.text_area(
+                            "중간층·지붕층 검토 의견 직접 수정 (비워두면 판정 결과에 따라 자동 생성)",
+                            value=st.session_state.eq_report_slab_comment,
+                            height=145,
+                            placeholder="비워두면 기본 자동 의견 문구가 적용됩니다.",
+                            key=f"eq_slab_cmt_editor_{st.session_state.eq_notes_ver}",
+                        )
+                    er1, er2 = st.columns([1.4, 4.6])
+                    with er1:
+                        if st.button("↩️ 기본 문구로 되돌리기", use_container_width=True, key="eq_notes_reset_btn"):
+                            st.session_state.eq_report_notes = default_opinion_notes_text(cmn["fck_min"])
+                            st.session_state.eq_report_slab_comment = ""
+                            st.session_state.eq_notes_ver += 1
+                            st.rerun()
+                    with er2:
+                        st.caption("💡 수정한 문구는 아래 **실시간 미리보기**와 **HTML 의견서 다운로드**에 즉시 반영됩니다.")
 
             rep_svg = ""
             if results:
                 ng_first = next((r for r in results if r["final_level"] == "ng"), results[0])
                 rep_svg = render_equipment_svg(ng_first, zones_by_name.get(ng_first["zone"]), cmn)
 
-            html_doc = build_html_opinion_report(proj, cmn, zones_eval, results, mat_eval, svg_html=rep_svg)
-            safe_site = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in proj["site_name"]).strip("_") or "현장"
-            today_tag = datetime.now().strftime("%Y%m%d")
+            html_doc = build_html_opinion_report(
+                proj,
+                cmn,
+                zones_eval,
+                results,
+                mat_eval,
+                svg_html=rep_svg,
+                custom_notes=st.session_state.eq_report_notes,
+                custom_slab_comment=st.session_state.eq_report_slab_comment,
+            )
 
             col_dl1, col_dl2 = st.columns([1.15, 1.0], gap="large")
 
@@ -928,38 +1017,35 @@ def render() -> None:
                 )
 
             with col_dl2:
-                is_excel_unlocked = bool(
-                    st.session_state.get("excel_export_unlocked", False)
-                    or st.session_state.get("precision_unlocked", False)
-                )
-                if not is_excel_unlocked:
+                if not is_admin_unlocked:
                     st.markdown(
                         '<div class="dw-lock-box">'
-                        '<b>🔒 2. 수식 연동형 엑셀 구조계산서 (.xlsx) — 보안 코드 필요</b><br/>'
-                        '전 단계 KDS 산정식(<code>=</code>)과 중간 계산과정·상세풀이·1,422종 DB가 내장된 원본 계산시트는 <b>관리자 보안 코드</b> 인증 시 다운로드가 활성화됩니다.'
+                        '<b>🔒 2. 관리자 모드 — 계산근거 원본 다운로드 · 보고서 편집</b><br/>'
+                        '전 단계 KDS 수식(<code>=</code>)이 내장된 <b>원본 엑셀 계산서(.xlsx) 다운로드</b> 및 '
+                        '<b>검토의견서 유의사항·의견 직접 편집</b>은 관리자 모드 전환 시 활성화됩니다.'
                         '</div>',
                         unsafe_allow_html=True,
                     )
-                    with st.form("eq_excel_security_form", clear_on_submit=True):
+                    with st.form("eq_admin_mode_form", clear_on_submit=True):
                         sec_in = st.text_input(
-                            "엑셀 다운로드 보안 코드",
+                            "관리자 모드 보안 코드",
                             type="password",
-                            placeholder="보안 코드 입력 후 잠금 해제 클릭",
+                            placeholder="관리자 보안 코드 입력 (계산근거 원본 · 보고서 편집)",
                             max_chars=24,
                         )
-                        if st.form_submit_button("🔓 보안 코드 확인 (엑셀 잠금 해제)", use_container_width=True):
+                        if st.form_submit_button("🔓 관리자 모드로 전환", use_container_width=True):
                             if verify_admin_security_code(sec_in):
                                 st.session_state.excel_export_unlocked = True
                                 st.session_state.precision_unlocked = True
-                                st.toast("🔓 보안 인증 완료 — 엑셀 계산서 다운로드가 활성화되었습니다.", icon="✅")
+                                st.toast("🔓 관리자 모드 전환 완료 — 원본 엑셀 다운로드 및 보고서 편집이 활성화되었습니다.", icon="✅")
                                 st.rerun()
                             else:
-                                st.error("보안 코드가 일치하지 않습니다. 건축기술팀 담당자에게 확인해 주세요.")
+                                st.error("관리자 보안 코드가 일치하지 않습니다. 건축기술팀 담당자에게 확인해 주세요.")
                 else:
                     st.markdown(
                         '<div class="dw-unlock-box">'
-                        '<b>🔓 2. 100% 수식 연동형 엑셀 구조계산서 (.xlsx) — 보안 인증 완료</b><br/>'
-                        '<b>[1_갑지 · 2_수식계산서 · 3_케이스별 상세풀이 · 4_장비제원 DB]</b> 4개 시트 전 셀에 실시간 엑셀 수식(<code>=</code>)이 적용된 계산서를 내려받습니다.'
+                        '<b>🔓 2. 관리자 모드 활성화됨 (원본 다운로드 · 보고서 편집)</b><br/>'
+                        '상단 편집창에서 <b>보고서 유의사항·의견</b>을 수정하거나, 4개 시트 실시간 수식(<code>=</code>)이 적용된 <b>계산근거 원본 엑셀(.xlsx)</b>을 내려받을 수 있습니다.'
                         '</div>',
                         unsafe_allow_html=True,
                     )
@@ -967,7 +1053,7 @@ def render() -> None:
                     c_x1, c_x2 = st.columns([2.2, 1.0])
                     with c_x1:
                         st.download_button(
-                            label="📥 엑셀 계산서 (.xlsx) 다운로드",
+                            label="📥 계산근거 원본 엑셀 (.xlsx)",
                             data=xlsx_bytes,
                             file_name=f"골조_장비하중_구조검토서_{safe_site}_{today_tag}.xlsx",
                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -976,7 +1062,7 @@ def render() -> None:
                             key="eq_dl_xlsx_btn",
                         )
                     with c_x2:
-                        if st.button("🔒 다시 잠금", use_container_width=True, key="eq_relock_xlsx_btn"):
+                        if st.button("🔒 관리자 종료", use_container_width=True, key="eq_relock_xlsx_btn"):
                             st.session_state.excel_export_unlocked = False
                             st.session_state.precision_unlocked = False
                             st.rerun()

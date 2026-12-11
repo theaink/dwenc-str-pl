@@ -83,6 +83,36 @@ def _fmt_cat_html(category: str) -> str:
     return escape(c)
 
 
+def default_opinion_notes_text(fck_min: float = 21.0) -> str:
+    """검토의견서 하단 [시공 및 장비 운행 시 필수 유의사항] 기본 문구."""
+    return "\n".join([
+        f"1) 콘크리트 강도 확보: 슬래브 설계기준강도 100% (또는 최소 {fck_min:.0f} MPa 이상) 양생 확인 후 장비 진입할 것.",
+        "2) 운행 관리: 충격계수 절감을 위해 시속 5 km 이하 서행 운행(급제동·급선회 금지)하며, 운행 스팬 내 자재 야적 및 장비 2대 이상 동시 진입을 금지할 것.",
+        "3) 아웃리거 보강: 아웃리거 전개 또는 장시간 정차 시 기둥·벽체 직상부에 배치하거나, 각 지점 하부에 J/S(30t/본)를 최하층 기초 상부까지 설치할 것.",
+        "4) 재검토 조건: 장비 모델 변경, 적재중량 증가, 슬래브 배근·두께·잔여하중 변경 시 반드시 본 시스템으로 재검토할 것.",
+    ])
+
+
+def _format_notes_html(notes_text: str) -> str:
+    """줄바꿈 텍스트를 안전한 HTML 유의사항 목록으로 변환 (콜론 앞 소제목 자동 굵게 처리)."""
+    lines_html: List[str] = []
+    for raw in str(notes_text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if ":" in line:
+            head, body = line.split(":", 1)
+            # 예: "1) 콘크리트 강도 확보" -> "1) <b>콘크리트 강도 확보:</b>"
+            if ")" in head[:6]:
+                num, title = head.split(")", 1)
+                lines_html.append(f"{escape(num)}) <b>{escape(title.strip())}:</b> {escape(body.strip())}")
+            else:
+                lines_html.append(f"<b>{escape(head.strip())}:</b> {escape(body.strip())}")
+        else:
+            lines_html.append(escape(line))
+    return "<br>\n      ".join(lines_html)
+
+
 def build_html_opinion_report(
     project: Dict[str, Any],
     common: Dict[str, Any],
@@ -90,6 +120,8 @@ def build_html_opinion_report(
     results: List[Dict[str, Any]],
     mat_eval: Dict[str, Any],
     svg_html: str = "",
+    custom_notes: str | None = None,
+    custom_slab_comment: str | None = None,
 ) -> str:
     """A4 세로 인쇄 최적화 공식 구조검토의견서(갑지) HTML 생성."""
     now_str = project.get("review_date") or datetime.now().strftime("%Y-%m-%d")
@@ -168,7 +200,11 @@ def build_html_opinion_report(
             f"아웃리거 전개 없음 (콘크리트 양생강도 {common['fck_min']:.0f} MPa 이상 확보 조건)"
         )
 
-    if ng_cnt > 0:
+    if custom_slab_comment and str(custom_slab_comment).strip():
+        slab_comment = "<br>".join(
+            escape(ln.strip()) for ln in str(custom_slab_comment).splitlines() if ln.strip()
+        )
+    elif ng_cnt > 0:
         slab_comment = (
             "• <b style='color:#dc2626;'>[주의]</b> 일부 장비가 보·기둥 여유하중, 슬래브 실제 휨강도(중앙하부 φMn+ / 단부상부 φMn-), 또는 펀칭전단(φVc) 기준을 초과(NG)합니다. "
             "해당 장비는 적재하중 감량, 운행경로 조정, 또는 하부 J/S 보강(30t/본, 최하층 기초까지 설치) 후 투입해야 합니다."
@@ -178,6 +214,9 @@ def build_html_opinion_report(
             "• 검토된 모든 공중 슬래브 투입 장비가 1차(보·기둥 여유하중), 2차(슬래브 상·하부 실제 휨강도 φMn), "
             "3차(바퀴 펀칭전단 φVc) 기준을 충족합니다. 단, 아웃리거 전개 시 기둥·벽체 직상부 배치 또는 하부 J/S 보강이 필수입니다."
         )
+
+    notes_source = custom_notes if (custom_notes is not None and str(custom_notes).strip()) else default_opinion_notes_text(common["fck_min"])
+    notes_body_html = _format_notes_html(notes_source)
 
     chk_badge = f" / [확인필요(미등록): {chk_cnt}건]" if chk_cnt > 0 else ""
     svg_block = (
@@ -406,10 +445,7 @@ def build_html_opinion_report(
 
     <div class="notes">
       <b>[시공 및 장비 운행 시 필수 유의사항]</b><br>
-      1) <b>콘크리트 강도 확보:</b> 슬래브 설계기준강도 100% (또는 최소 {common['fck_min']:.0f} MPa 이상) 양생 확인 후 장비 진입할 것.<br>
-      2) <b>운행 관리:</b> 충격계수 절감을 위해 시속 5 km 이하 서행 운행(급제동·급선회 금지)하며, 운행 스팬 내 자재 야적 및 장비 2대 이상 동시 진입을 금지할 것.<br>
-      3) <b>아웃리거 보강:</b> 아웃리거 전개 또는 장시간 정차 시 기둥·벽체 직상부에 배치하거나, 각 지점 하부에 J/S(30t/본)를 최하층 기초 상부까지 설치할 것.<br>
-      4) <b>재검토 조건:</b> 장비 모델 변경, 적재중량 증가, 슬래브 배근·두께·잔여하중 변경 시 반드시 본 시스템으로 재검토할 것.
+      {notes_body_html}
     </div>
   </div>
 </div>

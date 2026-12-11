@@ -486,6 +486,7 @@ PLATFORM_CSS = """
 
     /* 입력 컨트롤 및 메인 화면 버튼 스타일 (A-1 클린 화이트 + 또렷한 테두리 — 전 레이어 적용) */
     [data-testid="stTextInput"] div[data-baseweb="input"],
+    [data-testid="stTextArea"] div[data-baseweb="textarea"],
     [data-testid="stNumberInput"] [data-testid="stNumberInputContainer"],
     [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
         background-color: #ffffff !important;
@@ -866,6 +867,64 @@ PLATFORM_CSS = """
         font-size: 0.96rem;
         box-shadow: 0 4px 10px rgba(220, 38, 38, 0.25);
         white-space: nowrap;
+    }
+
+    /* 인라인 코드·수치 칩 고대비 시인성 개선 (흐릿한 기본 초록 고정폭 폰트 제거) */
+    .stMarkdown code,
+    [data-testid="stMarkdownContainer"] code {
+        font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', sans-serif !important;
+        font-size: 0.87rem !important;
+        font-weight: 700 !important;
+        color: #0b1e3d !important;
+        background-color: #e8f1fd !important;
+        border: 1px solid #bfdbfe !important;
+        border-radius: 5px !important;
+        padding: 1px 6px !important;
+        font-variant-numeric: tabular-nums !important;
+    }
+    .dw-calc-list {
+        list-style: none;
+        margin: 0;
+        padding: 0.25rem 0.2rem;
+    }
+    .dw-calc-list li {
+        padding: 0.52rem 0.4rem;
+        border-bottom: 1px dashed #e2e8f0;
+        font-size: 0.90rem;
+        color: #0f172a;
+        line-height: 1.65;
+    }
+    .dw-calc-list li:last-child {
+        border-bottom: none;
+    }
+    .dw-calc-label {
+        font-weight: 800;
+        color: #0b1e3d;
+        margin-right: 4px;
+    }
+    .dw-val-chip {
+        display: inline-block;
+        font-weight: 800;
+        font-size: 0.86rem;
+        color: #0b1e3d;
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        border-radius: 5px;
+        padding: 0 6px;
+        margin: 0 1px;
+        font-variant-numeric: tabular-nums;
+    }
+    .dw-val-strong {
+        display: inline-block;
+        font-weight: 900;
+        font-size: 0.88rem;
+        color: #1d4ed8;
+        background: #dbeafe;
+        border: 1px solid #93c5fd;
+        border-radius: 5px;
+        padding: 0 7px;
+        margin: 0 1px;
+        font-variant-numeric: tabular-nums;
     }
 
     /* Expander 아코디언 카드 디자인 */
