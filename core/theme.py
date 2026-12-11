@@ -16,13 +16,13 @@ PLATFORM_CSS = """
         font-family: 'Material Symbols Rounded', 'Material Symbols Outlined' !important;
     }
     .stApp {
-        background-color: #f4f6f9 !important;
-        color: #111418 !important;
+        background-color: #ffffff !important;
+        color: #0f172a !important;
     }
-    /* 와이드 화면 전체 활용 (좌측 1열 모듈레일 + 좌측 2열 입력패널 + 우측 넓은 메인화면) */
+    /* 와이드 화면 전체 활용 */
     .block-container {
         max-width: 100% !important;
-        padding: 1.1rem 1.6rem 2.8rem 1.25rem !important;
+        padding: 0.9rem 1.8rem 2.6rem 1.8rem !important;
     }
 
     /* =====================================================================
@@ -403,61 +403,102 @@ PLATFORM_CSS = """
         white-space: nowrap;
     }
 
-    /* 섹션 카드 디자인 */
+    /* 미니멀 1줄 슬림 헤더 (대안 2 톤) */
+    .dw-slim-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding-bottom: 0.55rem;
+        margin-bottom: 0.65rem;
+        border-bottom: 1.5px solid #0b1e3d;
+    }
+    .dw-slim-title {
+        font-size: 1.32rem;
+        font-weight: 900;
+        color: #0b1e3d;
+        letter-spacing: -0.03em;
+        line-height: 1.2;
+    }
+    .dw-slim-sub {
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: #64748b;
+        margin-left: 0.55rem;
+    }
+    .dw-slim-summary {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 0.80rem;
+        font-weight: 700;
+        color: #334155;
+    }
+    .dw-sum-sep {
+        color: #cbd5e1;
+        font-weight: 400;
+    }
+    .dw-sum-ok { color: #15803d; font-weight: 800; }
+    .dw-sum-warn { color: #b45309; font-weight: 800; }
+    .dw-sum-ng { color: #dc2626; font-weight: 800; }
+
+    /* 섹션 헤더 — 미니멀 화이트 1px 구분선 (대안 2 톤) */
     .dw-section-card {
-        background: #ffffff;
-        border-radius: 12px;
-        border: 1px solid #e2e8f0;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-        overflow: hidden;
-        margin-bottom: 0.95rem;
+        background: transparent;
+        border-radius: 0;
+        border: none;
+        border-bottom: 1.5px solid #cbd5e1;
+        box-shadow: none;
+        overflow: visible;
+        margin-top: 0.35rem;
+        margin-bottom: 0.6rem;
     }
     .dw-section-header {
-        padding: 0.78rem 1.25rem;
-        border-bottom: 1px solid #f1f5f9;
-        background: rgba(248, 250, 252, 0.85);
+        padding: 0.25rem 0.1rem 0.42rem 0.1rem;
+        border-bottom: none;
+        background: transparent;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 0.6rem;
     }
     .dw-section-title {
         display: flex;
         align-items: center;
         gap: 8px;
-        font-size: 1.0rem;
+        font-size: 0.96rem;
         font-weight: 800;
-        color: #1e293b;
+        color: #0f172a;
         margin: 0;
+        letter-spacing: -0.02em;
     }
     .dw-accent-bar {
-        width: 6px;
-        height: 20px;
-        background-color: #137fec;
-        border-radius: 999px;
-        display: inline-block;
+        display: none;
     }
     .dw-step-badge {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        background-color: #eff6ff;
-        color: #137fec;
-        border: 1px solid #bfdbfe;
-        font-size: 0.71rem;
+        background-color: #0b1e3d;
+        color: #ffffff;
+        border: none;
+        font-size: 0.70rem;
         font-weight: 800;
         letter-spacing: 0.03em;
         padding: 2px 8px;
-        border-radius: 999px;
-        line-height: 1.25;
+        border-radius: 4px;
+        line-height: 1.3;
         flex-shrink: 0;
     }
     .dw-pill-blue {
-        background-color: #dbeafe;
-        color: #1d4ed8;
-        padding: 0.2rem 0.72rem;
-        border-radius: 999px;
-        font-size: 0.74rem;
-        font-weight: 700;
+        background-color: transparent;
+        color: #64748b;
+        padding: 0;
+        border-radius: 0;
+        font-size: 0.76rem;
+        font-weight: 600;
     }
 
     /* 보안코드 엑셀 잠금 카드 */
@@ -537,30 +578,32 @@ PLATFORM_CSS = """
         font-size: 0.82rem !important;
     }
 
-    /* B. 메인 데이터 입력 표(st.data_editor / stDataFrame) 시각 강조 */
+    /* 메인 데이터 입력 표(st.data_editor / stDataFrame) — 미니멀 1px 테두리 */
     [data-testid="stDataFrame"] {
         background: #ffffff !important;
-        border: 1.5px solid #93c5fd !important;
-        border-radius: 10px !important;
-        box-shadow: 0 2px 10px rgba(19, 127, 236, 0.08) !important;
+        border: 1px solid #cbd5e1 !important;
+        border-radius: 6px !important;
+        box-shadow: none !important;
         overflow: hidden !important;
     }
 
-    /* C. STEP 2 상단 신규 장비 추가 바(연한 블루 틴트 컨테이너) */
+    /* 상단 공통조건 바 & STEP 2 장비 추가 바 — 차분한 화이트·슬레이트 1px 톤 */
+    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-cond-strip-marker),
     [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-add-bar-marker) {
-        background: #f0f7ff !important;
-        border: 1.5px solid #bfdbfe !important;
-        border-radius: 12px !important;
-        padding: 0.72rem 0.9rem 0.55rem 0.9rem !important;
-        margin-bottom: 0.65rem !important;
-        box-shadow: 0 1px 4px rgba(19, 127, 236, 0.06) !important;
+        background: #f8fafc !important;
+        border: 1px solid #cbd5e1 !important;
+        border-radius: 8px !important;
+        padding: 0.65rem 0.9rem 0.5rem 0.9rem !important;
+        margin-bottom: 0.6rem !important;
+        box-shadow: none !important;
     }
+    .dw-cond-strip-marker,
     .dw-add-bar-marker {
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         font-weight: 800;
-        color: #1d4ed8;
+        color: #0b1e3d;
         letter-spacing: -0.01em;
-        margin-bottom: 0.25rem;
+        margin-bottom: 0.22rem;
     }
     div[role="radiogroup"] label,
     div[role="radiogroup"] label p {
@@ -585,35 +628,37 @@ PLATFORM_CSS = """
         border-color: #0c6bce !important;
     }
 
-    /* 1단계 메인 탭 (대형 세그먼트) */
+    /* 1단계 메인 탭 — 미니멀 밑줄형 (대안 2 톤) */
     [data-testid="stTabs"] [role="tablist"],
     [data-baseweb="tab-list"] {
         display: flex !important;
         width: 100% !important;
-        gap: 8px !important;
-        background: #e2e8f0 !important;
-        padding: 6px !important;
-        border-radius: 13px !important;
-        border: 1.5px solid #cbd5e1 !important;
-        margin-top: 0.45rem !important;
-        margin-bottom: 0.95rem !important;
-        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+        gap: 20px !important;
+        background: transparent !important;
+        padding: 0 !important;
+        border-radius: 0 !important;
+        border: none !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+        margin-top: 0.15rem !important;
+        margin-bottom: 0.85rem !important;
+        box-shadow: none !important;
     }
     [data-testid="stTabs"] [data-testid="stTab"],
     [data-testid="stTabs"] [role="tab"] {
-        flex: 1 1 0% !important;
+        flex: 0 1 auto !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
         height: auto !important;
-        min-height: 42px !important;
-        border-radius: 9px !important;
-        padding: 0.58rem 0.9rem !important;
-        background: rgba(255, 255, 255, 0.90) !important;
-        border: 1px solid #cbd5e1 !important;
-        color: #334155 !important;
+        min-height: 36px !important;
+        border-radius: 0 !important;
+        padding: 0.45rem 0.35rem 0.55rem 0.35rem !important;
+        background: transparent !important;
+        border: none !important;
+        border-bottom: 2.5px solid transparent !important;
+        color: #64748b !important;
         cursor: pointer !important;
-        transition: all 0.16s ease !important;
+        transition: color 0.15s ease, border-color 0.15s ease !important;
     }
     [data-testid="stTabs"] [data-testid="stTab"] > :not(:first-child),
     [data-testid="stTabs"] [role="tab"] > :not(:first-child),
@@ -624,30 +669,31 @@ PLATFORM_CSS = """
     }
     [data-testid="stTabs"] [data-testid="stTab"] p,
     [data-testid="stTabs"] [role="tab"] p {
-        font-size: 0.92rem !important;
-        font-weight: 800 !important;
+        font-size: 0.88rem !important;
+        font-weight: 700 !important;
         letter-spacing: -0.02em !important;
         color: inherit !important;
         margin: 0 !important;
     }
     [data-testid="stTabs"] [data-testid="stTab"]:hover,
     [data-testid="stTabs"] [role="tab"]:hover {
-        background: #ffffff !important;
-        border-color: #137fec !important;
-        color: #137fec !important;
+        background: transparent !important;
+        border-bottom-color: #94a3b8 !important;
+        color: #0f172a !important;
     }
     [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
     [data-testid="stTabs"] [data-testid="stTab"][data-selected="true"],
     [data-testid="stTabs"] [role="tab"][aria-selected="true"] {
-        background: linear-gradient(135deg, #137fec 0%, #0b5ed7 100%) !important;
-        border-color: #0b5ed7 !important;
-        color: #ffffff !important;
-        box-shadow: 0 4px 12px rgba(19, 127, 236, 0.32) !important;
+        background: transparent !important;
+        border-bottom: 2.5px solid #0b1e3d !important;
+        color: #0b1e3d !important;
+        box-shadow: none !important;
     }
     [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p,
     [data-testid="stTabs"] [data-testid="stTab"][data-selected="true"] p,
     [data-testid="stTabs"] [role="tab"][aria-selected="true"] p {
-        color: #ffffff !important;
+        color: #0b1e3d !important;
+        font-weight: 800 !important;
     }
 
     /* 2단계 하위 세부 탭 */
