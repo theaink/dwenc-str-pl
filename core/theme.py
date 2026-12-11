@@ -484,26 +484,82 @@ PLATFORM_CSS = """
         line-height: 1.5;
     }
 
-    /* 입력 컨트롤 및 메인 화면 버튼 스타일 */
-    div[data-baseweb="input"] > div,
-    div[data-baseweb="select"] > div {
-        background-color: #f6f7f8 !important;
-        border-color: #dbe0e6 !important;
+    /* 입력 컨트롤 및 메인 화면 버튼 스타일 (A-1 클린 화이트 + 또렷한 테두리 — 전 레이어 적용) */
+    [data-testid="stTextInput"] div[data-baseweb="input"],
+    [data-testid="stNumberInput"] [data-testid="stNumberInputContainer"],
+    [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
+        background-color: #ffffff !important;
+        border: 1.5px solid #94a3b8 !important;
         border-radius: 8px !important;
         font-size: 0.86rem !important;
         font-weight: 600 !important;
-        color: #111418 !important;
+        color: #0f172a !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease !important;
     }
-    div[data-baseweb="input"] > div:focus-within,
-    div[data-baseweb="select"] > div:focus-within {
+    [data-testid="stTextInput"] div[data-baseweb="base-input"],
+    [data-testid="stTextInput"] input,
+    [data-testid="stNumberInput"] div[data-baseweb="input"],
+    [data-testid="stNumberInput"] div[data-baseweb="base-input"],
+    [data-testid="stNumberInput"] input,
+    [data-testid="stSelectbox"] div[data-baseweb="select"] input {
+        background-color: transparent !important;
+        color: #0f172a !important;
+        font-weight: 600 !important;
+    }
+    [data-testid="stNumberInput"] div[data-baseweb="input"] {
+        border: none !important;
+        box-shadow: none !important;
+    }
+    [data-testid="stNumberInput"] button[data-testid="stNumberInputStepDown"],
+    [data-testid="stNumberInput"] button[data-testid="stNumberInputStepUp"] {
+        background-color: #f8fafc !important;
+        color: #334155 !important;
+        border-left: 1px solid #cbd5e1 !important;
+    }
+    [data-testid="stTextInput"] div[data-baseweb="input"]:hover,
+    [data-testid="stNumberInput"] [data-testid="stNumberInputContainer"]:hover,
+    [data-testid="stSelectbox"] div[data-baseweb="select"] > div:hover {
+        background-color: #ffffff !important;
+        border-color: #137fec !important;
+    }
+    [data-testid="stTextInput"] div[data-baseweb="input"]:focus-within,
+    [data-testid="stNumberInput"] [data-testid="stNumberInputContainer"]:focus-within,
+    [data-testid="stSelectbox"] div[data-baseweb="select"] > div:focus-within {
         border-color: #137fec !important;
         background-color: #ffffff !important;
-        box-shadow: 0 0 0 2px rgba(19, 127, 236, 0.15) !important;
+        box-shadow: 0 0 0 3px rgba(19, 127, 236, 0.18) !important;
     }
     .stNumberInput label, .stSelectbox label, .stTextInput label, .stRadio > label {
-        color: #111418 !important;
-        font-weight: 700 !important;
+        color: #0f172a !important;
+        font-weight: 800 !important;
         font-size: 0.82rem !important;
+    }
+
+    /* B. 메인 데이터 입력 표(st.data_editor / stDataFrame) 시각 강조 */
+    [data-testid="stDataFrame"] {
+        background: #ffffff !important;
+        border: 1.5px solid #93c5fd !important;
+        border-radius: 10px !important;
+        box-shadow: 0 2px 10px rgba(19, 127, 236, 0.08) !important;
+        overflow: hidden !important;
+    }
+
+    /* C. STEP 2 상단 신규 장비 추가 바(연한 블루 틴트 컨테이너) */
+    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-add-bar-marker) {
+        background: #f0f7ff !important;
+        border: 1.5px solid #bfdbfe !important;
+        border-radius: 12px !important;
+        padding: 0.72rem 0.9rem 0.55rem 0.9rem !important;
+        margin-bottom: 0.65rem !important;
+        box-shadow: 0 1px 4px rgba(19, 127, 236, 0.06) !important;
+    }
+    .dw-add-bar-marker {
+        font-size: 0.78rem;
+        font-weight: 800;
+        color: #1d4ed8;
+        letter-spacing: -0.01em;
+        margin-bottom: 0.25rem;
     }
     div[role="radiogroup"] label,
     div[role="radiogroup"] label p {

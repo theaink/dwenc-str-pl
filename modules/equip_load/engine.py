@@ -583,21 +583,6 @@ def evaluate_mat_bearing(
 def default_zones() -> List[Dict[str, Any]]:
     return [
         {
-            "name": "내수압 슬래브",
-            "active": "O",
-            "struct_type": "기초(내수압포함)",
-            "h_mm": 400,
-            "fck": 24.0,
-            "rebar_dia": "D16",
-            "rebar_spacing": 200,
-            "top_rebar_dia": "D16",
-            "top_rebar_spacing": 200,
-            "Ls_m": 0.0,
-            "Lg_m": 0.0,
-            "live_load": 50.0,
-            "D_rem": 0.0,
-        },
-        {
             "name": "주차장 중간층",
             "active": "O",
             "struct_type": "RC라멘",
@@ -612,44 +597,10 @@ def default_zones() -> List[Dict[str, Any]]:
             "live_load": 6.0,
             "D_rem": 0.0,
         },
-        {
-            "name": "주차장 지붕층",
-            "active": "O",
-            "struct_type": "무량판",
-            "h_mm": 300,
-            "fck": 24.0,
-            "rebar_dia": "D16",
-            "rebar_spacing": 200,
-            "top_rebar_dia": "D16",
-            "top_rebar_spacing": 150,
-            "Ls_m": 8.4,
-            "Lg_m": 8.4,
-            "live_load": 5.0,
-            "D_rem": 10.0,
-        },
-        {
-            "name": "기타 구역",
-            "active": "X",
-            "struct_type": "RC라멘",
-            "h_mm": 150,
-            "fck": 24.0,
-            "rebar_dia": "D10",
-            "rebar_spacing": 200,
-            "top_rebar_dia": "D10",
-            "top_rebar_spacing": 150,
-            "Ls_m": 2.7,
-            "Lg_m": 8.0,
-            "live_load": 3.0,
-            "D_rem": 0.0,
-        },
     ]
 
 
 def default_equipment_cases() -> List[Dict[str, Any]]:
     return [
         {"model": "30D-9H", "zone": "주차장 중간층", "payload_override": None, "outrigger": "미검토"},
-        {"model": "40B-9", "zone": "주차장 중간층", "payload_override": None, "outrigger": "미검토"},
-        {"model": "시저형 고소작업대 10m (SC10)", "zone": "주차장 중간층", "payload_override": None, "outrigger": "미검토"},
-        {"model": "ECP42CXN", "zone": "내수압 슬래브", "payload_override": None, "outrigger": "검토"},
-        {"model": "30D-9H", "zone": "주차장 지붕층", "payload_override": None, "outrigger": "미검토"},
     ]

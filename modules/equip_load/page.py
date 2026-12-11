@@ -148,6 +148,17 @@ def _status_icon_text(text: str, level: str) -> str:
     return f"{icon} {text}"
 
 
+def _style_status_cell(val: Any) -> str:
+    s = str(val or "")
+    if "🔴" in s:
+        return "background-color: #fef2f2; color: #dc2626; font-weight: 700;"
+    if "🟠" in s:
+        return "background-color: #fffbeb; color: #b45309; font-weight: 700;"
+    if "🟢" in s:
+        return "background-color: #ecfdf5; color: #15803d; font-weight: 700;"
+    return "background-color: #eef2f7; color: #475569; font-weight: 600;"
+
+
 def _badge_html(text: str, level: str) -> str:
     cls = {
         "ok": "badge-pass",
@@ -350,8 +361,12 @@ def render() -> None:
 
             # 키를 고정(구조 변경 시에만 ver 증가)해야 열 너비·스크롤이 수정 중에도 유지된다.
             z_df = pd.DataFrame(z_unified_rows)
+            z_styled = z_df.style.set_properties(
+                subset=["out_lavail", "out_phimn", "out_phivc"],
+                **{"background-color": "#eef2f7", "color": "#0f274c", "font-weight": "700"},
+            )
             edited_z_df = st.data_editor(
-                z_df,
+                z_styled,
                 num_rows="fixed",
                 use_container_width=True,
                 hide_index=True,
@@ -436,7 +451,7 @@ def render() -> None:
                     else:
                         _commit_zones(rem, reset_widget=True)
             with zb_info:
-                st.caption("💡 `✏️` 표시 열을 더블클릭해 수정하면 같은 줄 우측의 `Lavail`, `φMn`, `φVc`가 즉시 재계산됩니다.")
+                st.caption("💡 **흰색 셀(`✏️`)** = 직접 입력·수정  |  **연회색 셀(`여유·휨·펀칭`)** = 자동 계산 결과 (수정 불가)")
 
             zones_by_name = {z["name"]: z for z in zones_eval if z["name"]}
             low_fck_zones = [z["name"] for z in zones_eval if z["is_active"] and z["fck"] < cmn["fck_min"]]
@@ -478,54 +493,56 @@ def render() -> None:
             )
             active_zone_set = set(active_only_zones)
 
-            ca1, ca2, ca3, ca4, ca5 = st.columns([1.25, 2.55, 1.45, 0.85, 0.95])
-            with ca1:
-                sel_group = st.selectbox("장비 종류 필터", cat_groups, index=0, key="eq_cat_group_sel")
+            with st.container(border=True):
+                st.markdown('<div class="dw-add-bar-marker">➕ 신규 투입 장비 추가 (선택 후 우측 추가 버튼 클릭)</div>', unsafe_allow_html=True)
+                ca1, ca2, ca3, ca4, ca5 = st.columns([1.25, 2.55, 1.45, 0.85, 0.95])
+                with ca1:
+                    sel_group = st.selectbox("장비 종류 필터", cat_groups, index=0, key="eq_cat_group_sel")
 
-            picker_items = [
-                x for x in ordered_db
-                if (x.get("is_rep") if sel_group == "★ 대표장비만" else _match_category_group(x.get("category", ""), sel_group))
-            ]
-            if not picker_items:
-                picker_items = ordered_db[:30]
-            picker_models = [x["model"] for x in picker_items]
-            picker_label_map = {x["model"]: _format_picker_label(x) for x in picker_items}
+                picker_items = [
+                    x for x in ordered_db
+                    if (x.get("is_rep") if sel_group == "★ 대표장비만" else _match_category_group(x.get("category", ""), sel_group))
+                ]
+                if not picker_items:
+                    picker_items = ordered_db[:30]
+                picker_models = [x["model"] for x in picker_items]
+                picker_label_map = {x["model"]: _format_picker_label(x) for x in picker_items}
 
-            with ca2:
-                pick_model = st.selectbox(
-                    f"투입 장비 검색·선택 ({len(picker_models):,}종)",
-                    picker_models,
-                    index=0,
-                    format_func=lambda m: picker_label_map.get(m, m),
-                    key="eq_add_model_sel",
-                )
-            with ca3:
-                pick_zone = st.selectbox(
-                    "투입 검토 구역",
-                    active_only_zones,
-                    index=0 if active_only_zones else None,
-                    placeholder="STEP 1 검토 구역 없음",
-                    disabled=(not active_only_zones),
-                    key="eq_add_zone_sel",
-                )
-            with ca4:
-                pick_out = st.selectbox("아웃리거", ["미검토", "검토"], index=0, key="eq_add_out_sel")
-            with ca5:
-                st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
-                if st.button(
-                    "➕ 장비 추가",
-                    type="primary",
-                    disabled=(not active_only_zones or not pick_zone),
-                    use_container_width=True,
-                    key="eq_add_btn",
-                ):
-                    nxt_cases = list(st.session_state.eq_cases_live) + [{
-                        "model": pick_model,
-                        "zone": pick_zone,
-                        "payload_override": None,
-                        "outrigger": pick_out,
-                    }]
-                    _commit_cases(nxt_cases, reset_widget=True)
+                with ca2:
+                    pick_model = st.selectbox(
+                        f"투입 장비 검색·선택 ({len(picker_models):,}종)",
+                        picker_models,
+                        index=0,
+                        format_func=lambda m: picker_label_map.get(m, m),
+                        key="eq_add_model_sel",
+                    )
+                with ca3:
+                    pick_zone = st.selectbox(
+                        "투입 검토 구역",
+                        active_only_zones,
+                        index=0 if active_only_zones else None,
+                        placeholder="STEP 1 검토 구역 없음",
+                        disabled=(not active_only_zones),
+                        key="eq_add_zone_sel",
+                    )
+                with ca4:
+                    pick_out = st.selectbox("아웃리거", ["미검토", "검토"], index=0, key="eq_add_out_sel")
+                with ca5:
+                    st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+                    if st.button(
+                        "➕ 장비 추가",
+                        type="primary",
+                        disabled=(not active_only_zones or not pick_zone),
+                        use_container_width=True,
+                        key="eq_add_btn",
+                    ):
+                        nxt_cases = list(st.session_state.eq_cases_live) + [{
+                            "model": pick_model,
+                            "zone": pick_zone,
+                            "payload_override": None,
+                            "outrigger": pick_out,
+                        }]
+                        _commit_cases(nxt_cases, reset_widget=True)
 
             if not active_only_zones:
                 st.info("STEP 1에서 검토 대상(`O`)으로 설정된 구역이 없습니다. STEP 1에 구역을 입력하고 `검토 = O`로 지정하면 선택지가 표시됩니다.")
@@ -571,8 +588,16 @@ def render() -> None:
                 c_df = pd.DataFrame(c_unified_rows)
                 # 적재조정 열이 전부 비어 있어도 float 유지 (dtype 변동 → 위젯 재생성 → 열 너비 초기화 방지)
                 c_df["payload_override"] = pd.to_numeric(c_df["payload_override"], errors="coerce").astype("float64")
+                c_styled = (
+                    c_df.style
+                    .set_properties(
+                        subset=["no", "cat_spec", "weight_disp"],
+                        **{"background-color": "#eef2f7", "color": "#334155", "font-weight": "600"},
+                    )
+                    .map(_style_status_cell, subset=["s1", "s2", "s3", "final"])
+                )
                 edited_c_df = st.data_editor(
-                    c_df,
+                    c_styled,
                     num_rows="fixed",
                     use_container_width=True,
                     hide_index=True,
@@ -628,21 +653,14 @@ def render() -> None:
                 if new_case_inputs != st.session_state.eq_cases_live:
                     _commit_cases(new_case_inputs)
 
-                cb1, cb2, cb_info = st.columns([1.4, 1.25, 3.8])
+                cb1, cb_info = st.columns([1.45, 5.0])
                 with cb1:
                     cdel_lbl = f"🗑️ 선택 장비 삭제 ({len(sel_case_idxs)}건)" if sel_case_idxs else "🗑️ 선택 장비 삭제"
                     if st.button(cdel_lbl, disabled=(len(sel_case_idxs) == 0), use_container_width=True, key="eq_case_del_btn"):
                         rem_c = [c for i, c in enumerate(st.session_state.eq_cases_live) if i not in set(sel_case_idxs)]
                         _commit_cases(rem_c, reset_widget=True)
-                with cb2:
-                    if st.button("🔄 기본 예시 복원", use_container_width=True, key="eq_case_reset_btn"):
-                        restored = [
-                            {**c, "zone": c["zone"] if c["zone"] in active_zone_set else ""}
-                            for c in default_equipment_cases()
-                        ]
-                        _commit_cases(restored, reset_widget=True)
                 with cb_info:
-                    st.caption("💡 표 안의 **`✏️` 표시 열(장비형식명 · 검토 구역 · 적재조정 · 아웃리거)**을 클릭해 바꾸면 같은 줄의 **1·2·3차 및 최종 판정**이 즉시 갱신됩니다.")
+                    st.caption("💡 **흰색 셀(`✏️`)** = 직접 입력·수정  |  **음영 셀(`종류·총중량·1·2·3차·최종`)** = 자동 조회·판정 결과 (수정 불가)")
             else:
                 st.info("현재 등록된 검토 장비가 없습니다. 상단 **[➕ 장비 추가]** 버튼으로 검토할 장비를 추가해 주세요.")
 

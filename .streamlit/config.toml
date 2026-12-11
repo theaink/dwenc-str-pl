@@ -12,6 +12,6 @@ gatherUsageStats = false
 
 [theme]
 primaryColor = "#137fec"
-backgroundColor = "#f6f7f8"
-secondaryBackgroundColor = "#ffffff"
-textColor = "#111418"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#eff6ff"
+textColor = "#0f172a"
