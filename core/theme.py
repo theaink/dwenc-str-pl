@@ -597,14 +597,19 @@ PLATFORM_CSS = """
         box-shadow: none !important;
     }
 
-    /* STEP 0 · 1 · 2 · 3 각 단계 외곽 구분 박스 — 차분한 스틸블루-그레이 테두리 + 순백 내부 */
+    /* STEP 0 · 1 · 2 · 3 각 단계 외곽 구분 박스 — 엑셀 셀 선택 느낌의 선명한 2px 블루 + 소프트 네온 글로우 */
     [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-step-box-marker) {
         background: #ffffff !important;
-        border: 1.5px solid #9fb3cc !important;
+        border: 2px solid #3b82f6 !important;
         border-radius: 10px !important;
-        padding: 0.85rem 1.05rem 0.80rem 1.05rem !important;
-        margin-bottom: 0.85rem !important;
-        box-shadow: 0 2px 6px rgba(15, 30, 61, 0.05) !important;
+        padding: 0.88rem 1.05rem 0.82rem 1.05rem !important;
+        margin-bottom: 0.95rem !important;
+        box-shadow: 0 0 0 2.5px rgba(59, 130, 246, 0.16), 0 4px 12px rgba(19, 127, 236, 0.10) !important;
+        transition: box-shadow 0.16s ease, border-color 0.16s ease !important;
+    }
+    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-step-box-marker):hover {
+        border-color: #137fec !important;
+        box-shadow: 0 0 0 3.5px rgba(19, 127, 236, 0.22), 0 5px 14px rgba(19, 127, 236, 0.14) !important;
     }
     .dw-cond-strip-marker,
     .dw-add-bar-marker {
