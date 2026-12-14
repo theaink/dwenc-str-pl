@@ -47,6 +47,11 @@ _STEP1_TABLE_COMPONENT = components.declare_component(
     path=str(Path(__file__).resolve().parent / "step1_table"),
 )
 
+_STEP2_TABLE_COMPONENT = components.declare_component(
+    "dw_step2_equip_table",
+    path=str(Path(__file__).resolve().parent / "step2_table"),
+)
+
 
 def _init_state() -> None:
     if "eq_zones_live" not in st.session_state:
@@ -573,79 +578,63 @@ def render() -> None:
                     s3_lvl = "muted" if r["stage3_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if r["stage3_ok"] else "ng")
                     cat_spec_str = f"{r['category']} ({r['spec_text']})" if r["spec_text"] != "-" else r["category"]
                     s1_disp = r["stage1_text"] if r["weq_text"] == "-" else f"{r['weq_text']} → {r['stage1_text']}"
-                    s2_disp = r["stage2_text"]
+                    if "·" in str(r["stage2_text"]):
+                        s2_disp = f"{'OK' if r['stage2_ok'] else 'NG'} (상{r['ratio_neg'] * 100:.0f}%·하{r['ratio_pos'] * 100:.0f}%)"
+                    else:
+                        s2_disp = r["stage2_text"]
 
                     c_unified_rows.append({
                         "_sel": False,
                         "no": idx,
                         "model": c["model"],
                         "cat_spec": cat_spec_str,
-                        "zone": c["zone"] if c["zone"] in active_zone_set else None,
+                        "zone": c["zone"] if c["zone"] in active_zone_set else "",
                         "payload_override": float(c["payload_override"]) if c.get("payload_override") is not None else None,
                         "weight_disp": f"{r['total_weight_kN']:.1f} ({r['self_weight_kN']:.1f}+{r['applied_payload_kN']:.1f})",
                         "outrigger": c["outrigger"],
                         "s1": _status_icon_text(s1_disp, s1_lvl),
+                        "s1_lvl": s1_lvl,
                         "s2": _status_icon_text(s2_disp, s2_lvl),
+                        "s2_lvl": s2_lvl,
                         "s3": _status_icon_text(r["stage3_text"], s3_lvl),
+                        "s3_lvl": s3_lvl,
                         "final": _status_icon_text(r["final_status"], r["final_level"]),
+                        "final_lvl": r["final_level"],
                     })
 
                 if c_unified_rows:
-                    c_df = pd.DataFrame(c_unified_rows)
-                    # 적재조정 열이 전부 비어 있어도 float 유지 (dtype 변동 → 위젯 재생성 → 열 너비 초기화 방지)
-                    c_df["payload_override"] = pd.to_numeric(c_df["payload_override"], errors="coerce").astype("float64")
-                    c_styled = (
-                        c_df.style
-                        .set_properties(
-                            subset=["no", "cat_spec", "weight_disp"],
-                            **{"background-color": "#eef2f7", "color": "#334155", "font-weight": "600"},
+                    with st.container(border=False, key="dw_step2_table_wrap"):
+                        comp_case_records = _STEP2_TABLE_COMPONENT(
+                            rows=c_unified_rows,
+                            models=editor_model_opts,
+                            zones=editor_zone_opts,
+                            ver=int(st.session_state.eq_case_ver),
+                            key=f"eq_case_unified_{st.session_state.eq_case_ver}",
+                            default=None,
                         )
-                        .map(_style_status_cell, subset=["s1", "s2", "s3", "final"])
-                    )
-                    edited_c_df = st.data_editor(
-                        c_styled,
-                        num_rows="fixed",
-                        use_container_width=True,
-                        hide_index=True,
-                        key=f"eq_case_unified_{st.session_state.eq_case_ver}",
-                        disabled=["no", "cat_spec", "weight_disp", "s1", "s2", "s3", "final"],
-                        column_config={
-                            "_sel": st.column_config.CheckboxColumn("선택", width=40),
-                            "no": st.column_config.NumberColumn("No", width=40, format="%d"),
-                            "model": st.column_config.SelectboxColumn("장비형식명 ✏️", options=editor_model_opts, width=160),
-                            "cat_spec": st.column_config.TextColumn("종류 · 규격", width=165),
-                            "zone": st.column_config.SelectboxColumn("검토 구역 ✏️", options=editor_zone_opts, width=170),
-                            "payload_override": st.column_config.NumberColumn(
-                                "적재조정(kN) ✏️",
-                                width=110,
-                                min_value=0.0,
-                                max_value=5000.0,
-                                step=1.0,
-                                format="%.1f",
-                                help="비워두면 공식 DB 적재하중이 자동 적용됩니다. 감량 운행 검토 시 직접 숫자를 입력하세요.",
-                            ),
-                            "weight_disp": st.column_config.TextColumn("총중량 P (자체+적재)", width=150),
-                            "outrigger": st.column_config.SelectboxColumn("아웃리거 ✏️", options=["미검토", "검토"], width=90),
-                            "s1": st.column_config.TextColumn("1차 (보·기둥)", width=170),
-                            "s2": st.column_config.TextColumn("2차 휨 (하부·상부)", width=170),
-                            "s3": st.column_config.TextColumn("3차 (펀칭)", width=170),
-                            "final": st.column_config.TextColumn("최종 종합 판정", width=170),
-                        },
+
+                    active_case_records = (
+                        comp_case_records
+                        if isinstance(comp_case_records, list) and len(comp_case_records) == len(c_unified_rows)
+                        else c_unified_rows
                     )
 
                     new_case_inputs: List[Dict[str, Any]] = []
                     sel_case_idxs: List[int] = []
-                    for idx, rec in enumerate(edited_c_df.to_dict("records")):
+                    for idx, rec in enumerate(active_case_records):
                         if bool(rec.get("_sel", False)):
                             sel_case_idxs.append(idx)
                         pv = rec.get("payload_override")
-                        if pv is not None and pd.isna(pv):
+                        if pv is None or pv == "" or (isinstance(pv, float) and pd.isna(pv)):
                             pv = None
-                        elif pv is not None:
-                            pv = float(pv)
+                        else:
+                            try:
+                                pv = float(pv)
+                            except (TypeError, ValueError):
+                                pv = None
                         m_val = str(rec.get("model") or st.session_state.eq_cases_live[idx]["model"]).strip()
                         z_raw = rec.get("zone")
-                        z_val = "" if (z_raw is None or pd.isna(z_raw)) else str(z_raw).strip()
+                        z_val = "" if (z_raw is None or (isinstance(z_raw, float) and pd.isna(z_raw))) else str(z_raw).strip()
                         if z_val not in active_zone_set:
                             z_val = ""
                         o_val = str(rec.get("outrigger") or "미검토").strip()
@@ -666,7 +655,7 @@ def render() -> None:
                             rem_c = [c for i, c in enumerate(st.session_state.eq_cases_live) if i not in set(sel_case_idxs)]
                             _commit_cases(rem_c, reset_widget=True)
                     with cb_info:
-                        st.caption("💡 **흰색 셀(`✏️`)** = 직접 입력·수정  |  **음영 셀(`종류·총중량·1·2·3차·최종`)** = 자동 조회·판정 결과 (수정 불가)")
+                        st.caption("💡 **흰색 셀** = 직접 입력·수정 (헤더 마우스 오버 시 설명 확인)  |  **음영·색상 셀(`No·종류·총 하중·검토결과`)** = 자동 조회·판정 결과 (수정 불가)")
                 else:
                     st.info("현재 등록된 검토 장비가 없습니다. 상단 **[➕ 장비 추가]** 버튼으로 검토할 장비를 추가해 주세요.")
 

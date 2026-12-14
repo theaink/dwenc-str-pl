@@ -587,15 +587,19 @@ PLATFORM_CSS = """
         overflow: hidden !important;
     }
 
-    /* STEP 1 단일 네이티브 HTML <table> 커스텀 컴포넌트 래퍼 */
+    /* STEP 1 · STEP 2 단일 네이티브 HTML <table> 커스텀 컴포넌트 래퍼 */
     [class*="st-key-dw_step1_table_wrap"],
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stVerticalBlock"] {
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stVerticalBlock"],
+    [class*="st-key-dw_step2_table_wrap"],
+    [class*="st-key-dw_step2_table_wrap"] [data-testid="stVerticalBlock"] {
         gap: 0 !important;
     }
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"] {
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"],
+    [class*="st-key-dw_step2_table_wrap"] [data-testid="stElementContainer"] {
         margin-bottom: 0 !important;
     }
-    [class*="st-key-dw_step1_table_wrap"] iframe {
+    [class*="st-key-dw_step1_table_wrap"] iframe,
+    [class*="st-key-dw_step2_table_wrap"] iframe {
         display: block !important;
         width: 100% !important;
         border: none !important;

@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<style>
+  @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+  html, body {
+    width: 100%;
+    background: transparent;
+    font-family: 'Pretendard', 'Malgun Gothic', '맑은 고딕', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    color: #0f172a;
+    overflow: hidden;
+  }
+  #tbl-wrap {
+    width: 100%;
+    border: 1px solid #94a3b8;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+  }
+  table.dw-s2-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    border-spacing: 0;
+  }
+  table.dw-s2-table th,
+  table.dw-s2-table td {
+    text-align: center;
+    vertical-align: middle;
+    border-right: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+    padding: 0;
+  }
+  table.dw-s2-table th:last-child,
+  table.dw-s2-table td:last-child {
+    border-right: none;
+  }
+  table.dw-s2-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  /* 대분류 경계선: 1행부터 마지막 데이터 행까지 일직선 관통 */
+  table.dw-s2-table .g-end {
+    border-right: 1px solid #94a3b8 !important;
+  }
+
+  /* 1행 대분류 헤더 (STEP 1과 100% 동일 규격) */
+  thead tr.r1 th {
+    height: 29px;
+    font-size: 12.5px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    padding: 0 4px;
+    user-select: none;
+  }
+  /* 2행 세부항목 헤더 */
+  thead tr.r2 th {
+    height: 36px;
+    font-size: 11.8px;
+    font-weight: 700;
+    line-height: 1.18;
+    letter-spacing: -0.02em;
+    padding: 2px 3px;
+    word-break: keep-all;
+    border-bottom: 1.5px solid #94a3b8;
+    user-select: none;
+  }
+  thead th.th-sel-merged {
+    background: #f1f5f9;
+    color: #475569;
+    font-size: 11.8px;
+    font-weight: 700;
+    border-bottom: 1.5px solid #94a3b8;
+    user-select: none;
+  }
+
+  /* STEP 1과 통일된 무채색 회색 ~ 연네이비 톤 */
+  thead tr.r1 th.g-eq   { background: #e5eaf1; color: #1e293b; }
+  thead tr.r2 th.g-eq   { background: #f3f6fa; color: #1e293b; }
+
+  thead tr.r1 th.g-cond { background: #dae3ef; color: #162d4d; }
+  thead tr.r2 th.g-cond { background: #ecf1f8; color: #1e3a5f; }
+
+  thead tr.r1 th.g-res  { background: #dfe5ec; color: #0f172a; }
+  thead tr.r2 th.g-res  { background: #eaeff5; color: #0f172a; border-right-color: #cbd5e1; }
+  thead tr.r2 th.g-res:last-child { border-right: none; }
+
+  /* 데이터 행 */
+  tbody tr {
+    height: 36px;
+    background: #ffffff;
+  }
+  tbody tr:hover td.td-edit {
+    background: #f8fbff;
+  }
+  tbody td {
+    height: 36px;
+    font-size: 12.4px;
+    color: #0f172a;
+    position: relative;
+  }
+  /* 자동 조회/계산 읽기전용 셀 (No, 종류·규격, 총 하중) */
+  tbody td.td-ro {
+    background: #eef2f7;
+    color: #1e293b;
+    font-weight: 600;
+    font-size: 12.2px;
+    padding: 0 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* 1·2·3차 및 최종 판정 셀 (시맨틱 상태 색상) */
+  tbody td.td-status {
+    font-weight: 700;
+    font-size: 12.1px;
+    padding: 0 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  tbody td.st-ok {
+    background: #ecfdf5;
+    color: #15803d;
+  }
+  tbody td.st-warn {
+    background: #fffbeb;
+    color: #b45309;
+  }
+  tbody td.st-ng {
+    background: #fef2f2;
+    color: #dc2626;
+  }
+  tbody td.st-muted {
+    background: #eef2f7;
+    color: #475569;
+    font-weight: 600;
+  }
+
+  /* 입력 컨트롤 — 셀 전체 100% 채움 + 정중앙 정렬 */
+  .cell-input,
+  .cell-select {
+    width: 100%;
+    height: 35px;
+    border: none;
+    outline: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 12.4px;
+    font-weight: 500;
+    color: #0f172a;
+    text-align: center;
+    padding: 0 4px;
+    transition: background-color 0.12s ease, box-shadow 0.12s ease;
+  }
+  .cell-input::placeholder {
+    color: #94a3b8;
+    font-size: 11.5px;
+    font-weight: 400;
+  }
+  .cell-input[type="number"]::-webkit-outer-spin-button,
+  .cell-input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .cell-input[type="number"] {
+    -moz-appearance: textfield;
+  }
+  .cell-select {
+    text-align: center;
+    text-align-last: center;
+    cursor: pointer;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    padding-right: 15px;
+    padding-left: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2364748b' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 4px center;
+  }
+  .cell-select.sel-empty {
+    color: #b45309;
+    font-weight: 600;
+  }
+  .cell-input:focus,
+  .cell-select:focus {
+    background-color: #f0f7ff;
+    box-shadow: inset 0 0 0 2px #137fec;
+  }
+  .cell-chk {
+    width: 15px;
+    height: 15px;
+    cursor: pointer;
+    accent-color: #137fec;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+<div id="tbl-wrap">
+  <table class="dw-s2-table">
+    <colgroup>
+      <col style="width:3.8%;" />
+      <col style="width:3.6%;" />
+      <col style="width:10.6%;" />
+      <col style="width:10.0%;" />
+      <col style="width:9.2%;" />
+      <col style="width:7.4%;" />
+      <col style="width:10.4%;" />
+      <col style="width:6.2%;" />
+      <col style="width:9.6%;" />
+      <col style="width:10.4%;" />
+      <col style="width:8.4%;" />
+      <col style="width:10.4%;" />
+    </colgroup>
+    <thead>
+      <tr class="r1">
+        <th rowspan="2" class="th-sel-merged g-end" title="삭제할 장비 행 선택">선택</th>
+        <th colspan="3" class="g-eq g-end">장비구분</th>
+        <th colspan="4" class="g-cond g-end">운행조건</th>
+        <th colspan="4" class="g-res">검토결과</th>
+      </tr>
+      <tr class="r2">
+        <th class="g-eq" title="검토 케이스 순번">No</th>
+        <th class="g-eq" title="투입 건설장비 형식명 (드롭다운 변경 가능)">장비형식명</th>
+        <th class="g-eq g-end" title="DB 자동 조회 장비 종류 및 규격">종류·규격</th>
+        <th class="g-cond" title="STEP 1에 등록된 검토 대상 구역 선택">검토구역</th>
+        <th class="g-cond" title="비워두면 DB 기본 적재하중 적용 / 감량 운행 시 직접 입력 (kN)">적재하중 조정</th>
+        <th class="g-cond" title="운행 총하중 P = 차체중량 + 적용 적재하중 (kN)">총 하중(차체+적재)</th>
+        <th class="g-cond g-end" title="기초(내수압포함) 구역 아웃리거 지압강도 검토 여부">아웃리거</th>
+        <th class="g-res" title="1차 검토: 보·기둥 등가 여유하중 (weq ≤ Lavail 또는 J/S 하부전달)">1차(보)</th>
+        <th class="g-res" title="2차 검토: 슬래브 단부 상부(-M) · 중앙 하부(+M) 휨강도비">2차(휨 상·하부)</th>
+        <th class="g-res" title="3차 검토: 슬래브 바퀴 펀칭전단강도비 (Vu / φVc)">3차(펀칭)</th>
+        <th class="g-res" title="1·2·3차 및 양생강도·아웃리거 종합 판정">최종판정</th>
+      </tr>
+    </thead>
+    <tbody id="s2-tbody"></tbody>
+  </table>
+</div>
+
+<script>
+(function() {
+  function sendMsg(type, data) {
+    window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
+  }
+
+  let stateRows = [];
+  let modelOpts = [];
+  let zoneOpts = [];
+  let modelTemplateSelect = null;
+  let currentVer = -1;
+  let currentZonesKey = "";
+  let currentModelsLen = -1;
+
+  const tbody = document.getElementById("s2-tbody");
+  const wrap = document.getElementById("tbl-wrap");
+
+  function syncHeight() {
+    const h = Math.ceil(wrap.getBoundingClientRect().height) + 2;
+    sendMsg("streamlit:setFrameHeight", { height: h });
+  }
+
+  function rebuildModelTemplate() {
+    const sel = document.createElement("select");
+    sel.className = "cell-select";
+    modelOpts.forEach(opt => {
+      const o = document.createElement("option");
+      o.value = opt;
+      o.textContent = opt;
+      sel.appendChild(o);
+    });
+    modelTemplateSelect = sel;
+  }
+
+  function makeModelSelect(currentVal, onChange) {
+    if (!modelTemplateSelect) rebuildModelTemplate();
+    const sel = modelTemplateSelect.cloneNode(true);
+    if (currentVal && !modelOpts.includes(currentVal)) {
+      const extra = document.createElement("option");
+      extra.value = currentVal;
+      extra.textContent = currentVal;
+      sel.insertBefore(extra, sel.firstChild);
+    }
+    sel.value = currentVal || (modelOpts[0] || "");
+    sel.addEventListener("change", () => onChange(sel.value));
+    return sel;
+  }
+
+  function makeZoneSelect(currentVal, onChange) {
+    const sel = document.createElement("select");
+    sel.className = "cell-select";
+    const hasValid = currentVal && zoneOpts.includes(currentVal);
+    if (!hasValid) {
+      const ph = document.createElement("option");
+      ph.value = "";
+      ph.textContent = zoneOpts.length ? "(구역 선택)" : "(구역 없음)";
+      ph.selected = true;
+      sel.appendChild(ph);
+      sel.classList.add("sel-empty");
+    }
+    zoneOpts.forEach(opt => {
+      const o = document.createElement("option");
+      o.value = opt;
+      o.textContent = opt;
+      if (hasValid && opt === currentVal) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.addEventListener("change", () => {
+      if (sel.value) sel.classList.remove("sel-empty");
+      else sel.classList.add("sel-empty");
+      onChange(sel.value);
+    });
+    return sel;
+  }
+
+  function makeSimpleSelect(options, currentVal, onChange) {
+    const sel = document.createElement("select");
+    sel.className = "cell-select";
+    options.forEach(opt => {
+      const o = document.createElement("option");
+      o.value = opt;
+      o.textContent = opt;
+      if (opt === currentVal) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.addEventListener("change", () => onChange(sel.value));
+    return sel;
+  }
+
+  function makePayloadInput(val, onCommit) {
+    const inp = document.createElement("input");
+    inp.type = "number";
+    inp.className = "cell-input";
+    inp.min = "0";
+    inp.max = "5000";
+    inp.step = "1.0";
+    inp.placeholder = "DB기본";
+    inp.value = (val === null || val === undefined || val === "") ? "" : Number(val).toFixed(1);
+
+    function commit() {
+      const raw = inp.value.trim();
+      if (raw === "") {
+        inp.value = "";
+        onCommit(null);
+        return;
+      }
+      let n = parseFloat(raw);
+      if (isNaN(n)) {
+        inp.value = "";
+        onCommit(null);
+        return;
+      }
+      if (n < 0) n = 0;
+      if (n > 5000) n = 5000;
+      const rounded = parseFloat(n.toFixed(1));
+      inp.value = rounded.toFixed(1);
+      onCommit(rounded);
+    }
+    inp.addEventListener("change", commit);
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        inp.blur();
+      }
+    });
+    inp.addEventListener("focus", () => inp.select());
+    return inp;
+  }
+
+  function emitChange() {
+    const payload = stateRows.map(r => ({
+      _sel: !!r._sel,
+      model: r.model,
+      zone: r.zone || "",
+      payload_override: (r.payload_override === null || r.payload_override === undefined || r.payload_override === "")
+        ? null
+        : Number(r.payload_override),
+      outrigger: r.outrigger || "미검토"
+    }));
+    sendMsg("streamlit:setComponentValue", { value: payload, dataType: "json" });
+  }
+
+  function applyStatusCell(td, text, level) {
+    td.className = "td-status st-" + (level || "muted");
+    td.textContent = text || "-";
+    td.title = text || "";
+  }
+
+  function buildTable() {
+    tbody.innerHTML = "";
+    stateRows.forEach((row, idx) => {
+      const tr = document.createElement("tr");
+
+      // 0. 선택
+      const tdSel = document.createElement("td");
+      tdSel.className = "td-edit g-end";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.className = "cell-chk";
+      chk.checked = !!row._sel;
+      chk.addEventListener("change", () => {
+        stateRows[idx]._sel = chk.checked;
+        emitChange();
+      });
+      tdSel.appendChild(chk);
+      tr.appendChild(tdSel);
+
+      // 1. No (자동)
+      const tdNo = document.createElement("td");
+      tdNo.className = "td-ro";
+      tdNo.dataset.roKey = "no";
+      tdNo.textContent = String(row.no ?? (idx + 1));
+      tr.appendChild(tdNo);
+
+      // 2. 장비형식명 (드롭다운)
+      const tdModel = document.createElement("td");
+      tdModel.className = "td-edit";
+      tdModel.appendChild(makeModelSelect(row.model, (v) => {
+        if (stateRows[idx].model !== v) {
+          stateRows[idx].model = v;
+          emitChange();
+        }
+      }));
+      tr.appendChild(tdModel);
+
+      // 3. 종류·규격 (자동)
+      const tdCat = document.createElement("td");
+      tdCat.className = "td-ro g-end";
+      tdCat.dataset.roKey = "cat_spec";
+      tdCat.textContent = row.cat_spec || "-";
+      tdCat.title = row.cat_spec || "";
+      tr.appendChild(tdCat);
+
+      // 4. 검토구역 (드롭다운)
+      const tdZone = document.createElement("td");
+      tdZone.className = "td-edit";
+      tdZone.appendChild(makeZoneSelect(row.zone, (v) => {
+        if (stateRows[idx].zone !== v) {
+          stateRows[idx].zone = v;
+          emitChange();
+        }
+      }));
+      tr.appendChild(tdZone);
+
+      // 5. 적재하중 조정 (숫자/비움)
+      const tdPay = document.createElement("td");
+      tdPay.className = "td-edit";
+      tdPay.appendChild(makePayloadInput(row.payload_override, (v) => {
+        if (stateRows[idx].payload_override !== v) {
+          stateRows[idx].payload_override = v;
+          emitChange();
+        }
+      }));
+      tr.appendChild(tdPay);
+
+      // 6. 총 하중(차체+적재) (자동)
+      const tdWeight = document.createElement("td");
+      tdWeight.className = "td-ro";
+      tdWeight.dataset.roKey = "weight_disp";
+      tdWeight.textContent = row.weight_disp || "-";
+      tdWeight.title = row.weight_disp || "";
+      tr.appendChild(tdWeight);
+
+      // 7. 아웃리거 (드롭다운)
+      const tdOut = document.createElement("td");
+      tdOut.className = "td-edit g-end";
+      tdOut.appendChild(makeSimpleSelect(["미검토", "검토"], row.outrigger || "미검토", (v) => {
+        if (stateRows[idx].outrigger !== v) {
+          stateRows[idx].outrigger = v;
+          emitChange();
+        }
+      }));
+      tr.appendChild(tdOut);
+
+      // 8~11. 검토결과 (1차, 2차, 3차, 최종판정)
+      [
+        ["s1", "s1_lvl"],
+        ["s2", "s2_lvl"],
+        ["s3", "s3_lvl"],
+        ["final", "final_lvl"]
+      ].forEach(([kTxt, kLvl]) => {
+        const tdSt = document.createElement("td");
+        tdSt.dataset.stKey = kTxt;
+        tdSt.dataset.lvlKey = kLvl;
+        applyStatusCell(tdSt, row[kTxt], row[kLvl]);
+        tr.appendChild(tdSt);
+      });
+
+      tbody.appendChild(tr);
+    });
+    syncHeight();
+  }
+
+  function updateOutputsOnly(incomingRows) {
+    const trs = tbody.querySelectorAll("tr");
+    incomingRows.forEach((r, idx) => {
+      if (!trs[idx]) return;
+      ["no", "cat_spec", "weight_disp"].forEach(k => {
+        stateRows[idx][k] = r[k];
+      });
+      trs[idx].querySelectorAll("td.td-ro").forEach(td => {
+        const k = td.dataset.roKey;
+        if (k && r[k] !== undefined) {
+          td.textContent = String(r[k]);
+          td.title = String(r[k]);
+        }
+      });
+      [
+        ["s1", "s1_lvl"],
+        ["s2", "s2_lvl"],
+        ["s3", "s3_lvl"],
+        ["final", "final_lvl"]
+      ].forEach(([kTxt, kLvl]) => {
+        stateRows[idx][kTxt] = r[kTxt];
+        stateRows[idx][kLvl] = r[kLvl];
+      });
+      trs[idx].querySelectorAll("td.td-status").forEach(td => {
+        const kTxt = td.dataset.stKey;
+        const kLvl = td.dataset.lvlKey;
+        if (kTxt) applyStatusCell(td, r[kTxt], r[kLvl]);
+      });
+    });
+    syncHeight();
+  }
+
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.type !== "streamlit:render") return;
+    const args = data.args || {};
+    const nextModels = Array.isArray(args.models) ? args.models : [];
+    const nextZones = Array.isArray(args.zones) ? args.zones : [];
+    const incoming = Array.isArray(args.rows) ? args.rows : [];
+    const ver = args.ver ?? 0;
+
+    const zonesKey = JSON.stringify(nextZones);
+    let needFullRebuild = (
+      ver !== currentVer ||
+      incoming.length !== stateRows.length ||
+      zonesKey !== currentZonesKey ||
+      nextModels.length !== currentModelsLen
+    );
+
+    if (nextModels.length !== currentModelsLen) {
+      modelOpts = nextModels;
+      currentModelsLen = nextModels.length;
+      rebuildModelTemplate();
+    }
+    zoneOpts = nextZones;
+    currentZonesKey = zonesKey;
+
+    if (needFullRebuild) {
+      const preserveSel = (ver === currentVer && incoming.length === stateRows.length);
+      currentVer = ver;
+      stateRows = incoming.map((r, i) => Object.assign({}, r, {
+        _sel: preserveSel && stateRows[i] ? !!stateRows[i]._sel : !!r._sel
+      }));
+      buildTable();
+      requestAnimationFrame(syncHeight);
+      setTimeout(syncHeight, 60);
+    } else {
+      updateOutputsOnly(incoming);
+    }
+  });
+
+  if (window.ResizeObserver) {
+    new ResizeObserver(syncHeight).observe(wrap);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(syncHeight);
+  }
+  window.addEventListener("load", () => {
+    sendMsg("streamlit:componentReady", { apiVersion: 1 });
+    syncHeight();
+  });
+  sendMsg("streamlit:componentReady", { apiVersion: 1 });
+})();
+</script>
+</body>
+</html>
