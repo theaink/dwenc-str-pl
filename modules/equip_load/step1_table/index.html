@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<style>
+  @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+  html, body {
+    width: 100%;
+    background: transparent;
+    font-family: 'Pretendard', 'Malgun Gothic', '맑은 고딕', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    color: #0f172a;
+    overflow: hidden;
+  }
+  #tbl-wrap {
+    width: 100%;
+    border: 1px solid #94a3b8;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+  }
+  table.dw-s1-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    border-spacing: 0;
+  }
+  table.dw-s1-table th,
+  table.dw-s1-table td {
+    text-align: center;
+    vertical-align: middle;
+    border-right: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+    padding: 0;
+  }
+  table.dw-s1-table th:last-child,
+  table.dw-s1-table td:last-child {
+    border-right: none;
+  }
+  table.dw-s1-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  /* 대분류 경계선: 1행부터 마지막 데이터 행까지 한 줄로 선명하게 관통 */
+  table.dw-s1-table .g-end {
+    border-right: 1px solid #94a3b8 !important;
+  }
+
+  /* 1행 대분류 헤더 */
+  thead tr.r1 th {
+    height: 29px;
+    font-size: 12.5px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    padding: 0 4px;
+    user-select: none;
+  }
+  /* 2행 세부항목 헤더 */
+  thead tr.r2 th {
+    height: 36px;
+    font-size: 11.8px;
+    font-weight: 700;
+    line-height: 1.18;
+    letter-spacing: -0.02em;
+    padding: 2px 3px;
+    word-break: keep-all;
+    border-bottom: 1.5px solid #94a3b8;
+    user-select: none;
+  }
+  thead th.th-sel-merged {
+    background: #f1f5f9;
+    color: #475569;
+    font-size: 11.8px;
+    font-weight: 700;
+    border-bottom: 1.5px solid #94a3b8;
+    user-select: none;
+  }
+
+  /* 무채색 회색 ~ 연한 네이비 4단계 톤 */
+  thead tr.r1 th.g-zone { background: #e5eaf1; color: #1e293b; }
+  thead tr.r2 th.g-zone { background: #f3f6fa; color: #1e293b; }
+
+  thead tr.r1 th.g-slab { background: #dae3ef; color: #162d4d; }
+  thead tr.r2 th.g-slab { background: #ecf1f8; color: #1e3a5f; }
+
+  thead tr.r1 th.g-load { background: #cfdbe9; color: #0f2342; }
+  thead tr.r2 th.g-load { background: #e5ecf5; color: #162d4d; }
+
+  thead tr.r1 th.g-auto { background: #dfe5ec; color: #0f172a; }
+  thead tr.r2 th.g-auto { background: #eaeff5; color: #0f172a; border-right-color: #cbd5e1; }
+  thead tr.r2 th.g-auto:last-child { border-right: none; }
+
+  /* 데이터 행 */
+  tbody tr {
+    height: 36px;
+    background: #ffffff;
+  }
+  tbody tr:hover td:not(.td-auto) {
+    background: #f8fbff;
+  }
+  tbody td {
+    height: 36px;
+    font-size: 12.5px;
+    color: #0f172a;
+    position: relative;
+  }
+  tbody td.td-auto {
+    background: #eef2f7;
+    color: #0f274c;
+    font-weight: 700;
+    font-size: 12.5px;
+    padding: 0 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    user-select: text;
+  }
+
+  /* 입력 컨트롤 — 셀 전체 100% 채움 + 정중앙 정렬 */
+  .cell-input,
+  .cell-select {
+    width: 100%;
+    height: 35px;
+    border: none;
+    outline: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #0f172a;
+    text-align: center;
+    padding: 0 4px;
+    transition: background-color 0.12s ease, box-shadow 0.12s ease;
+  }
+  /* 숫자 스핀버튼 숨김(깔끔한 중앙 정렬 유지) */
+  .cell-input[type="number"]::-webkit-outer-spin-button,
+  .cell-input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .cell-input[type="number"] {
+    -moz-appearance: textfield;
+  }
+  .cell-select {
+    text-align: center;
+    text-align-last: center;
+    cursor: pointer;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    padding-right: 14px;
+    padding-left: 14px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2364748b' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 4px center;
+  }
+  .cell-input:focus,
+  .cell-select:focus {
+    background-color: #f0f7ff;
+    box-shadow: inset 0 0 0 2px #137fec;
+  }
+  .cell-chk {
+    width: 15px;
+    height: 15px;
+    cursor: pointer;
+    accent-color: #137fec;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+<div id="tbl-wrap">
+  <table class="dw-s1-table">
+    <colgroup>
+      <col style="width:3.8%;" />
+      <col style="width:9.4%;" />
+      <col style="width:9.4%;" />
+      <col style="width:4.8%;" />
+      <col style="width:5.8%;" />
+      <col style="width:5.4%;" />
+      <col style="width:5.4%;" />
+      <col style="width:5.4%;" />
+      <col style="width:5.4%;" />
+      <col style="width:4.9%;" />
+      <col style="width:4.9%;" />
+      <col style="width:5.0%;" />
+      <col style="width:6.1%;" />
+      <col style="width:6.1%;" />
+      <col style="width:5.6%;" />
+      <col style="width:7.4%;" />
+      <col style="width:5.2%;" />
+    </colgroup>
+    <thead>
+      <tr class="r1">
+        <th rowspan="2" class="th-sel-merged g-end" title="삭제할 구역 행 선택">선택</th>
+        <th colspan="2" class="g-zone g-end">구역조건</th>
+        <th colspan="8" class="g-slab g-end">슬래브조건</th>
+        <th colspan="3" class="g-load g-end">하중조건</th>
+        <th colspan="3" class="g-auto">검토조건(자동)</th>
+      </tr>
+      <tr class="r2">
+        <th class="g-zone" title="검토 대상 구역명 (직접 입력)">구역명</th>
+        <th class="g-zone g-end" title="기초(내수압포함) / RC라멘 / 무량판">구조형식</th>
+        <th class="g-slab" title="슬래브 두께 h (mm)">두께</th>
+        <th class="g-slab" title="콘크리트 설계기준압축강도 fck (MPa)">콘크리트 강도</th>
+        <th class="g-slab" title="경간 중앙부 하부 주근 직경 (+M 정모멘트 저항)">하부근 직경</th>
+        <th class="g-slab" title="경간 중앙부 하부 주근 간격 (mm)">하부근 간격</th>
+        <th class="g-slab" title="지점 단부 상부 주근 직경 (-M 부모멘트 저항)">상부근 직경</th>
+        <th class="g-slab" title="지점 단부 상부 주근 간격 (mm)">상부근 간격</th>
+        <th class="g-slab" title="슬래브 단변 스팬 Ls (m)">단변길이</th>
+        <th class="g-slab g-end" title="큰보/장변 스팬 Lg (m)">장변길이</th>
+        <th class="g-load" title="설계 활하중 L (kN/㎡)">활하중</th>
+        <th class="g-load" title="미시공 잔여 마감·토피하중 D (kN/㎡) — 총여유하중 Lavail = L + 0.75·D에 가산">잔여고정하중</th>
+        <th class="g-load g-end" title="기시공 마감·추가적재하중 D+ (골조단독=0, kN/㎡) — 2차 슬래브 휨 고정하중 wD에 가산">추가적재하중</th>
+        <th class="g-auto" title="보·기둥 여유하중 Lavail = L + 0.75·D (kN/㎡)">총여유하중</th>
+        <th class="g-auto" title="단부 상부(-M) / 중앙 하부(+M) 설계 휨강도 φMn (kN·m/m)">휨 모멘트(상/하)</th>
+        <th class="g-auto" title="슬래브 바퀴 펀칭전단강도 φVc (kN)">펀칭</th>
+      </tr>
+    </thead>
+    <tbody id="s1-tbody"></tbody>
+  </table>
+</div>
+
+<script>
+(function() {
+  function sendMsg(type, data) {
+    window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
+  }
+
+  let stateRows = [];
+  let structTypes = ["기초(내수압포함)", "RC라멘", "무량판"];
+  let rebarDias = ["D10", "D13", "D16", "D19", "D22", "D25"];
+  let currentVer = -1;
+
+  const tbody = document.getElementById("s1-tbody");
+  const wrap = document.getElementById("tbl-wrap");
+
+  function syncHeight() {
+    const h = Math.ceil(wrap.getBoundingClientRect().height) + 2;
+    sendMsg("streamlit:setFrameHeight", { height: h });
+  }
+
+  function clampNum(val, defVal, minV, maxV, decimals) {
+    let n = parseFloat(val);
+    if (isNaN(n)) n = defVal;
+    if (n < minV) n = minV;
+    if (n > maxV) n = maxV;
+    return decimals === 0 ? Math.round(n) : parseFloat(n.toFixed(decimals));
+  }
+
+  function emitChange() {
+    const payload = stateRows.map(r => ({
+      _sel: !!r._sel,
+      name: String(r.name || "").trim(),
+      struct_type: r.struct_type,
+      h_mm: r.h_mm,
+      fck: r.fck,
+      rebar_dia: r.rebar_dia,
+      rebar_spacing: r.rebar_spacing,
+      top_rebar_dia: r.top_rebar_dia,
+      top_rebar_spacing: r.top_rebar_spacing,
+      Ls_m: r.Ls_m,
+      Lg_m: r.Lg_m,
+      live_load: r.live_load,
+      D_rem: r.D_rem,
+      D_add: r.D_add
+    }));
+    sendMsg("streamlit:setComponentValue", { value: payload, dataType: "json" });
+  }
+
+  function makeSelect(options, currentVal, onChange) {
+    const sel = document.createElement("select");
+    sel.className = "cell-select";
+    options.forEach(opt => {
+      const o = document.createElement("option");
+      o.value = opt;
+      o.textContent = opt;
+      if (opt === currentVal) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.addEventListener("change", () => onChange(sel.value));
+    return sel;
+  }
+
+  function makeNumInput(val, defVal, minV, maxV, stepV, decimals, onCommit) {
+    const inp = document.createElement("input");
+    inp.type = "number";
+    inp.className = "cell-input";
+    inp.min = String(minV);
+    inp.max = String(maxV);
+    inp.step = String(stepV);
+    inp.value = decimals === 0 ? String(Math.round(val)) : Number(val).toFixed(decimals);
+
+    function commit() {
+      const v = clampNum(inp.value, defVal, minV, maxV, decimals);
+      inp.value = decimals === 0 ? String(v) : v.toFixed(decimals);
+      onCommit(v);
+    }
+    inp.addEventListener("change", commit);
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        inp.blur();
+      }
+    });
+    inp.addEventListener("focus", () => inp.select());
+    return inp;
+  }
+
+  function buildTable() {
+    tbody.innerHTML = "";
+    stateRows.forEach((row, idx) => {
+      const tr = document.createElement("tr");
+
+      // 0. 선택 체크박스
+      const tdSel = document.createElement("td");
+      tdSel.className = "g-end";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.className = "cell-chk";
+      chk.checked = !!row._sel;
+      chk.addEventListener("change", () => {
+        stateRows[idx]._sel = chk.checked;
+        emitChange();
+      });
+      tdSel.appendChild(chk);
+      tr.appendChild(tdSel);
+
+      // 1. 구역명
+      const tdName = document.createElement("td");
+      const inpName = document.createElement("input");
+      inpName.type = "text";
+      inpName.className = "cell-input";
+      inpName.value = row.name || "";
+      inpName.addEventListener("change", () => {
+        const v = inpName.value.trim() || ("구역 " + (idx + 1));
+        inpName.value = v;
+        if (stateRows[idx].name !== v) {
+          stateRows[idx].name = v;
+          emitChange();
+        }
+      });
+      inpName.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); inpName.blur(); }
+      });
+      tdName.appendChild(inpName);
+      tr.appendChild(tdName);
+
+      // 2. 구조형식
+      const tdType = document.createElement("td");
+      tdType.className = "g-end";
+      tdType.appendChild(makeSelect(structTypes, row.struct_type, (v) => {
+        stateRows[idx].struct_type = v;
+        emitChange();
+      }));
+      tr.appendChild(tdType);
+
+      // 3. 두께 h_mm
+      const tdH = document.createElement("td");
+      tdH.appendChild(makeNumInput(row.h_mm, 180, 100, 2000, 10, 0, (v) => {
+        if (stateRows[idx].h_mm !== v) { stateRows[idx].h_mm = v; emitChange(); }
+      }));
+      tr.appendChild(tdH);
+
+      // 4. 콘크리트 강도 fck
+      const tdFck = document.createElement("td");
+      tdFck.appendChild(makeNumInput(row.fck, 24.0, 15.0, 80.0, 1.0, 1, (v) => {
+        if (stateRows[idx].fck !== v) { stateRows[idx].fck = v; emitChange(); }
+      }));
+      tr.appendChild(tdFck);
+
+      // 5. 하부근 직경
+      const tdBDia = document.createElement("td");
+      tdBDia.appendChild(makeSelect(rebarDias, row.rebar_dia, (v) => {
+        stateRows[idx].rebar_dia = v;
+        emitChange();
+      }));
+      tr.appendChild(tdBDia);
+
+      // 6. 하부근 간격
+      const tdBSp = document.createElement("td");
+      tdBSp.appendChild(makeNumInput(row.rebar_spacing, 200, 50, 600, 25, 0, (v) => {
+        if (stateRows[idx].rebar_spacing !== v) { stateRows[idx].rebar_spacing = v; emitChange(); }
+      }));
+      tr.appendChild(tdBSp);
+
+      // 7. 상부근 직경
+      const tdTDia = document.createElement("td");
+      tdTDia.appendChild(makeSelect(rebarDias, row.top_rebar_dia, (v) => {
+        stateRows[idx].top_rebar_dia = v;
+        emitChange();
+      }));
+      tr.appendChild(tdTDia);
+
+      // 8. 상부근 간격
+      const tdTSp = document.createElement("td");
+      tdTSp.appendChild(makeNumInput(row.top_rebar_spacing, 150, 50, 600, 25, 0, (v) => {
+        if (stateRows[idx].top_rebar_spacing !== v) { stateRows[idx].top_rebar_spacing = v; emitChange(); }
+      }));
+      tr.appendChild(tdTSp);
+
+      // 9. 단변길이 Ls_m
+      const tdLs = document.createElement("td");
+      tdLs.appendChild(makeNumInput(row.Ls_m, 4.2, 0.0, 20.0, 0.1, 1, (v) => {
+        if (stateRows[idx].Ls_m !== v) { stateRows[idx].Ls_m = v; emitChange(); }
+      }));
+      tr.appendChild(tdLs);
+
+      // 10. 장변길이 Lg_m
+      const tdLg = document.createElement("td");
+      tdLg.className = "g-end";
+      tdLg.appendChild(makeNumInput(row.Lg_m, 8.4, 0.0, 25.0, 0.1, 1, (v) => {
+        if (stateRows[idx].Lg_m !== v) { stateRows[idx].Lg_m = v; emitChange(); }
+      }));
+      tr.appendChild(tdLg);
+
+      // 11. 활하중 live_load
+      const tdLL = document.createElement("td");
+      tdLL.appendChild(makeNumInput(row.live_load, 5.0, 0.0, 200.0, 0.5, 1, (v) => {
+        if (stateRows[idx].live_load !== v) { stateRows[idx].live_load = v; emitChange(); }
+      }));
+      tr.appendChild(tdLL);
+
+      // 12. 잔여고정하중 D_rem
+      const tdDrem = document.createElement("td");
+      tdDrem.appendChild(makeNumInput(row.D_rem, 0.0, 0.0, 50.0, 0.5, 1, (v) => {
+        if (stateRows[idx].D_rem !== v) { stateRows[idx].D_rem = v; emitChange(); }
+      }));
+      tr.appendChild(tdDrem);
+
+      // 13. 추가적재하중 D_add
+      const tdDadd = document.createElement("td");
+      tdDadd.className = "g-end";
+      tdDadd.appendChild(makeNumInput(row.D_add, 0.0, 0.0, 50.0, 0.5, 1, (v) => {
+        if (stateRows[idx].D_add !== v) { stateRows[idx].D_add = v; emitChange(); }
+      }));
+      tr.appendChild(tdDadd);
+
+      // 14~16. 검토조건(자동) 읽기전용 셀
+      ["out_lavail", "out_phimn", "out_phivc"].forEach(k => {
+        const tdOut = document.createElement("td");
+        tdOut.className = "td-auto";
+        tdOut.dataset.outKey = k;
+        tdOut.textContent = row[k] || "-";
+        tr.appendChild(tdOut);
+      });
+
+      tbody.appendChild(tr);
+    });
+    syncHeight();
+  }
+
+  function updateAutoOutputsOnly(incomingRows) {
+    const trs = tbody.querySelectorAll("tr");
+    incomingRows.forEach((r, idx) => {
+      if (!trs[idx]) return;
+      stateRows[idx].out_lavail = r.out_lavail;
+      stateRows[idx].out_phimn = r.out_phimn;
+      stateRows[idx].out_phivc = r.out_phivc;
+      trs[idx].querySelectorAll("td.td-auto").forEach(td => {
+        const k = td.dataset.outKey;
+        if (k && r[k] !== undefined) td.textContent = r[k];
+      });
+    });
+    syncHeight();
+  }
+
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.type !== "streamlit:render") return;
+    const args = data.args || {};
+    if (Array.isArray(args.struct_types)) structTypes = args.struct_types;
+    if (Array.isArray(args.rebar_dias)) rebarDias = args.rebar_dias;
+    const incoming = Array.isArray(args.rows) ? args.rows : [];
+    const ver = args.ver ?? 0;
+
+    if (ver !== currentVer || incoming.length !== stateRows.length) {
+      currentVer = ver;
+      stateRows = incoming.map(r => Object.assign({}, r));
+      buildTable();
+      requestAnimationFrame(syncHeight);
+      setTimeout(syncHeight, 60);
+    } else {
+      updateAutoOutputsOnly(incoming);
+    }
+  });
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(syncHeight);
+  }
+
+  if (window.ResizeObserver) {
+    new ResizeObserver(syncHeight).observe(wrap);
+  }
+  window.addEventListener("load", () => {
+    sendMsg("streamlit:componentReady", { apiVersion: 1 });
+    syncHeight();
+  });
+  sendMsg("streamlit:componentReady", { apiVersion: 1 });
+})();
+</script>
+</body>
+</html>

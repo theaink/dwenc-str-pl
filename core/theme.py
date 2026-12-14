@@ -587,130 +587,20 @@ PLATFORM_CSS = """
         overflow: hidden !important;
     }
 
-    /* STEP 1 2행 통합 고정 헤더 + data_editor 밀착 래퍼 (헤더 리사이즈 꼬임 원천 차단) */
+    /* STEP 1 단일 네이티브 HTML <table> 커스텀 컴포넌트 래퍼 */
     [class*="st-key-dw_step1_table_wrap"],
     [class*="st-key-dw_step1_table_wrap"] [data-testid="stVerticalBlock"] {
         gap: 0 !important;
     }
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"],
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stMarkdown"],
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stMarkdownContainer"] {
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"] {
         margin-bottom: 0 !important;
-        overflow: visible !important;
     }
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stMarkdownContainer"] p {
+    [class*="st-key-dw_step1_table_wrap"] iframe {
+        display: block !important;
+        width: 100% !important;
+        border: none !important;
         margin: 0 !important;
     }
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"]:has(.dw-gh-2row) {
-        position: relative !important;
-        z-index: 6 !important;
-    }
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"]:has([data-testid="stDataFrame"]) {
-        position: relative !important;
-        z-index: 1 !important;
-        margin-top: -36px !important;
-    }
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementToolbar"] {
-        display: none !important;
-    }
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stDataFrame"] {
-        border: 1px solid #94a3b8 !important;
-        border-top: none !important;
-        border-radius: 0 0 8px 8px !important;
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important;
-    }
-    [class*="st-key-dw_step1_table_wrap"] .stDataFrameGlideDataEditor {
-        border-top-left-radius: 0 !important;
-        border-top-right-radius: 0 !important;
-    }
-    .dw-gh-2row {
-        width: 100%;
-        box-sizing: border-box;
-        border: 1px solid #94a3b8;
-        border-bottom: 1.5px solid #94a3b8;
-        border-radius: 8px 8px 0 0;
-        overflow: hidden;
-        background: #f8fafc;
-        user-select: none;
-    }
-    /* stDataFrame(1px) + stDataFrameGlideDataEditor(1px) 내부 폭(W - 4px)과 1px 오차 없이 일치하는 컨테이너 */
-    .dw-gh-inner {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 0 1px;
-        container-type: inline-size;
-    }
-    .dw-gh-r1,
-    .dw-gh-r2 {
-        display: flex;
-        width: 100%;
-        box-sizing: border-box;
-    }
-    .dw-gh-r1 {
-        height: 29px;
-        border-bottom: 1px solid #94a3b8;
-    }
-    .dw-gh-r2 {
-        height: 36px;
-    }
-    /* Glide Data Grid 내부 JS(Math.floor((clientWidth - 1024) / 17) + 잔여폭 마지막 열 할당)와 100% 동일한 CSS 수식 */
-    .dw-gh-cell,
-    .dw-gh-sub {
-        --dw-grow: max(0px, calc((100cqi - 1024px) / 17));
-        box-sizing: border-box;
-        flex: 0 0 auto;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        letter-spacing: -0.02em;
-        padding: 0 3px;
-    }
-    @supports (width: round(down, 10px, 1px)) {
-        .dw-gh-cell,
-        .dw-gh-sub {
-            --dw-grow: max(0px, round(down, (100cqi - 1024px) / 17, 1px));
-        }
-    }
-    .dw-gh-cell {
-        font-size: 0.79rem;
-        font-weight: 800;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        border-right: 1px solid #94a3b8;
-    }
-    .dw-gh-sub {
-        font-size: 0.74rem;
-        font-weight: 700;
-        line-height: 1.18;
-        word-break: keep-all;
-        overflow: hidden;
-        border-right: 1px solid #cbd5e1;
-    }
-    .dw-gh-sub.dw-gh-gend {
-        border-right: 1px solid #94a3b8;
-    }
-    .dw-gh-cell:last-child,
-    .dw-gh-sub:last-child {
-        border-right: none;
-    }
-    /* 무채색 회색~연한 네이비 4가지 톤 (대분류 경계선 #94a3b8 대비 선명하게 조정) */
-    .dw-gh-r1 .dw-gh-sel  { background: #f1f5f9; color: #64748b; }
-    .dw-gh-r2 .dw-gh-sel  { background: #f8fafc; color: #475569; }
-
-    .dw-gh-r1 .dw-gh-zone { background: #e5eaf1; color: #1e293b; }
-    .dw-gh-r2 .dw-gh-zone { background: #f3f6fa; color: #1e293b; }
-
-    .dw-gh-r1 .dw-gh-slab { background: #dae3ef; color: #162d4d; }
-    .dw-gh-r2 .dw-gh-slab { background: #ecf1f8; color: #1e3a5f; }
-
-    .dw-gh-r1 .dw-gh-load { background: #cfdbe9; color: #0f2342; }
-    .dw-gh-r2 .dw-gh-load { background: #e5ecf5; color: #162d4d; }
-
-    .dw-gh-r1 .dw-gh-auto { background: #dfe5ec; color: #0f172a; }
-    .dw-gh-r2 .dw-gh-auto { background: #eaeff5; color: #0f172a; }
 
     /* STEP 2 내부 신규 장비 추가 바 (공식 st-key 클래스 적용 — Streamlit 전 버전 100% 호환) */
     [class*="st-key-dw_add_bar"] {

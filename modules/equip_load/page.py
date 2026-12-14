@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -38,6 +39,12 @@ from modules.equip_load.report import (
     build_excel_workbook_bytes,
     build_html_opinion_report,
     default_opinion_notes_text,
+)
+
+
+_STEP1_TABLE_COMPONENT = components.declare_component(
+    "dw_step1_zone_table",
+    path=str(Path(__file__).resolve().parent / "step1_table"),
 )
 
 
@@ -376,115 +383,22 @@ def render() -> None:
                         "out_phivc": f"{ze['phi_Vc']:,.1f}",
                     })
 
-                # STEP 1 2행 고정 통합 헤더 정의 (각 열 width >= 50px, 합계 1,024px로 가로스크롤·리사이즈 꼬임 원천 차단)
-                # (대분류명, CSS클래스, [(col_key, width_px, 2행표시명, 툴팁), ...])
-                step1_groups = [
-                    ("", "dw-gh-sel", [
-                        ("_sel", 50, "선택", "삭제할 구역 행 선택"),
-                    ]),
-                    ("구역조건", "dw-gh-zone", [
-                        ("name", 95, "구역명", "검토 대상 구역명 (직접 입력)"),
-                        ("struct_type", 95, "구조형식", "기초(내수압포함) / RC라멘 / 무량판"),
-                    ]),
-                    ("슬래브조건", "dw-gh-slab", [
-                        ("h_mm", 50, "두께", "슬래브 두께 h (mm)"),
-                        ("fck", 54, "콘크리트 강도", "콘크리트 설계기준압축강도 fck (MPa)"),
-                        ("rebar_dia", 54, "하부근 직경", "경간 중앙부 하부 주근 직경 (+M 정모멘트 저항)"),
-                        ("rebar_spacing", 54, "하부근 간격", "경간 중앙부 하부 주근 간격 (mm)"),
-                        ("top_rebar_dia", 54, "상부근 직경", "지점 단부 상부 주근 직경 (-M 부모멘트 저항)"),
-                        ("top_rebar_spacing", 54, "상부근 간격", "지점 단부 상부 주근 간격 (mm)"),
-                        ("Ls_m", 50, "단변길이", "슬래브 단변 스팬 Ls (m)"),
-                        ("Lg_m", 50, "장변길이", "큰보/장변 스팬 Lg (m)"),
-                    ]),
-                    ("하중조건", "dw-gh-load", [
-                        ("live_load", 52, "활하중", "설계 활하중 L (kN/㎡)"),
-                        ("D_rem", 58, "잔여고정하중", "미시공 잔여 마감·토피하중 D (kN/㎡) — 총여유하중 Lavail = L + 0.75·D에 가산"),
-                        ("D_add", 58, "추가적재하중", "기시공 마감·추가적재하중 D+ (골조단독=0, kN/㎡) — 2차 슬래브 휨 고정하중 wD에 가산"),
-                    ]),
-                    ("검토조건(자동)", "dw-gh-auto", [
-                        ("out_lavail", 58, "총여유하중", "보·기둥 여유하중 Lavail = L + 0.75·D (kN/㎡)"),
-                        ("out_phimn", 84, "휨 모멘트(상/하)", "단부 상부(-M) / 중앙 하부(+M) 설계 휨강도 φMn (kN·m/m)"),
-                        ("out_phivc", 54, "펀칭", "슬래브 바퀴 펀칭전단강도 φVc (kN)"),
-                    ]),
-                ]
-                col_w = {ck: w for _, _, cols in step1_groups for ck, w, _, _ in cols}
-
-                gh_r1_html = []
-                gh_r2_html = []
-                num_groups = len(step1_groups)
-                for g_idx, (g_label, g_cls, g_cols) in enumerate(step1_groups):
-                    is_last_grp = g_idx == num_groups - 1
-                    s_g = sum(w for _, w, _, _ in g_cols)
-                    k_g = len(g_cols)
-                    if is_last_grp:
-                        # Glide Data Grid가 floor 잔여 픽셀(0~16px)을 마지막 열에 몰아주는 로직과 100% 일치
-                        r1_style = f"flex:1 1 0px; min-width:{s_g}px;"
-                    else:
-                        r1_style = f"width:calc({s_g}px + {k_g} * var(--dw-grow)); min-width:{s_g}px;"
-                    gh_r1_html.append(f'<div class="dw-gh-cell {g_cls}" style="{r1_style}">{g_label}</div>')
-
-                    for c_idx, (_, w_c, c_lbl, c_tip) in enumerate(g_cols):
-                        is_grp_end = (c_idx == k_g - 1) and (not is_last_grp)
-                        is_last_col = is_last_grp and (c_idx == k_g - 1)
-                        if is_last_col:
-                            r2_style = f"flex:1 1 0px; min-width:{w_c}px;"
-                        else:
-                            r2_style = f"width:calc({w_c}px + var(--dw-grow)); min-width:{w_c}px;"
-                        end_cls = " dw-gh-gend" if is_grp_end else ""
-                        gh_r2_html.append(
-                            f'<div class="dw-gh-sub {g_cls}{end_cls}" style="{r2_style}" title="{c_tip}">{c_lbl}</div>'
-                        )
-
-                # 키를 고정(구조 변경 시에만 ver 증가)해야 열 너비·스크롤이 수정 중에도 유지된다.
-                z_df = pd.DataFrame(z_unified_rows)
-                z_styled = z_df.style.set_properties(
-                    subset=["out_lavail", "out_phimn", "out_phivc"],
-                    **{"background-color": "#eef2f7", "color": "#0f274c", "font-weight": "700"},
-                )
-                def _cc(cfg: Dict[str, Any]) -> Dict[str, Any]:
-                    """모든 STEP 1 데이터 셀을 헤더와 동일하게 가운데 정렬."""
-                    cfg["alignment"] = "center"
-                    return cfg
-
+                # 단일 네이티브 HTML <table> 커스텀 컴포넌트: 1행(대분류) · 2행(세부항목) · 데이터행이 동일 <td> 경계를 공유해 0px 오차 보장
                 with st.container(border=False, key="dw_step1_table_wrap"):
-                    st.markdown(
-                        f'<div class="dw-gh-2row"><div class="dw-gh-inner">'
-                        f'<div class="dw-gh-r1">{"".join(gh_r1_html)}</div>'
-                        f'<div class="dw-gh-r2">{"".join(gh_r2_html)}</div>'
-                        f'</div></div>',
-                        unsafe_allow_html=True,
-                    )
-                    edited_z_df = st.data_editor(
-                        z_styled,
-                        num_rows="fixed",
-                        use_container_width=True,
-                        hide_index=True,
+                    comp_records = _STEP1_TABLE_COMPONENT(
+                        rows=z_unified_rows,
+                        struct_types=STRUCT_TYPES,
+                        rebar_dias=REBAR_DIAS,
+                        ver=int(st.session_state.eq_zone_ver),
                         key=f"eq_zone_unified_{st.session_state.eq_zone_ver}",
-                        disabled=["out_lavail", "out_phimn", "out_phivc"],
-                        column_config={
-                            "_sel": _cc(st.column_config.CheckboxColumn("선택", width=col_w["_sel"])),
-                            "name": _cc(st.column_config.TextColumn("구역명", width=col_w["name"])),
-                            "struct_type": _cc(st.column_config.SelectboxColumn("구조형식", options=STRUCT_TYPES, width=col_w["struct_type"])),
-                            "h_mm": _cc(st.column_config.NumberColumn("두께", min_value=100, max_value=2000, step=10, format="%d", width=col_w["h_mm"])),
-                            "fck": _cc(st.column_config.NumberColumn("콘크리트 강도", min_value=15.0, max_value=80.0, step=1.0, format="%.1f", width=col_w["fck"])),
-                            "rebar_dia": _cc(st.column_config.SelectboxColumn("하부근 직경", options=REBAR_DIAS, width=col_w["rebar_dia"])),
-                            "rebar_spacing": _cc(st.column_config.NumberColumn("하부근 간격", min_value=50, max_value=600, step=25, format="%d", width=col_w["rebar_spacing"])),
-                            "top_rebar_dia": _cc(st.column_config.SelectboxColumn("상부근 직경", options=REBAR_DIAS, width=col_w["top_rebar_dia"])),
-                            "top_rebar_spacing": _cc(st.column_config.NumberColumn("상부근 간격", min_value=50, max_value=600, step=25, format="%d", width=col_w["top_rebar_spacing"])),
-                            "Ls_m": _cc(st.column_config.NumberColumn("단변길이", min_value=0.0, max_value=20.0, step=0.1, format="%.1f", width=col_w["Ls_m"])),
-                            "Lg_m": _cc(st.column_config.NumberColumn("장변길이", min_value=0.0, max_value=25.0, step=0.1, format="%.1f", width=col_w["Lg_m"])),
-                            "live_load": _cc(st.column_config.NumberColumn("활하중", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=col_w["live_load"])),
-                            "D_rem": _cc(st.column_config.NumberColumn("잔여고정하중", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_rem"])),
-                            "D_add": _cc(st.column_config.NumberColumn("추가적재하중", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_add"])),
-                            "out_lavail": _cc(st.column_config.TextColumn("총여유하중", width=col_w["out_lavail"])),
-                            "out_phimn": _cc(st.column_config.TextColumn("휨 모멘트(상/하)", width=col_w["out_phimn"])),
-                            "out_phivc": _cc(st.column_config.TextColumn("펀칭", width=col_w["out_phivc"])),
-                        },
+                        default=None,
                     )
+
+                active_records = comp_records if isinstance(comp_records, list) and len(comp_records) == len(z_unified_rows) else z_unified_rows
 
                 new_zone_inputs: List[Dict[str, Any]] = []
                 sel_zone_idxs: List[int] = []
-                for idx, rec in enumerate(edited_z_df.to_dict("records")):
+                for idx, rec in enumerate(active_records):
                     if bool(rec.get("_sel", False)):
                         sel_zone_idxs.append(idx)
                     raw_nm = rec.get("name")
