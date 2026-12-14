@@ -81,15 +81,21 @@
     user-select: none;
   }
 
-  /* STEP 1과 통일된 무채색 회색 ~ 연네이비 톤 */
-  thead tr.r1 th.g-eq   { background: #e5eaf1; color: #1e293b; }
-  thead tr.r2 th.g-eq   { background: #f3f6fa; color: #1e293b; }
+  /* STEP 1과 통일된 무채색 회색 ~ 연네이비 톤 (1행·2행 동일 대분류 색상 통일) */
+  thead tr.r1 th:not(.th-sel-merged) {
+    border-bottom: 1px solid #b0becf;
+  }
+  thead tr.r2 th {
+    border-right-color: #b0becf;
+  }
+  thead tr.r1 th.g-eq,
+  thead tr.r2 th.g-eq   { background: #e5eaf1; color: #1e293b; }
 
-  thead tr.r1 th.g-cond { background: #dae3ef; color: #162d4d; }
-  thead tr.r2 th.g-cond { background: #ecf1f8; color: #1e3a5f; }
+  thead tr.r1 th.g-cond,
+  thead tr.r2 th.g-cond { background: #dae3ef; color: #162d4d; }
 
-  thead tr.r1 th.g-res  { background: #dfe5ec; color: #0f172a; }
-  thead tr.r2 th.g-res  { background: #eaeff5; color: #0f172a; border-right-color: #cbd5e1; }
+  thead tr.r1 th.g-res,
+  thead tr.r2 th.g-res  { background: #dfe5ec; color: #0f172a; }
   thead tr.r2 th.g-res:last-child { border-right: none; }
 
   /* 데이터 행 */
