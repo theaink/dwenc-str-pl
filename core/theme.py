@@ -587,27 +587,27 @@ PLATFORM_CSS = """
         overflow: hidden !important;
     }
 
-    /* STEP 2 내부 신규 장비 추가 바 (STEP 외곽 박스 안에 자연스럽게 중첩) */
-    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-add-bar-marker):not(:has(.dw-step-box-marker)) {
+    /* STEP 2 내부 신규 장비 추가 바 (공식 st-key 클래스 적용 — Streamlit 전 버전 100% 호환) */
+    [class*="st-key-dw_add_bar"] {
         background: #f4f7fb !important;
         border: 1px solid #d5e0ec !important;
         border-radius: 8px !important;
-        padding: 0.62rem 0.85rem 0.48rem 0.85rem !important;
+        padding: 0.65rem 0.85rem 0.50rem 0.85rem !important;
         margin-bottom: 0.65rem !important;
         box-shadow: none !important;
     }
 
     /* STEP 0 · 1 · 2 · 3 각 단계 외곽 구분 박스 — 엑셀 셀 선택 느낌의 선명한 2px 블루 + 소프트 네온 글로우 */
-    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-step-box-marker) {
+    [class*="st-key-dw_step_box"] {
         background: #ffffff !important;
         border: 2px solid #3b82f6 !important;
         border-radius: 10px !important;
-        padding: 0.88rem 1.05rem 0.82rem 1.05rem !important;
+        padding: 0.90rem 1.05rem 0.85rem 1.05rem !important;
         margin-bottom: 0.95rem !important;
         box-shadow: 0 0 0 2.5px rgba(59, 130, 246, 0.16), 0 4px 12px rgba(19, 127, 236, 0.10) !important;
         transition: box-shadow 0.16s ease, border-color 0.16s ease !important;
     }
-    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-step-box-marker):hover {
+    [class*="st-key-dw_step_box"]:hover {
         border-color: #137fec !important;
         box-shadow: 0 0 0 3.5px rgba(19, 127, 236, 0.22), 0 5px 14px rgba(19, 127, 236, 0.14) !important;
     }

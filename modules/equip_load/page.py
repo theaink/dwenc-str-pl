@@ -223,8 +223,7 @@ def _render_step0_conditions() -> None:
         step_label="STEP 0",
     )
 
-    with st.container(border=True):
-        st.markdown('<div class="dw-step-box-marker" style="display:none;">STEP0</div>', unsafe_allow_html=True)
+    with st.container(border=False, key="dw_step_box_0"):
         is_slab_js = st.session_state.get("eq_in_js_mode", cmn["js_mode"]) == "슬래브 직하부 J/S"
 
         # 1행: 프로젝트 정보 + J/S 보강 방식
@@ -354,8 +353,7 @@ def render() -> None:
                 step_label="STEP 1",
             )
 
-            with st.container(border=True):
-                st.markdown('<div class="dw-step-box-marker" style="display:none;">STEP1</div>', unsafe_allow_html=True)
+            with st.container(border=False, key="dw_step_box_1"):
                 zones_eval = [evaluate_zone(z, cmn) for z in st.session_state.eq_zones_live]
                 z_unified_rows = []
                 for z, ze in zip(st.session_state.eq_zones_live, zones_eval):
@@ -497,8 +495,7 @@ def render() -> None:
                 step_label="STEP 2",
             )
 
-            with st.container(border=True):
-                st.markdown('<div class="dw-step-box-marker" style="display:none;">STEP2</div>', unsafe_allow_html=True)
+            with st.container(border=False, key="dw_step_box_2"):
                 # 상단 신규 장비 추가 컨트롤 바 (장비종류 필터 + [종류·규격] 모델명 통합 표시)
                 cat_groups = [
                     "전체 (★대표 상단)",
@@ -515,7 +512,7 @@ def render() -> None:
                 )
                 active_zone_set = set(active_only_zones)
 
-                with st.container(border=True):
+                with st.container(border=False, key="dw_add_bar_eq"):
                     st.markdown('<div class="dw-add-bar-marker">➕ 신규 투입 장비 추가 (선택 후 우측 추가 버튼 클릭)</div>', unsafe_allow_html=True)
                     ca1, ca2, ca3, ca4, ca5 = st.columns([1.25, 2.55, 1.45, 0.85, 0.95])
                     with ca1:
@@ -697,8 +694,7 @@ def render() -> None:
                     right_badge="실시간 SVG 시각화",
                     step_label="STEP 3",
                 )
-                with st.container(border=True):
-                    st.markdown('<div class="dw-step-box-marker" style="display:none;">STEP3</div>', unsafe_allow_html=True)
+                with st.container(border=False, key="dw_step_box_3"):
                     case_labels = [
                         f"[No.{i+1}] {r['model']} ({r['category']} {r['spec_text']})  @  {r['zone']}  →  {r['final_status']}"
                         for i, r in enumerate(results)
