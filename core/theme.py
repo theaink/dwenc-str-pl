@@ -587,15 +587,24 @@ PLATFORM_CSS = """
         overflow: hidden !important;
     }
 
-    /* STEP 0 공통조건 & STEP 2 장비 추가 바 — 배경(#eef1f6)과 입력칸(#ffffff) 사이 중간 톤 */
-    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-cond-strip-marker),
-    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-add-bar-marker) {
-        background: #f8fafc !important;
-        border: 1px solid #cbd5e1 !important;
+    /* STEP 2 내부 신규 장비 추가 바 (STEP 외곽 박스 안에 자연스럽게 중첩) */
+    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-add-bar-marker):not(:has(.dw-step-box-marker)) {
+        background: #f4f7fb !important;
+        border: 1px solid #d5e0ec !important;
         border-radius: 8px !important;
-        padding: 0.7rem 0.95rem 0.55rem 0.95rem !important;
+        padding: 0.62rem 0.85rem 0.48rem 0.85rem !important;
         margin-bottom: 0.65rem !important;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+        box-shadow: none !important;
+    }
+
+    /* STEP 0 · 1 · 2 · 3 각 단계 외곽 구분 박스 — 차분한 스틸블루-그레이 테두리 + 순백 내부 */
+    [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-step-box-marker) {
+        background: #ffffff !important;
+        border: 1.5px solid #9fb3cc !important;
+        border-radius: 10px !important;
+        padding: 0.85rem 1.05rem 0.80rem 1.05rem !important;
+        margin-bottom: 0.85rem !important;
+        box-shadow: 0 2px 6px rgba(15, 30, 61, 0.05) !important;
     }
     .dw-cond-strip-marker,
     .dw-add-bar-marker {

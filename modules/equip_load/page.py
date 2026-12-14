@@ -224,7 +224,7 @@ def _render_step0_conditions() -> None:
     )
 
     with st.container(border=True):
-        st.markdown('<div class="dw-cond-strip-marker" style="display:none;">STEP0</div>', unsafe_allow_html=True)
+        st.markdown('<div class="dw-step-box-marker" style="display:none;">STEP0</div>', unsafe_allow_html=True)
         is_slab_js = st.session_state.get("eq_in_js_mode", cmn["js_mode"]) == "슬래브 직하부 J/S"
 
         # 1행: 프로젝트 정보 + J/S 보강 방식
@@ -354,136 +354,138 @@ def render() -> None:
                 step_label="STEP 1",
             )
 
-            zones_eval = [evaluate_zone(z, cmn) for z in st.session_state.eq_zones_live]
-            z_unified_rows = []
-            for z, ze in zip(st.session_state.eq_zones_live, zones_eval):
-                z_unified_rows.append({
-                    "_sel": False,
-                    "name": z["name"],
-                    "active": z["active"],
-                    "struct_type": z["struct_type"],
-                    "h_mm": int(round(float(z["h_mm"]))),
-                    "fck": float(z["fck"]),
-                    "rebar_dia": z["rebar_dia"],
-                    "rebar_spacing": int(round(float(z["rebar_spacing"]))),
-                    "top_rebar_dia": z.get("top_rebar_dia", z["rebar_dia"]),
-                    "top_rebar_spacing": int(round(float(z.get("top_rebar_spacing", z["rebar_spacing"])))),
-                    "Ls_m": float(z["Ls_m"]),
-                    "Lg_m": float(z["Lg_m"]),
-                    "live_load": float(z["live_load"]),
-                    "D_rem": float(z["D_rem"]),
-                    "out_lavail": f"{ze['Lavail']:.1f}" if ze["is_active"] else "-",
-                    "out_phimn": f"{ze['phi_Mn_pos']:.1f} / {ze['phi_Mn_neg']:.1f}" if ze["is_active"] else "-",
-                    "out_phivc": f"{ze['phi_Vc']:,.1f}" if ze["is_active"] else "-",
-                })
+            with st.container(border=True):
+                st.markdown('<div class="dw-step-box-marker" style="display:none;">STEP1</div>', unsafe_allow_html=True)
+                zones_eval = [evaluate_zone(z, cmn) for z in st.session_state.eq_zones_live]
+                z_unified_rows = []
+                for z, ze in zip(st.session_state.eq_zones_live, zones_eval):
+                    z_unified_rows.append({
+                        "_sel": False,
+                        "name": z["name"],
+                        "active": z["active"],
+                        "struct_type": z["struct_type"],
+                        "h_mm": int(round(float(z["h_mm"]))),
+                        "fck": float(z["fck"]),
+                        "rebar_dia": z["rebar_dia"],
+                        "rebar_spacing": int(round(float(z["rebar_spacing"]))),
+                        "top_rebar_dia": z.get("top_rebar_dia", z["rebar_dia"]),
+                        "top_rebar_spacing": int(round(float(z.get("top_rebar_spacing", z["rebar_spacing"])))),
+                        "Ls_m": float(z["Ls_m"]),
+                        "Lg_m": float(z["Lg_m"]),
+                        "live_load": float(z["live_load"]),
+                        "D_rem": float(z["D_rem"]),
+                        "out_lavail": f"{ze['Lavail']:.1f}" if ze["is_active"] else "-",
+                        "out_phimn": f"{ze['phi_Mn_pos']:.1f} / {ze['phi_Mn_neg']:.1f}" if ze["is_active"] else "-",
+                        "out_phivc": f"{ze['phi_Vc']:,.1f}" if ze["is_active"] else "-",
+                    })
 
-            # 키를 고정(구조 변경 시에만 ver 증가)해야 열 너비·스크롤이 수정 중에도 유지된다.
-            z_df = pd.DataFrame(z_unified_rows)
-            z_styled = z_df.style.set_properties(
-                subset=["out_lavail", "out_phimn", "out_phivc"],
-                **{"background-color": "#eef2f7", "color": "#0f274c", "font-weight": "700"},
-            )
-            edited_z_df = st.data_editor(
-                z_styled,
-                num_rows="fixed",
-                use_container_width=True,
-                hide_index=True,
-                key=f"eq_zone_unified_{st.session_state.eq_zone_ver}",
-                disabled=["out_lavail", "out_phimn", "out_phivc"],
-                column_config={
-                    "_sel": st.column_config.CheckboxColumn("선택", width=40),
-                    "name": st.column_config.TextColumn("구역명 ✏️", width=170),
-                    "active": st.column_config.SelectboxColumn("검토 ✏️", options=["O", "X"], width=60),
-                    "struct_type": st.column_config.SelectboxColumn("구조형식 ✏️", options=STRUCT_TYPES, width=140),
-                    "h_mm": st.column_config.NumberColumn("두께 h ✏️", min_value=100, max_value=2000, step=10, format="%d", width=70),
-                    "fck": st.column_config.NumberColumn("fck ✏️", min_value=15.0, max_value=80.0, step=1.0, format="%.1f", width=70),
-                    "rebar_dia": st.column_config.SelectboxColumn("하부직경 ✏️", options=REBAR_DIAS, width=60, help="경간 중앙부 하부 주근 직경 (+M 정모멘트 저항)"),
-                    "rebar_spacing": st.column_config.NumberColumn("하부간격 ✏️", min_value=50, max_value=600, step=25, format="%d", width=70, help="경간 중앙부 하부 주근 간격 (mm)"),
-                    "top_rebar_dia": st.column_config.SelectboxColumn("상부직경 ✏️", options=REBAR_DIAS, width=60, help="지점 단부 상부 주근 직경 (-M 부모멘트 저항)"),
-                    "top_rebar_spacing": st.column_config.NumberColumn("상부간격 ✏️", min_value=50, max_value=600, step=25, format="%d", width=70, help="지점 단부 상부 주근 간격 (mm)"),
-                    "Ls_m": st.column_config.NumberColumn("단변 Ls ✏️", min_value=0.0, max_value=20.0, step=0.1, format="%.1f", width=60),
-                    "Lg_m": st.column_config.NumberColumn("큰보 Lg ✏️", min_value=0.0, max_value=25.0, step=0.1, format="%.1f", width=60),
-                    "live_load": st.column_config.NumberColumn("활하중 L ✏️", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=60),
-                    "D_rem": st.column_config.NumberColumn("잔여 Drem ✏️", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=80),
-                    "out_lavail": st.column_config.TextColumn("여유 Lavail", width=80),
-                    "out_phimn": st.column_config.TextColumn("휨 φMn (하/상)", width=120),
-                    "out_phivc": st.column_config.TextColumn("펀칭 φVc", width=80),
-                },
-            )
-
-            new_zone_inputs: List[Dict[str, Any]] = []
-            sel_zone_idxs: List[int] = []
-            for idx, rec in enumerate(edited_z_df.to_dict("records")):
-                if bool(rec.get("_sel", False)):
-                    sel_zone_idxs.append(idx)
-                raw_nm = rec.get("name")
-                nm = f"구역 {idx+1}" if (raw_nm is None or pd.isna(raw_nm) or not str(raw_nm).strip()) else str(raw_nm).strip()
-                b_dia = str(rec.get("rebar_dia") or "D13").strip()
-                b_sp = int(round(_num_or_default(rec.get("rebar_spacing"), 200.0)))
-                t_dia = str(rec.get("top_rebar_dia") or b_dia).strip()
-                t_sp = int(round(_num_or_default(rec.get("top_rebar_spacing"), float(b_sp))))
-                new_zone_inputs.append({
-                    "name": nm,
-                    "active": str(rec.get("active") or "O").strip(),
-                    "struct_type": str(rec.get("struct_type") or "RC라멘").strip(),
-                    "h_mm": int(round(_num_or_default(rec.get("h_mm"), 180.0))),
-                    "fck": _num_or_default(rec.get("fck"), 24.0),
-                    "rebar_dia": b_dia,
-                    "rebar_spacing": b_sp,
-                    "top_rebar_dia": t_dia,
-                    "top_rebar_spacing": t_sp,
-                    "Ls_m": _num_or_default(rec.get("Ls_m"), 4.2),
-                    "Lg_m": _num_or_default(rec.get("Lg_m"), 8.4),
-                    "live_load": _num_or_default(rec.get("live_load"), 5.0),
-                    "D_rem": _num_or_default(rec.get("D_rem"), 0.0),
-                })
-
-            if new_zone_inputs != st.session_state.eq_zones_live:
-                _commit_zones(new_zone_inputs)
-
-            zb1, zb2, zb_info = st.columns([1.15, 1.35, 4.0])
-            with zb1:
-                if st.button("➕ 구역 행 추가", use_container_width=True, key="eq_zone_add_btn"):
-                    nxt = list(st.session_state.eq_zones_live) + [{
-                        "name": f"추가 구역 {len(st.session_state.eq_zones_live) + 1}",
-                        "active": "O",
-                        "struct_type": "RC라멘",
-                        "h_mm": 180,
-                        "fck": 24.0,
-                        "rebar_dia": "D13",
-                        "rebar_spacing": 200,
-                        "top_rebar_dia": "D13",
-                        "top_rebar_spacing": 150,
-                        "Ls_m": 4.2,
-                        "Lg_m": 8.4,
-                        "live_load": 5.0,
-                        "D_rem": 0.0,
-                    }]
-                    _commit_zones(nxt, reset_widget=True)
-            with zb2:
-                zdel_lbl = f"🗑️ 선택 구역 삭제 ({len(sel_zone_idxs)}건)" if sel_zone_idxs else "🗑️ 선택 구역 삭제"
-                if st.button(zdel_lbl, disabled=(len(sel_zone_idxs) == 0), use_container_width=True, key="eq_zone_del_btn"):
-                    rem = [z for i, z in enumerate(st.session_state.eq_zones_live) if i not in set(sel_zone_idxs)]
-                    if not rem:
-                        st.warning("최소 1개 이상의 구역이 필요합니다.")
-                    else:
-                        _commit_zones(rem, reset_widget=True)
-            with zb_info:
-                st.caption("💡 **흰색 셀(`✏️`)** = 직접 입력·수정  |  **연회색 셀(`여유·휨·펀칭`)** = 자동 계산 결과 (수정 불가)")
-
-            zones_by_name = {z["name"]: z for z in zones_eval if z["name"]}
-            low_fck_zones = [z["name"] for z in zones_eval if z["is_active"] and z["fck"] < cmn["fck_min"]]
-            if low_fck_zones:
-                st.warning(
-                    f"⚠️ **최소 양생강도(fck < {cmn['fck_min']:.1f} MPa) 미달 구역:** {', '.join(low_fck_zones)} — "
-                    "장비 운행 전 최소 양생강도 확보가 필요합니다 (STEP 2에서 강도미달 NG 처리)."
+                # 키를 고정(구조 변경 시에만 ver 증가)해야 열 너비·스크롤이 수정 중에도 유지된다.
+                z_df = pd.DataFrame(z_unified_rows)
+                z_styled = z_df.style.set_properties(
+                    subset=["out_lavail", "out_phimn", "out_phivc"],
+                    **{"background-color": "#eef2f7", "color": "#0f274c", "font-weight": "700"},
                 )
-            warn_rebar = sum(1 for z in zones_eval if z.get("rho_warn"))
-            if warn_rebar > 0:
-                st.warning(
-                    "⚠️ **최소철근비(ρ < 0.0018) 경고 구역 감지:** 도면상 엇갈림 배근(예: `D10@400 + D10@400 → 실간격 @200`)을 "
-                    "단일 간격으로 잘못 입력하지 않았는지 확인해 주세요."
+                edited_z_df = st.data_editor(
+                    z_styled,
+                    num_rows="fixed",
+                    use_container_width=True,
+                    hide_index=True,
+                    key=f"eq_zone_unified_{st.session_state.eq_zone_ver}",
+                    disabled=["out_lavail", "out_phimn", "out_phivc"],
+                    column_config={
+                        "_sel": st.column_config.CheckboxColumn("선택", width=40),
+                        "name": st.column_config.TextColumn("구역명 ✏️", width=170),
+                        "active": st.column_config.SelectboxColumn("검토 ✏️", options=["O", "X"], width=60),
+                        "struct_type": st.column_config.SelectboxColumn("구조형식 ✏️", options=STRUCT_TYPES, width=140),
+                        "h_mm": st.column_config.NumberColumn("두께 h ✏️", min_value=100, max_value=2000, step=10, format="%d", width=70),
+                        "fck": st.column_config.NumberColumn("fck ✏️", min_value=15.0, max_value=80.0, step=1.0, format="%.1f", width=70),
+                        "rebar_dia": st.column_config.SelectboxColumn("하부직경 ✏️", options=REBAR_DIAS, width=60, help="경간 중앙부 하부 주근 직경 (+M 정모멘트 저항)"),
+                        "rebar_spacing": st.column_config.NumberColumn("하부간격 ✏️", min_value=50, max_value=600, step=25, format="%d", width=70, help="경간 중앙부 하부 주근 간격 (mm)"),
+                        "top_rebar_dia": st.column_config.SelectboxColumn("상부직경 ✏️", options=REBAR_DIAS, width=60, help="지점 단부 상부 주근 직경 (-M 부모멘트 저항)"),
+                        "top_rebar_spacing": st.column_config.NumberColumn("상부간격 ✏️", min_value=50, max_value=600, step=25, format="%d", width=70, help="지점 단부 상부 주근 간격 (mm)"),
+                        "Ls_m": st.column_config.NumberColumn("단변 Ls ✏️", min_value=0.0, max_value=20.0, step=0.1, format="%.1f", width=60),
+                        "Lg_m": st.column_config.NumberColumn("큰보 Lg ✏️", min_value=0.0, max_value=25.0, step=0.1, format="%.1f", width=60),
+                        "live_load": st.column_config.NumberColumn("활하중 L ✏️", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=60),
+                        "D_rem": st.column_config.NumberColumn("잔여 Drem ✏️", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=80),
+                        "out_lavail": st.column_config.TextColumn("여유 Lavail", width=80),
+                        "out_phimn": st.column_config.TextColumn("휨 φMn (하/상)", width=120),
+                        "out_phivc": st.column_config.TextColumn("펀칭 φVc", width=80),
+                    },
                 )
+
+                new_zone_inputs: List[Dict[str, Any]] = []
+                sel_zone_idxs: List[int] = []
+                for idx, rec in enumerate(edited_z_df.to_dict("records")):
+                    if bool(rec.get("_sel", False)):
+                        sel_zone_idxs.append(idx)
+                    raw_nm = rec.get("name")
+                    nm = f"구역 {idx+1}" if (raw_nm is None or pd.isna(raw_nm) or not str(raw_nm).strip()) else str(raw_nm).strip()
+                    b_dia = str(rec.get("rebar_dia") or "D13").strip()
+                    b_sp = int(round(_num_or_default(rec.get("rebar_spacing"), 200.0)))
+                    t_dia = str(rec.get("top_rebar_dia") or b_dia).strip()
+                    t_sp = int(round(_num_or_default(rec.get("top_rebar_spacing"), float(b_sp))))
+                    new_zone_inputs.append({
+                        "name": nm,
+                        "active": str(rec.get("active") or "O").strip(),
+                        "struct_type": str(rec.get("struct_type") or "RC라멘").strip(),
+                        "h_mm": int(round(_num_or_default(rec.get("h_mm"), 180.0))),
+                        "fck": _num_or_default(rec.get("fck"), 24.0),
+                        "rebar_dia": b_dia,
+                        "rebar_spacing": b_sp,
+                        "top_rebar_dia": t_dia,
+                        "top_rebar_spacing": t_sp,
+                        "Ls_m": _num_or_default(rec.get("Ls_m"), 4.2),
+                        "Lg_m": _num_or_default(rec.get("Lg_m"), 8.4),
+                        "live_load": _num_or_default(rec.get("live_load"), 5.0),
+                        "D_rem": _num_or_default(rec.get("D_rem"), 0.0),
+                    })
+
+                if new_zone_inputs != st.session_state.eq_zones_live:
+                    _commit_zones(new_zone_inputs)
+
+                zb1, zb2, zb_info = st.columns([1.15, 1.35, 4.0])
+                with zb1:
+                    if st.button("➕ 구역 행 추가", use_container_width=True, key="eq_zone_add_btn"):
+                        nxt = list(st.session_state.eq_zones_live) + [{
+                            "name": f"추가 구역 {len(st.session_state.eq_zones_live) + 1}",
+                            "active": "O",
+                            "struct_type": "RC라멘",
+                            "h_mm": 180,
+                            "fck": 24.0,
+                            "rebar_dia": "D13",
+                            "rebar_spacing": 200,
+                            "top_rebar_dia": "D13",
+                            "top_rebar_spacing": 150,
+                            "Ls_m": 4.2,
+                            "Lg_m": 8.4,
+                            "live_load": 5.0,
+                            "D_rem": 0.0,
+                        }]
+                        _commit_zones(nxt, reset_widget=True)
+                with zb2:
+                    zdel_lbl = f"🗑️ 선택 구역 삭제 ({len(sel_zone_idxs)}건)" if sel_zone_idxs else "🗑️ 선택 구역 삭제"
+                    if st.button(zdel_lbl, disabled=(len(sel_zone_idxs) == 0), use_container_width=True, key="eq_zone_del_btn"):
+                        rem = [z for i, z in enumerate(st.session_state.eq_zones_live) if i not in set(sel_zone_idxs)]
+                        if not rem:
+                            st.warning("최소 1개 이상의 구역이 필요합니다.")
+                        else:
+                            _commit_zones(rem, reset_widget=True)
+                with zb_info:
+                    st.caption("💡 **흰색 셀(`✏️`)** = 직접 입력·수정  |  **연회색 셀(`여유·휨·펀칭`)** = 자동 계산 결과 (수정 불가)")
+
+                zones_by_name = {z["name"]: z for z in zones_eval if z["name"]}
+                low_fck_zones = [z["name"] for z in zones_eval if z["is_active"] and z["fck"] < cmn["fck_min"]]
+                if low_fck_zones:
+                    st.warning(
+                        f"⚠️ **최소 양생강도(fck < {cmn['fck_min']:.1f} MPa) 미달 구역:** {', '.join(low_fck_zones)} — "
+                        "장비 운행 전 최소 양생강도 확보가 필요합니다 (STEP 2에서 강도미달 NG 처리)."
+                    )
+                warn_rebar = sum(1 for z in zones_eval if z.get("rho_warn"))
+                if warn_rebar > 0:
+                    st.warning(
+                        "⚠️ **최소철근비(ρ < 0.0018) 경고 구역 감지:** 도면상 엇갈림 배근(예: `D10@400 + D10@400 → 실간격 @200`)을 "
+                        "단일 간격으로 잘못 입력하지 않았는지 확인해 주세요."
+                    )
 
             # -----------------------------------------------------------------
             # STEP 2: 장비 추가 바([종류·규격] 통합 표시) + 단일 통합 3단계 판정 테이블
@@ -495,192 +497,194 @@ def render() -> None:
                 step_label="STEP 2",
             )
 
-            # 상단 신규 장비 추가 컨트롤 바 (장비종류 필터 + [종류·규격] 모델명 통합 표시)
-            cat_groups = [
-                "전체 (★대표 상단)",
-                "★ 대표장비만",
-                "지게차",
-                "고소작업대 · 스카이차",
-                "기중기 · 카고크레인",
-                "펌프카 · 레미콘",
-                "굴착기 · 로더",
-                "덤프 · 기타장비",
-            ]
-            active_only_zones = list(
-                dict.fromkeys(z["name"] for z in zones_eval if z["is_active"] and z["name"])
-            )
-            active_zone_set = set(active_only_zones)
-
             with st.container(border=True):
-                st.markdown('<div class="dw-add-bar-marker">➕ 신규 투입 장비 추가 (선택 후 우측 추가 버튼 클릭)</div>', unsafe_allow_html=True)
-                ca1, ca2, ca3, ca4, ca5 = st.columns([1.25, 2.55, 1.45, 0.85, 0.95])
-                with ca1:
-                    sel_group = st.selectbox("장비 종류 필터", cat_groups, index=0, key="eq_cat_group_sel")
-
-                picker_items = [
-                    x for x in ordered_db
-                    if (x.get("is_rep") if sel_group == "★ 대표장비만" else _match_category_group(x.get("category", ""), sel_group))
+                st.markdown('<div class="dw-step-box-marker" style="display:none;">STEP2</div>', unsafe_allow_html=True)
+                # 상단 신규 장비 추가 컨트롤 바 (장비종류 필터 + [종류·규격] 모델명 통합 표시)
+                cat_groups = [
+                    "전체 (★대표 상단)",
+                    "★ 대표장비만",
+                    "지게차",
+                    "고소작업대 · 스카이차",
+                    "기중기 · 카고크레인",
+                    "펌프카 · 레미콘",
+                    "굴착기 · 로더",
+                    "덤프 · 기타장비",
                 ]
-                if not picker_items:
-                    picker_items = ordered_db[:30]
-                picker_models = [x["model"] for x in picker_items]
-                picker_label_map = {x["model"]: _format_picker_label(x) for x in picker_items}
-
-                with ca2:
-                    pick_model = st.selectbox(
-                        f"투입 장비 검색·선택 ({len(picker_models):,}종)",
-                        picker_models,
-                        index=0,
-                        format_func=lambda m: picker_label_map.get(m, m),
-                        key="eq_add_model_sel",
-                    )
-                with ca3:
-                    pick_zone = st.selectbox(
-                        "투입 검토 구역",
-                        active_only_zones,
-                        index=0 if active_only_zones else None,
-                        placeholder="STEP 1 검토 구역 없음",
-                        disabled=(not active_only_zones),
-                        key="eq_add_zone_sel",
-                    )
-                with ca4:
-                    pick_out = st.selectbox("아웃리거", ["미검토", "검토"], index=0, key="eq_add_out_sel")
-                with ca5:
-                    st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
-                    if st.button(
-                        "➕ 장비 추가",
-                        type="primary",
-                        disabled=(not active_only_zones or not pick_zone),
-                        use_container_width=True,
-                        key="eq_add_btn",
-                    ):
-                        nxt_cases = list(st.session_state.eq_cases_live) + [{
-                            "model": pick_model,
-                            "zone": pick_zone,
-                            "payload_override": None,
-                            "outrigger": pick_out,
-                        }]
-                        _commit_cases(nxt_cases, reset_widget=True)
-
-            if not active_only_zones:
-                st.info("STEP 1에서 검토 대상(`O`)으로 설정된 구역이 없습니다. STEP 1에 구역을 입력하고 `검토 = O`로 지정하면 선택지가 표시됩니다.")
-
-            # 단일 통합 3단계 장비 테이블 구성 (입력열 + 자동판정열 1:1 동일 행 매칭!)
-            results = [
-                evaluate_equipment_item(c, zones_by_name, equip_map, cmn)
-                for c in st.session_state.eq_cases_live
-            ]
-            mat_eval = evaluate_mat_bearing(results, zones_eval, cmn)
-
-            all_model_names = [x["model"] for x in ordered_db]
-            used_models = [c["model"] for c in st.session_state.eq_cases_live if c.get("model")]
-            editor_model_opts = list(dict.fromkeys(all_model_names + used_models))
-
-            editor_zone_opts = active_only_zones
-
-            c_unified_rows = []
-            for idx, (c, r) in enumerate(zip(st.session_state.eq_cases_live, results), start=1):
-                s1_lvl = "ok" if r["stage1_ok"] else ("muted" if r["stage1_text"] in ("-", "구역미검토") else "ng")
-                s2_lvl = "muted" if r["stage2_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if r["stage2_ok"] else "ng")
-                s3_lvl = "muted" if r["stage3_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if r["stage3_ok"] else "ng")
-                cat_spec_str = f"{r['category']} ({r['spec_text']})" if r["spec_text"] != "-" else r["category"]
-                s1_disp = r["stage1_text"] if r["weq_text"] == "-" else f"{r['weq_text']} → {r['stage1_text']}"
-                s2_disp = r["stage2_text"]
-
-                c_unified_rows.append({
-                    "_sel": False,
-                    "no": idx,
-                    "model": c["model"],
-                    "cat_spec": cat_spec_str,
-                    "zone": c["zone"] if c["zone"] in active_zone_set else None,
-                    "payload_override": float(c["payload_override"]) if c.get("payload_override") is not None else None,
-                    "weight_disp": f"{r['total_weight_kN']:.1f} ({r['self_weight_kN']:.1f}+{r['applied_payload_kN']:.1f})",
-                    "outrigger": c["outrigger"],
-                    "s1": _status_icon_text(s1_disp, s1_lvl),
-                    "s2": _status_icon_text(s2_disp, s2_lvl),
-                    "s3": _status_icon_text(r["stage3_text"], s3_lvl),
-                    "final": _status_icon_text(r["final_status"], r["final_level"]),
-                })
-
-            if c_unified_rows:
-                c_df = pd.DataFrame(c_unified_rows)
-                # 적재조정 열이 전부 비어 있어도 float 유지 (dtype 변동 → 위젯 재생성 → 열 너비 초기화 방지)
-                c_df["payload_override"] = pd.to_numeric(c_df["payload_override"], errors="coerce").astype("float64")
-                c_styled = (
-                    c_df.style
-                    .set_properties(
-                        subset=["no", "cat_spec", "weight_disp"],
-                        **{"background-color": "#eef2f7", "color": "#334155", "font-weight": "600"},
-                    )
-                    .map(_style_status_cell, subset=["s1", "s2", "s3", "final"])
+                active_only_zones = list(
+                    dict.fromkeys(z["name"] for z in zones_eval if z["is_active"] and z["name"])
                 )
-                edited_c_df = st.data_editor(
-                    c_styled,
-                    num_rows="fixed",
-                    use_container_width=True,
-                    hide_index=True,
-                    key=f"eq_case_unified_{st.session_state.eq_case_ver}",
-                    disabled=["no", "cat_spec", "weight_disp", "s1", "s2", "s3", "final"],
-                    column_config={
-                        "_sel": st.column_config.CheckboxColumn("선택", width=40),
-                        "no": st.column_config.NumberColumn("No", width=40, format="%d"),
-                        "model": st.column_config.SelectboxColumn("장비형식명 ✏️", options=editor_model_opts, width=160),
-                        "cat_spec": st.column_config.TextColumn("종류 · 규격", width=165),
-                        "zone": st.column_config.SelectboxColumn("검토 구역 ✏️", options=editor_zone_opts, width=170),
-                        "payload_override": st.column_config.NumberColumn(
-                            "적재조정(kN) ✏️",
-                            width=110,
-                            min_value=0.0,
-                            max_value=5000.0,
-                            step=1.0,
-                            format="%.1f",
-                            help="비워두면 공식 DB 적재하중이 자동 적용됩니다. 감량 운행 검토 시 직접 숫자를 입력하세요.",
-                        ),
-                        "weight_disp": st.column_config.TextColumn("총중량 P (자체+적재)", width=150),
-                        "outrigger": st.column_config.SelectboxColumn("아웃리거 ✏️", options=["미검토", "검토"], width=90),
-                        "s1": st.column_config.TextColumn("1차 (보·기둥)", width=170),
-                        "s2": st.column_config.TextColumn("2차 휨 (하부·상부)", width=170),
-                        "s3": st.column_config.TextColumn("3차 (펀칭)", width=170),
-                        "final": st.column_config.TextColumn("최종 종합 판정", width=170),
-                    },
-                )
+                active_zone_set = set(active_only_zones)
 
-                new_case_inputs: List[Dict[str, Any]] = []
-                sel_case_idxs: List[int] = []
-                for idx, rec in enumerate(edited_c_df.to_dict("records")):
-                    if bool(rec.get("_sel", False)):
-                        sel_case_idxs.append(idx)
-                    pv = rec.get("payload_override")
-                    if pv is not None and pd.isna(pv):
-                        pv = None
-                    elif pv is not None:
-                        pv = float(pv)
-                    m_val = str(rec.get("model") or st.session_state.eq_cases_live[idx]["model"]).strip()
-                    z_raw = rec.get("zone")
-                    z_val = "" if (z_raw is None or pd.isna(z_raw)) else str(z_raw).strip()
-                    if z_val not in active_zone_set:
-                        z_val = ""
-                    o_val = str(rec.get("outrigger") or "미검토").strip()
-                    new_case_inputs.append({
-                        "model": m_val,
-                        "zone": z_val,
-                        "payload_override": pv,
-                        "outrigger": o_val,
+                with st.container(border=True):
+                    st.markdown('<div class="dw-add-bar-marker">➕ 신규 투입 장비 추가 (선택 후 우측 추가 버튼 클릭)</div>', unsafe_allow_html=True)
+                    ca1, ca2, ca3, ca4, ca5 = st.columns([1.25, 2.55, 1.45, 0.85, 0.95])
+                    with ca1:
+                        sel_group = st.selectbox("장비 종류 필터", cat_groups, index=0, key="eq_cat_group_sel")
+
+                    picker_items = [
+                        x for x in ordered_db
+                        if (x.get("is_rep") if sel_group == "★ 대표장비만" else _match_category_group(x.get("category", ""), sel_group))
+                    ]
+                    if not picker_items:
+                        picker_items = ordered_db[:30]
+                    picker_models = [x["model"] for x in picker_items]
+                    picker_label_map = {x["model"]: _format_picker_label(x) for x in picker_items}
+
+                    with ca2:
+                        pick_model = st.selectbox(
+                            f"투입 장비 검색·선택 ({len(picker_models):,}종)",
+                            picker_models,
+                            index=0,
+                            format_func=lambda m: picker_label_map.get(m, m),
+                            key="eq_add_model_sel",
+                        )
+                    with ca3:
+                        pick_zone = st.selectbox(
+                            "투입 검토 구역",
+                            active_only_zones,
+                            index=0 if active_only_zones else None,
+                            placeholder="STEP 1 검토 구역 없음",
+                            disabled=(not active_only_zones),
+                            key="eq_add_zone_sel",
+                        )
+                    with ca4:
+                        pick_out = st.selectbox("아웃리거", ["미검토", "검토"], index=0, key="eq_add_out_sel")
+                    with ca5:
+                        st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+                        if st.button(
+                            "➕ 장비 추가",
+                            type="primary",
+                            disabled=(not active_only_zones or not pick_zone),
+                            use_container_width=True,
+                            key="eq_add_btn",
+                        ):
+                            nxt_cases = list(st.session_state.eq_cases_live) + [{
+                                "model": pick_model,
+                                "zone": pick_zone,
+                                "payload_override": None,
+                                "outrigger": pick_out,
+                            }]
+                            _commit_cases(nxt_cases, reset_widget=True)
+
+                if not active_only_zones:
+                    st.info("STEP 1에서 검토 대상(`O`)으로 설정된 구역이 없습니다. STEP 1에 구역을 입력하고 `검토 = O`로 지정하면 선택지가 표시됩니다.")
+
+                # 단일 통합 3단계 장비 테이블 구성 (입력열 + 자동판정열 1:1 동일 행 매칭!)
+                results = [
+                    evaluate_equipment_item(c, zones_by_name, equip_map, cmn)
+                    for c in st.session_state.eq_cases_live
+                ]
+                mat_eval = evaluate_mat_bearing(results, zones_eval, cmn)
+
+                all_model_names = [x["model"] for x in ordered_db]
+                used_models = [c["model"] for c in st.session_state.eq_cases_live if c.get("model")]
+                editor_model_opts = list(dict.fromkeys(all_model_names + used_models))
+
+                editor_zone_opts = active_only_zones
+
+                c_unified_rows = []
+                for idx, (c, r) in enumerate(zip(st.session_state.eq_cases_live, results), start=1):
+                    s1_lvl = "ok" if r["stage1_ok"] else ("muted" if r["stage1_text"] in ("-", "구역미검토") else "ng")
+                    s2_lvl = "muted" if r["stage2_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if r["stage2_ok"] else "ng")
+                    s3_lvl = "muted" if r["stage3_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if r["stage3_ok"] else "ng")
+                    cat_spec_str = f"{r['category']} ({r['spec_text']})" if r["spec_text"] != "-" else r["category"]
+                    s1_disp = r["stage1_text"] if r["weq_text"] == "-" else f"{r['weq_text']} → {r['stage1_text']}"
+                    s2_disp = r["stage2_text"]
+
+                    c_unified_rows.append({
+                        "_sel": False,
+                        "no": idx,
+                        "model": c["model"],
+                        "cat_spec": cat_spec_str,
+                        "zone": c["zone"] if c["zone"] in active_zone_set else None,
+                        "payload_override": float(c["payload_override"]) if c.get("payload_override") is not None else None,
+                        "weight_disp": f"{r['total_weight_kN']:.1f} ({r['self_weight_kN']:.1f}+{r['applied_payload_kN']:.1f})",
+                        "outrigger": c["outrigger"],
+                        "s1": _status_icon_text(s1_disp, s1_lvl),
+                        "s2": _status_icon_text(s2_disp, s2_lvl),
+                        "s3": _status_icon_text(r["stage3_text"], s3_lvl),
+                        "final": _status_icon_text(r["final_status"], r["final_level"]),
                     })
 
-                if new_case_inputs != st.session_state.eq_cases_live:
-                    _commit_cases(new_case_inputs)
+                if c_unified_rows:
+                    c_df = pd.DataFrame(c_unified_rows)
+                    # 적재조정 열이 전부 비어 있어도 float 유지 (dtype 변동 → 위젯 재생성 → 열 너비 초기화 방지)
+                    c_df["payload_override"] = pd.to_numeric(c_df["payload_override"], errors="coerce").astype("float64")
+                    c_styled = (
+                        c_df.style
+                        .set_properties(
+                            subset=["no", "cat_spec", "weight_disp"],
+                            **{"background-color": "#eef2f7", "color": "#334155", "font-weight": "600"},
+                        )
+                        .map(_style_status_cell, subset=["s1", "s2", "s3", "final"])
+                    )
+                    edited_c_df = st.data_editor(
+                        c_styled,
+                        num_rows="fixed",
+                        use_container_width=True,
+                        hide_index=True,
+                        key=f"eq_case_unified_{st.session_state.eq_case_ver}",
+                        disabled=["no", "cat_spec", "weight_disp", "s1", "s2", "s3", "final"],
+                        column_config={
+                            "_sel": st.column_config.CheckboxColumn("선택", width=40),
+                            "no": st.column_config.NumberColumn("No", width=40, format="%d"),
+                            "model": st.column_config.SelectboxColumn("장비형식명 ✏️", options=editor_model_opts, width=160),
+                            "cat_spec": st.column_config.TextColumn("종류 · 규격", width=165),
+                            "zone": st.column_config.SelectboxColumn("검토 구역 ✏️", options=editor_zone_opts, width=170),
+                            "payload_override": st.column_config.NumberColumn(
+                                "적재조정(kN) ✏️",
+                                width=110,
+                                min_value=0.0,
+                                max_value=5000.0,
+                                step=1.0,
+                                format="%.1f",
+                                help="비워두면 공식 DB 적재하중이 자동 적용됩니다. 감량 운행 검토 시 직접 숫자를 입력하세요.",
+                            ),
+                            "weight_disp": st.column_config.TextColumn("총중량 P (자체+적재)", width=150),
+                            "outrigger": st.column_config.SelectboxColumn("아웃리거 ✏️", options=["미검토", "검토"], width=90),
+                            "s1": st.column_config.TextColumn("1차 (보·기둥)", width=170),
+                            "s2": st.column_config.TextColumn("2차 휨 (하부·상부)", width=170),
+                            "s3": st.column_config.TextColumn("3차 (펀칭)", width=170),
+                            "final": st.column_config.TextColumn("최종 종합 판정", width=170),
+                        },
+                    )
 
-                cb1, cb_info = st.columns([1.45, 5.0])
-                with cb1:
-                    cdel_lbl = f"🗑️ 선택 장비 삭제 ({len(sel_case_idxs)}건)" if sel_case_idxs else "🗑️ 선택 장비 삭제"
-                    if st.button(cdel_lbl, disabled=(len(sel_case_idxs) == 0), use_container_width=True, key="eq_case_del_btn"):
-                        rem_c = [c for i, c in enumerate(st.session_state.eq_cases_live) if i not in set(sel_case_idxs)]
-                        _commit_cases(rem_c, reset_widget=True)
-                with cb_info:
-                    st.caption("💡 **흰색 셀(`✏️`)** = 직접 입력·수정  |  **음영 셀(`종류·총중량·1·2·3차·최종`)** = 자동 조회·판정 결과 (수정 불가)")
-            else:
-                st.info("현재 등록된 검토 장비가 없습니다. 상단 **[➕ 장비 추가]** 버튼으로 검토할 장비를 추가해 주세요.")
+                    new_case_inputs: List[Dict[str, Any]] = []
+                    sel_case_idxs: List[int] = []
+                    for idx, rec in enumerate(edited_c_df.to_dict("records")):
+                        if bool(rec.get("_sel", False)):
+                            sel_case_idxs.append(idx)
+                        pv = rec.get("payload_override")
+                        if pv is not None and pd.isna(pv):
+                            pv = None
+                        elif pv is not None:
+                            pv = float(pv)
+                        m_val = str(rec.get("model") or st.session_state.eq_cases_live[idx]["model"]).strip()
+                        z_raw = rec.get("zone")
+                        z_val = "" if (z_raw is None or pd.isna(z_raw)) else str(z_raw).strip()
+                        if z_val not in active_zone_set:
+                            z_val = ""
+                        o_val = str(rec.get("outrigger") or "미검토").strip()
+                        new_case_inputs.append({
+                            "model": m_val,
+                            "zone": z_val,
+                            "payload_override": pv,
+                            "outrigger": o_val,
+                        })
+
+                    if new_case_inputs != st.session_state.eq_cases_live:
+                        _commit_cases(new_case_inputs)
+
+                    cb1, cb_info = st.columns([1.45, 5.0])
+                    with cb1:
+                        cdel_lbl = f"🗑️ 선택 장비 삭제 ({len(sel_case_idxs)}건)" if sel_case_idxs else "🗑️ 선택 장비 삭제"
+                        if st.button(cdel_lbl, disabled=(len(sel_case_idxs) == 0), use_container_width=True, key="eq_case_del_btn"):
+                            rem_c = [c for i, c in enumerate(st.session_state.eq_cases_live) if i not in set(sel_case_idxs)]
+                            _commit_cases(rem_c, reset_widget=True)
+                    with cb_info:
+                        st.caption("💡 **흰색 셀(`✏️`)** = 직접 입력·수정  |  **음영 셀(`종류·총중량·1·2·3차·최종`)** = 자동 조회·판정 결과 (수정 불가)")
+                else:
+                    st.info("현재 등록된 검토 장비가 없습니다. 상단 **[➕ 장비 추가]** 버튼으로 검토할 장비를 추가해 주세요.")
 
 
             # -----------------------------------------------------------------
@@ -693,70 +697,72 @@ def render() -> None:
                     right_badge="실시간 SVG 시각화",
                     step_label="STEP 3",
                 )
-                case_labels = [
-                    f"[No.{i+1}] {r['model']} ({r['category']} {r['spec_text']})  @  {r['zone']}  →  {r['final_status']}"
-                    for i, r in enumerate(results)
-                ]
-                sel_idx = st.selectbox(
-                    "상세 모식도를 확인할 검토 케이스 선택",
-                    range(len(results)),
-                    format_func=lambda i: case_labels[i],
-                    key="eq_svg_sel",
-                )
-                sel_res = results[sel_idx]
-                sel_zone = zones_by_name.get(sel_res["zone"])
-                svg_code = render_equipment_svg(sel_res, sel_zone, cmn)
-                st.markdown(f'<div style="text-align:center; margin:0.4rem 0 0.8rem 0;">{svg_code}</div>', unsafe_allow_html=True)
-
-                with st.expander("📐 선택 케이스 KDS 3단계 상세 산정근거 펼쳐보기", expanded=False):
-                    _s1_lv = "ok" if sel_res["stage1_ok"] else ("muted" if sel_res["stage1_text"] in ("-", "구역미검토") else "ng")
-                    _s2p_txt = sel_res.get("stage2_pos_text", "-")
-                    _s2n_txt = sel_res.get("stage2_neg_text", "-")
-                    _s2p_lv = "muted" if _s2p_txt in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res.get("pos_ok") else "ng")
-                    _s2n_lv = "muted" if _s2n_txt in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res.get("neg_ok") else "ng")
-                    _s3_lv = "muted" if sel_res["stage3_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res["stage3_ok"] else "ng")
-                    _rebar_bot = sel_zone.get("rebar_text", "-") if sel_zone else "-"
-                    _rebar_top = sel_zone.get("top_rebar_text", "-") if sel_zone else "-"
-                    st.markdown(
-                        f'<ul class="dw-calc-list">'
-                        f'<li><span class="dw-calc-label">• 장비 제원:</span> '
-                        f'<span class="dw-val-strong">{sel_res["model"]}</span> ({sel_res["category"]}, {sel_res["spec_text"]}) — '
-                        f'자체중량 <span class="dw-val-chip">{sel_res["self_weight_kN"]:.1f} kN</span> + '
-                        f'적재 <span class="dw-val-chip">{sel_res["applied_payload_kN"]:.1f} kN</span> = '
-                        f'<b>운행 총중량</b> <span class="dw-val-strong">P = {sel_res["total_weight_kN"]:.1f} kN</span>, '
-                        f'동적하중 <span class="dw-val-chip">Im·P = {sel_res["total_weight_kN"] * cmn["Im"]:.1f} kN</span>, '
-                        f'축간 <span class="dw-val-chip">Lw = {sel_res["Lw_m"]:.2f} m</span>, '
-                        f'윤간 <span class="dw-val-chip">Bw = {sel_res["Bw_m"]:.2f} m</span></li>'
-                        f'<li><span class="dw-calc-label">• 1차 검토 (보·기둥 여유하중):</span> '
-                        f'{_badge_html(sel_res["stage1_text"], _s1_lv)} '
-                        f'(등가분담면적 <span class="dw-val-chip">Aeq = {sel_res["A_eq"]:.2f} ㎡</span>, '
-                        f'등가 등분포 <span class="dw-val-chip">weq = {sel_res["weq_text"]} kN/㎡</span>)</li>'
-                        f'<li><span class="dw-calc-label">• 2차-① 경간 중앙 하부휨 (+M, 정모멘트):</span> '
-                        f'유효스팬 <span class="dw-val-chip">Leff = {sel_res["L_eff"]:.2f} m</span> → '
-                        f'<span class="dw-val-chip">MD+ = {sel_res.get("MD_pos", 0):.2f}</span>, '
-                        f'<span class="dw-val-chip">Meq+ = {sel_res.get("Meq_pos", 0):.2f}</span> → '
-                        f'<span class="dw-val-strong">+Mu = {sel_res.get("Mu_pos", 0):.1f} kN·m/m</span> vs '
-                        f'중앙 하부근(<span class="dw-val-chip">{_rebar_bot}</span>) '
-                        f'<span class="dw-val-strong">φMn+ = {sel_res.get("phi_Mn_pos", 0):.1f} kN·m/m</span> → '
-                        f'{_badge_html(_s2p_txt, _s2p_lv)}</li>'
-                        f'<li><span class="dw-calc-label">• 2차-② 지점 단부 상부휨 (-M, 부모멘트):</span> '
-                        f'<span class="dw-val-chip">MD- = {sel_res.get("MD_neg", 0):.2f}</span>, '
-                        f'<span class="dw-val-chip">Meq- = {sel_res.get("Meq_neg", 0):.2f}</span> → '
-                        f'<span class="dw-val-strong">-Mu = {sel_res.get("Mu_neg", 0):.1f} kN·m/m</span> vs '
-                        f'단부 상부근(<span class="dw-val-chip">{_rebar_top}</span>) '
-                        f'<span class="dw-val-strong">φMn- = {sel_res.get("phi_Mn_neg", 0):.1f} kN·m/m</span> → '
-                        f'{_badge_html(_s2n_txt, _s2n_lv)} '
-                        f'<span style="color:#475569; font-weight:700;">(지배 단면: {sel_res.get("stage2_gov", "-")})</span></li>'
-                        f'<li><span class="dw-calc-label">• 3차 검토 (바퀴 펀칭전단):</span> '
-                        f'최대 바퀴하중 <span class="dw-val-chip">Pw = {sel_res.get("Pw", 0.0):.1f} kN</span> → '
-                        f'계수전단 <span class="dw-val-strong">Vu = 1.6 × Im × Pw = {sel_res["Vu"]:.1f} kN</span> vs '
-                        f'<span class="dw-val-strong">φVc = {sel_res["phi_Vc"]:,.1f} kN</span> → '
-                        f'{_badge_html(sel_res["stage3_text"], _s3_lv)}</li>'
-                        f'<li><span class="dw-calc-label">• 최종 판정:</span> '
-                        f'{_badge_html(sel_res["final_status"], sel_res["final_level"])}</li>'
-                        f'</ul>',
-                        unsafe_allow_html=True,
+                with st.container(border=True):
+                    st.markdown('<div class="dw-step-box-marker" style="display:none;">STEP3</div>', unsafe_allow_html=True)
+                    case_labels = [
+                        f"[No.{i+1}] {r['model']} ({r['category']} {r['spec_text']})  @  {r['zone']}  →  {r['final_status']}"
+                        for i, r in enumerate(results)
+                    ]
+                    sel_idx = st.selectbox(
+                        "상세 모식도를 확인할 검토 케이스 선택",
+                        range(len(results)),
+                        format_func=lambda i: case_labels[i],
+                        key="eq_svg_sel",
                     )
+                    sel_res = results[sel_idx]
+                    sel_zone = zones_by_name.get(sel_res["zone"])
+                    svg_code = render_equipment_svg(sel_res, sel_zone, cmn)
+                    st.markdown(f'<div style="text-align:center; margin:0.4rem 0 0.8rem 0;">{svg_code}</div>', unsafe_allow_html=True)
+
+                    with st.expander("📐 선택 케이스 KDS 3단계 상세 산정근거 펼쳐보기", expanded=False):
+                        _s1_lv = "ok" if sel_res["stage1_ok"] else ("muted" if sel_res["stage1_text"] in ("-", "구역미검토") else "ng")
+                        _s2p_txt = sel_res.get("stage2_pos_text", "-")
+                        _s2n_txt = sel_res.get("stage2_neg_text", "-")
+                        _s2p_lv = "muted" if _s2p_txt in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res.get("pos_ok") else "ng")
+                        _s2n_lv = "muted" if _s2n_txt in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res.get("neg_ok") else "ng")
+                        _s3_lv = "muted" if sel_res["stage3_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res["stage3_ok"] else "ng")
+                        _rebar_bot = sel_zone.get("rebar_text", "-") if sel_zone else "-"
+                        _rebar_top = sel_zone.get("top_rebar_text", "-") if sel_zone else "-"
+                        st.markdown(
+                            f'<ul class="dw-calc-list">'
+                            f'<li><span class="dw-calc-label">• 장비 제원:</span> '
+                            f'<span class="dw-val-strong">{sel_res["model"]}</span> ({sel_res["category"]}, {sel_res["spec_text"]}) — '
+                            f'자체중량 <span class="dw-val-chip">{sel_res["self_weight_kN"]:.1f} kN</span> + '
+                            f'적재 <span class="dw-val-chip">{sel_res["applied_payload_kN"]:.1f} kN</span> = '
+                            f'<b>운행 총중량</b> <span class="dw-val-strong">P = {sel_res["total_weight_kN"]:.1f} kN</span>, '
+                            f'동적하중 <span class="dw-val-chip">Im·P = {sel_res["total_weight_kN"] * cmn["Im"]:.1f} kN</span>, '
+                            f'축간 <span class="dw-val-chip">Lw = {sel_res["Lw_m"]:.2f} m</span>, '
+                            f'윤간 <span class="dw-val-chip">Bw = {sel_res["Bw_m"]:.2f} m</span></li>'
+                            f'<li><span class="dw-calc-label">• 1차 검토 (보·기둥 여유하중):</span> '
+                            f'{_badge_html(sel_res["stage1_text"], _s1_lv)} '
+                            f'(등가분담면적 <span class="dw-val-chip">Aeq = {sel_res["A_eq"]:.2f} ㎡</span>, '
+                            f'등가 등분포 <span class="dw-val-chip">weq = {sel_res["weq_text"]} kN/㎡</span>)</li>'
+                            f'<li><span class="dw-calc-label">• 2차-① 경간 중앙 하부휨 (+M, 정모멘트):</span> '
+                            f'유효스팬 <span class="dw-val-chip">Leff = {sel_res["L_eff"]:.2f} m</span> → '
+                            f'<span class="dw-val-chip">MD+ = {sel_res.get("MD_pos", 0):.2f}</span>, '
+                            f'<span class="dw-val-chip">Meq+ = {sel_res.get("Meq_pos", 0):.2f}</span> → '
+                            f'<span class="dw-val-strong">+Mu = {sel_res.get("Mu_pos", 0):.1f} kN·m/m</span> vs '
+                            f'중앙 하부근(<span class="dw-val-chip">{_rebar_bot}</span>) '
+                            f'<span class="dw-val-strong">φMn+ = {sel_res.get("phi_Mn_pos", 0):.1f} kN·m/m</span> → '
+                            f'{_badge_html(_s2p_txt, _s2p_lv)}</li>'
+                            f'<li><span class="dw-calc-label">• 2차-② 지점 단부 상부휨 (-M, 부모멘트):</span> '
+                            f'<span class="dw-val-chip">MD- = {sel_res.get("MD_neg", 0):.2f}</span>, '
+                            f'<span class="dw-val-chip">Meq- = {sel_res.get("Meq_neg", 0):.2f}</span> → '
+                            f'<span class="dw-val-strong">-Mu = {sel_res.get("Mu_neg", 0):.1f} kN·m/m</span> vs '
+                            f'단부 상부근(<span class="dw-val-chip">{_rebar_top}</span>) '
+                            f'<span class="dw-val-strong">φMn- = {sel_res.get("phi_Mn_neg", 0):.1f} kN·m/m</span> → '
+                            f'{_badge_html(_s2n_txt, _s2n_lv)} '
+                            f'<span style="color:#475569; font-weight:700;">(지배 단면: {sel_res.get("stage2_gov", "-")})</span></li>'
+                            f'<li><span class="dw-calc-label">• 3차 검토 (바퀴 펀칭전단):</span> '
+                            f'최대 바퀴하중 <span class="dw-val-chip">Pw = {sel_res.get("Pw", 0.0):.1f} kN</span> → '
+                            f'계수전단 <span class="dw-val-strong">Vu = 1.6 × Im × Pw = {sel_res["Vu"]:.1f} kN</span> vs '
+                            f'<span class="dw-val-strong">φVc = {sel_res["phi_Vc"]:,.1f} kN</span> → '
+                            f'{_badge_html(sel_res["stage3_text"], _s3_lv)}</li>'
+                            f'<li><span class="dw-calc-label">• 최종 판정:</span> '
+                            f'{_badge_html(sel_res["final_status"], sel_res["final_level"])}</li>'
+                            f'</ul>',
+                            unsafe_allow_html=True,
+                        )
 
             st.markdown(
                 f'<div class="status-card" style="margin-top:0.6rem;">'
