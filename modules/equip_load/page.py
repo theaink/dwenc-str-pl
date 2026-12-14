@@ -397,6 +397,7 @@ def render() -> None:
                 total_cols = len(col_w)
                 total_base_w = sum(col_w.values())
                 gh_cells_html = []
+                gh_tints_html = []
                 for g_label, g_cls, g_cols in step1_groups:
                     k_g = len(g_cols)
                     s_g = sum(w for _, w in g_cols)
@@ -405,6 +406,7 @@ def render() -> None:
                     sign = "+" if offset >= 0 else "-"
                     style_w = f"width:calc({pct:.4f}% {sign} {abs(offset):.2f}px); min-width:{s_g}px;"
                     gh_cells_html.append(f'<div class="dw-gh-cell {g_cls}" style="{style_w}">{g_label}</div>')
+                    gh_tints_html.append(f'<div class="dw-gh-tint {g_cls}" style="{style_w}"></div>')
 
                 # 키를 고정(구조 변경 시에만 ver 증가)해야 열 너비·스크롤이 수정 중에도 유지된다.
                 z_df = pd.DataFrame(z_unified_rows)
@@ -413,7 +415,13 @@ def render() -> None:
                     **{"background-color": "#eef2f7", "color": "#0f274c", "font-weight": "700"},
                 )
                 with st.container(border=False, key="dw_step1_table_wrap"):
-                    st.markdown(f'<div class="dw-gh-bar">{"".join(gh_cells_html)}</div>', unsafe_allow_html=True)
+                    st.markdown(
+                        f'<div class="dw-gh-wrap">'
+                        f'<div class="dw-gh-bar">{"".join(gh_cells_html)}</div>'
+                        f'<div class="dw-gh-tint-row">{"".join(gh_tints_html)}</div>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
                     edited_z_df = st.data_editor(
                         z_styled,
                         num_rows="fixed",

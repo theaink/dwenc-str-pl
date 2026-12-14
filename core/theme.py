@@ -592,8 +592,11 @@ PLATFORM_CSS = """
     [class*="st-key-dw_step1_table_wrap"] [data-testid="stVerticalBlock"] {
         gap: 0 !important;
     }
-    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"] {
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"],
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stMarkdown"],
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stMarkdownContainer"] {
         margin-bottom: 0 !important;
+        overflow: visible !important;
     }
     [class*="st-key-dw_step1_table_wrap"] [data-testid="stMarkdownContainer"] p {
         margin: 0 !important;
@@ -603,6 +606,11 @@ PLATFORM_CSS = """
         border-top-left-radius: 0 !important;
         border-top-right-radius: 0 !important;
         box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important;
+    }
+    .dw-gh-wrap {
+        position: relative;
+        width: 100%;
+        overflow: visible;
     }
     .dw-gh-bar {
         display: flex;
@@ -619,11 +627,11 @@ PLATFORM_CSS = """
     .dw-gh-cell {
         box-sizing: border-box;
         flex: 0 0 auto;
-        height: 29px;
+        height: 31px;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 0.78rem;
+        font-size: 0.80rem;
         font-weight: 800;
         letter-spacing: -0.02em;
         white-space: nowrap;
@@ -634,11 +642,41 @@ PLATFORM_CSS = """
     .dw-gh-cell:last-child {
         border-right: none;
     }
+    /* 1행 대분류 그룹 색상 */
     .dw-gh-sel  { background: #f1f5f9; color: #64748b; }
     .dw-gh-zone { background: #dbeafe; color: #1e3a8a; }
-    .dw-gh-slab { background: #e0f2fe; color: #0c4a6e; }
-    .dw-gh-load { background: #e0e7ff; color: #312e81; }
-    .dw-gh-auto { background: #e2e8f0; color: #0f274c; }
+    .dw-gh-slab { background: #dcfce7; color: #14532d; }
+    .dw-gh-load { background: #fef3c7; color: #92400e; }
+    .dw-gh-auto { background: #e2e8f0; color: #0f172a; }
+
+    /* 2행 세부 헤더 연동 틴트 오버레이 (pointer-events:none으로 클릭·정렬·리사이즈 100% 통과) */
+    .dw-gh-tint-row {
+        position: absolute;
+        top: 100%;
+        left: 1.5px;
+        right: 1.5px;
+        height: 35px;
+        display: flex;
+        box-sizing: border-box;
+        padding: 0 1px;
+        pointer-events: none;
+        z-index: 3;
+        overflow: hidden;
+    }
+    .dw-gh-tint {
+        box-sizing: border-box;
+        flex: 0 0 auto;
+        height: 100%;
+        border-right: 1px solid rgba(100, 116, 139, 0.28);
+    }
+    .dw-gh-tint:last-child {
+        border-right: none;
+    }
+    .dw-gh-tint.dw-gh-sel  { background: rgba(203, 213, 225, 0.22); }
+    .dw-gh-tint.dw-gh-zone { background: rgba(147, 197, 253, 0.28); }
+    .dw-gh-tint.dw-gh-slab { background: rgba(134, 239, 172, 0.30); }
+    .dw-gh-tint.dw-gh-load { background: rgba(252, 211, 77, 0.28); }
+    .dw-gh-tint.dw-gh-auto { background: rgba(148, 163, 184, 0.26); }
 
     /* STEP 2 내부 신규 장비 추가 바 (공식 st-key 클래스 적용 — Streamlit 전 버전 100% 호환) */
     [class*="st-key-dw_add_bar"] {
