@@ -433,6 +433,11 @@ def render() -> None:
                     subset=["out_lavail", "out_phimn", "out_phivc"],
                     **{"background-color": "#eef2f7", "color": "#0f274c", "font-weight": "700"},
                 )
+                def _cc(cfg: Dict[str, Any]) -> Dict[str, Any]:
+                    """모든 STEP 1 데이터 셀을 헤더와 동일하게 가운데 정렬."""
+                    cfg["alignment"] = "center"
+                    return cfg
+
                 with st.container(border=False, key="dw_step1_table_wrap"):
                     st.markdown(
                         f'<div class="dw-gh-2row">'
@@ -449,23 +454,23 @@ def render() -> None:
                         key=f"eq_zone_unified_{st.session_state.eq_zone_ver}",
                         disabled=["out_lavail", "out_phimn", "out_phivc"],
                         column_config={
-                            "_sel": st.column_config.CheckboxColumn("선택", width=col_w["_sel"]),
-                            "name": st.column_config.TextColumn("구역명", width=col_w["name"]),
-                            "struct_type": st.column_config.SelectboxColumn("구조형식", options=STRUCT_TYPES, width=col_w["struct_type"]),
-                            "h_mm": st.column_config.NumberColumn("두께", min_value=100, max_value=2000, step=10, format="%d", width=col_w["h_mm"]),
-                            "fck": st.column_config.NumberColumn("콘크리트 강도", min_value=15.0, max_value=80.0, step=1.0, format="%.1f", width=col_w["fck"]),
-                            "rebar_dia": st.column_config.SelectboxColumn("하부근 직경", options=REBAR_DIAS, width=col_w["rebar_dia"]),
-                            "rebar_spacing": st.column_config.NumberColumn("하부근 간격", min_value=50, max_value=600, step=25, format="%d", width=col_w["rebar_spacing"]),
-                            "top_rebar_dia": st.column_config.SelectboxColumn("상부근 직경", options=REBAR_DIAS, width=col_w["top_rebar_dia"]),
-                            "top_rebar_spacing": st.column_config.NumberColumn("상부근 간격", min_value=50, max_value=600, step=25, format="%d", width=col_w["top_rebar_spacing"]),
-                            "Ls_m": st.column_config.NumberColumn("단변길이", min_value=0.0, max_value=20.0, step=0.1, format="%.1f", width=col_w["Ls_m"]),
-                            "Lg_m": st.column_config.NumberColumn("장변길이", min_value=0.0, max_value=25.0, step=0.1, format="%.1f", width=col_w["Lg_m"]),
-                            "live_load": st.column_config.NumberColumn("활하중", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=col_w["live_load"]),
-                            "D_rem": st.column_config.NumberColumn("잔여고정하중", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_rem"]),
-                            "D_add": st.column_config.NumberColumn("추가적재하중", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_add"]),
-                            "out_lavail": st.column_config.TextColumn("총여유하중", width=col_w["out_lavail"]),
-                            "out_phimn": st.column_config.TextColumn("휨 모멘트(상/하)", width=col_w["out_phimn"]),
-                            "out_phivc": st.column_config.TextColumn("펀칭", width=col_w["out_phivc"]),
+                            "_sel": _cc(st.column_config.CheckboxColumn("선택", width=col_w["_sel"])),
+                            "name": _cc(st.column_config.TextColumn("구역명", width=col_w["name"])),
+                            "struct_type": _cc(st.column_config.SelectboxColumn("구조형식", options=STRUCT_TYPES, width=col_w["struct_type"])),
+                            "h_mm": _cc(st.column_config.NumberColumn("두께", min_value=100, max_value=2000, step=10, format="%d", width=col_w["h_mm"])),
+                            "fck": _cc(st.column_config.NumberColumn("콘크리트 강도", min_value=15.0, max_value=80.0, step=1.0, format="%.1f", width=col_w["fck"])),
+                            "rebar_dia": _cc(st.column_config.SelectboxColumn("하부근 직경", options=REBAR_DIAS, width=col_w["rebar_dia"])),
+                            "rebar_spacing": _cc(st.column_config.NumberColumn("하부근 간격", min_value=50, max_value=600, step=25, format="%d", width=col_w["rebar_spacing"])),
+                            "top_rebar_dia": _cc(st.column_config.SelectboxColumn("상부근 직경", options=REBAR_DIAS, width=col_w["top_rebar_dia"])),
+                            "top_rebar_spacing": _cc(st.column_config.NumberColumn("상부근 간격", min_value=50, max_value=600, step=25, format="%d", width=col_w["top_rebar_spacing"])),
+                            "Ls_m": _cc(st.column_config.NumberColumn("단변길이", min_value=0.0, max_value=20.0, step=0.1, format="%.1f", width=col_w["Ls_m"])),
+                            "Lg_m": _cc(st.column_config.NumberColumn("장변길이", min_value=0.0, max_value=25.0, step=0.1, format="%.1f", width=col_w["Lg_m"])),
+                            "live_load": _cc(st.column_config.NumberColumn("활하중", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=col_w["live_load"])),
+                            "D_rem": _cc(st.column_config.NumberColumn("잔여고정하중", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_rem"])),
+                            "D_add": _cc(st.column_config.NumberColumn("추가적재하중", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_add"])),
+                            "out_lavail": _cc(st.column_config.TextColumn("총여유하중", width=col_w["out_lavail"])),
+                            "out_phimn": _cc(st.column_config.TextColumn("휨 모멘트(상/하)", width=col_w["out_phimn"])),
+                            "out_phivc": _cc(st.column_config.TextColumn("펀칭", width=col_w["out_phivc"])),
                         },
                     )
 
