@@ -16,7 +16,7 @@ PLATFORM_CSS = """
         font-family: 'Material Symbols Rounded', 'Material Symbols Outlined' !important;
     }
     .stApp {
-        background-color: #ffffff !important;
+        background-color: #eef1f6 !important;
         color: #0f172a !important;
     }
     /* 와이드 화면 전체 활용 */
@@ -578,24 +578,24 @@ PLATFORM_CSS = """
         font-size: 0.82rem !important;
     }
 
-    /* 메인 데이터 입력 표(st.data_editor / stDataFrame) — 미니멀 1px 테두리 */
+    /* 메인 데이터 입력 표(st.data_editor / stDataFrame) — 회색 배경 위 선명한 흰색 카드 대비 */
     [data-testid="stDataFrame"] {
         background: #ffffff !important;
-        border: 1px solid #cbd5e1 !important;
-        border-radius: 6px !important;
-        box-shadow: none !important;
+        border: 1.5px solid #cbd5e1 !important;
+        border-radius: 8px !important;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06) !important;
         overflow: hidden !important;
     }
 
-    /* 상단 공통조건 바 & STEP 2 장비 추가 바 — 차분한 화이트·슬레이트 1px 톤 */
+    /* STEP 0 공통조건 & STEP 2 장비 추가 바 — 배경(#eef1f6)과 입력칸(#ffffff) 사이 중간 톤 */
     [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-cond-strip-marker),
     [data-testid="stVerticalBlockBorderWrapper"]:has(.dw-add-bar-marker) {
         background: #f8fafc !important;
         border: 1px solid #cbd5e1 !important;
         border-radius: 8px !important;
-        padding: 0.65rem 0.9rem 0.5rem 0.9rem !important;
-        margin-bottom: 0.6rem !important;
-        box-shadow: none !important;
+        padding: 0.7rem 0.95rem 0.55rem 0.95rem !important;
+        margin-bottom: 0.65rem !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
     }
     .dw-cond-strip-marker,
     .dw-add-bar-marker {

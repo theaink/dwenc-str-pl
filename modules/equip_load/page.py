@@ -212,22 +212,34 @@ def _match_category_group(cat: str, group: str) -> bool:
     return True
 
 
-def _render_top_conditions_bar() -> None:
-    """대안 1 + 대안 2: 상단 1줄 콤팩트 공통조건 바 (좌측 세로 패널 제거 → 표 가로폭 극대화, 모든 입력 항목 100% 유지)."""
+def _render_step0_conditions() -> None:
+    """STEP 0: 프로젝트 기본정보 및 공통 구조검토 조건을 접이식 구분 없이 2줄로 한 번에 입력."""
     proj = st.session_state.eq_project
     cmn = st.session_state.eq_common
 
-    with st.container(border=True):
-        st.markdown('<div class="dw-cond-strip-marker">0. 기본정보 및 공통 조건</div>', unsafe_allow_html=True)
-        is_slab_js = st.session_state.get("eq_in_js_mode", cmn["js_mode"]) == "슬래브 직하부 J/S"
-        if is_slab_js:
-            c1, c2, c_sp, c3, c4, c5 = st.columns([1.7, 1.35, 0.85, 0.85, 0.85, 0.9], gap="small")
-        else:
-            c1, c2, c3, c4, c5 = st.columns([1.9, 1.45, 0.9, 0.9, 0.95], gap="small")
+    render_section_header(
+        "기본정보 및 공통 조건",
+        right_badge="현장정보 · J/S 보강 · 공통 하중·강도 조건 한 번에 입력",
+        step_label="STEP 0",
+    )
 
-        with c1:
+    with st.container(border=True):
+        st.markdown('<div class="dw-cond-strip-marker" style="display:none;">STEP0</div>', unsafe_allow_html=True)
+        is_slab_js = st.session_state.get("eq_in_js_mode", cmn["js_mode"]) == "슬래브 직하부 J/S"
+
+        # 1행: 프로젝트 정보 + J/S 보강 방식
+        if is_slab_js:
+            r1_1, r1_2, r1_3, r1_4, r1_5 = st.columns([1.65, 1.0, 1.0, 1.25, 0.85], gap="small")
+        else:
+            r1_1, r1_2, r1_3, r1_4 = st.columns([1.85, 1.1, 1.1, 1.4], gap="small")
+
+        with r1_1:
             proj["site_name"] = st.text_input("사업명 (현장명)", value=proj["site_name"], key="eq_in_site")
-        with c2:
+        with r1_2:
+            proj["author"] = st.text_input("작성자", value=proj["author"], key="eq_in_author")
+        with r1_3:
+            proj["reviewer"] = st.text_input("검토자", value=proj["reviewer"], key="eq_in_reviewer")
+        with r1_4:
             cmn["js_mode"] = st.selectbox(
                 "J/S 보강 방식",
                 JS_MODES,
@@ -236,9 +248,9 @@ def _render_top_conditions_bar() -> None:
                 help="• 보 중앙 J/S: 1차 보·기둥 하부전달 / 2차 슬래브 원스팬 유지\n• 슬래브 직하부 J/S: 1차 하부전달 + 2차 스팬 MIN(Ls, 지지간격)",
             )
         if is_slab_js:
-            with c_sp:
+            with r1_5:
                 cmn["js_spacing"] = st.number_input(
-                    "J/S 간격 (m)",
+                    "J/S 지지간격 (m)",
                     min_value=0.8,
                     max_value=6.0,
                     value=float(cmn["js_spacing"]),
@@ -246,7 +258,10 @@ def _render_top_conditions_bar() -> None:
                     format="%.1f",
                     key="eq_in_js_sp",
                 )
-        with c3:
+
+        # 2행: 공통 하중·재료·지압판 조건
+        r2_1, r2_2, r2_3, r2_4, r2_5 = st.columns([1.0, 1.0, 1.0, 1.15, 1.25], gap="small")
+        with r2_1:
             cmn["Im"] = st.number_input(
                 "충격계수 Im",
                 min_value=1.00,
@@ -257,7 +272,7 @@ def _render_top_conditions_bar() -> None:
                 key="eq_in_im",
                 help="KDS 기본 1.30 / 서행 운행 1.20",
             )
-        with c4:
+        with r2_2:
             cmn["fy"] = float(
                 st.number_input(
                     "철근 fy (MPa)",
@@ -270,9 +285,9 @@ def _render_top_conditions_bar() -> None:
                     help="원하는 철근 항복강도(400, 500, 600 등) 직접 입력",
                 )
             )
-        with c5:
+        with r2_3:
             cmn["fck_min"] = st.number_input(
-                "최소 강도 (MPa)",
+                "최소 양생강도 (MPa)",
                 min_value=15.0,
                 max_value=40.0,
                 value=float(cmn["fck_min"]),
@@ -281,36 +296,26 @@ def _render_top_conditions_bar() -> None:
                 key="eq_in_fck_min",
                 help="장비 운행 시 최소 확보 콘크리트 양생강도",
             )
-
-        with st.expander(
-            f"세부 조건 설정  ·  작성자: {proj['author']}  |  지압판: {cmn['outrigger_plate_mm']:.0f}mm  |  마감하중: {cmn['finish_load']:.1f} kN/㎡",
-            expanded=False,
-        ):
-            d1, d2, d3, d4 = st.columns([1.2, 1.2, 1.0, 1.0], gap="small")
-            with d1:
-                proj["author"] = st.text_input("작성자", value=proj["author"], key="eq_in_author")
-            with d2:
-                proj["reviewer"] = st.text_input("검토자", value=proj["reviewer"], key="eq_in_reviewer")
-            with d3:
-                cmn["outrigger_plate_mm"] = st.number_input(
-                    "아웃리거 지압판 크기 B (mm)",
-                    min_value=300.0,
-                    max_value=1500.0,
-                    value=float(cmn["outrigger_plate_mm"]),
-                    step=50.0,
-                    format="%.0f",
-                    key="eq_in_plate",
-                )
-            with d4:
-                cmn["finish_load"] = st.number_input(
-                    "시공완료 마감하중 (골조단독=0, kN/㎡)",
-                    min_value=0.0,
-                    max_value=20.0,
-                    value=float(cmn["finish_load"]),
-                    step=0.5,
-                    format="%.1f",
-                    key="eq_in_fin",
-                )
+        with r2_4:
+            cmn["outrigger_plate_mm"] = st.number_input(
+                "아웃리거 지압판 B (mm)",
+                min_value=300.0,
+                max_value=1500.0,
+                value=float(cmn["outrigger_plate_mm"]),
+                step=50.0,
+                format="%.0f",
+                key="eq_in_plate",
+            )
+        with r2_5:
+            cmn["finish_load"] = st.number_input(
+                "시공완료 마감하중 (골조=0, kN/㎡)",
+                min_value=0.0,
+                max_value=20.0,
+                value=float(cmn["finish_load"]),
+                step=0.5,
+                format="%.1f",
+                key="eq_in_fin",
+            )
 
 
 def render() -> None:
@@ -325,10 +330,6 @@ def render() -> None:
         # 상단 1줄 슬림 헤더 슬롯 (결과 계산 후 OK/NG 요약 1줄 자동 채움)
         header_slot = st.container()
 
-        # 상단 콤팩트 공통조건 바 (좌측 세로 패널 대체 → 전체 가로폭 확보)
-        _render_top_conditions_bar()
-        js_badge = cmn["js_mode"] + (f" ({cmn['js_spacing']:.1f}m)" if cmn["js_mode"] == "슬래브 직하부 J/S" else "")
-
         tab1, tab2, tab3, tab4 = st.tabs([
             "1. 검토 입력 · 판정",
             f"2. 장비 DB 관리 ({len(ordered_db):,}종)",
@@ -337,11 +338,15 @@ def render() -> None:
         ])
 
         # =====================================================================
-        # TAB 1: STEP 1 (단일 통합 구역표) + STEP 2 (단일 통합 장비 3단계 판정표) + STEP 3 (SVG)
+        # TAB 1: STEP 0 (기본정보·공통조건) + STEP 1 (구역표) + STEP 2 (장비표) + STEP 3 (SVG)
         # =====================================================================
         with tab1:
+            _render_step0_conditions()
+            js_badge = cmn["js_mode"] + (f" ({cmn['js_spacing']:.1f}m)" if cmn["js_mode"] == "슬래브 직하부 J/S" else "")
+
+            st.markdown('<div style="height:0.45rem;"></div>', unsafe_allow_html=True)
             # -----------------------------------------------------------------
-            # STEP 1: 구역 입력 + 단면내력(Lavail, φMn, φVc, 판정) 단일 통합 테이블
+            # STEP 1: 구역 입력 + 단면내력(Lavail, φMn, φVc) 단일 통합 테이블
             # -----------------------------------------------------------------
             render_section_header(
                 "검토조건 설정(부재 및 설계하중)",
