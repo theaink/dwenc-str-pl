@@ -376,37 +376,56 @@ def render() -> None:
                         "out_phivc": f"{ze['phi_Vc']:,.1f}",
                     })
 
-                # STEP 1 2행 대분류 그룹 헤더 정의 (각 열 width >= 50px로 Glide Data Grid 최소폭 클램핑 방지)
+                # STEP 1 2행 고정 통합 헤더 정의 (각 열 width >= 50px, 합계 1,024px로 가로스크롤·리사이즈 꼬임 원천 차단)
+                # (대분류명, CSS클래스, [(col_key, width_px, 2행표시명, 툴팁), ...])
                 step1_groups = [
-                    ("", "dw-gh-sel", [("_sel", 50)]),
-                    ("구역조건", "dw-gh-zone", [("name", 115), ("struct_type", 115)]),
+                    ("", "dw-gh-sel", [
+                        ("_sel", 50, "선택", "삭제할 구역 행 선택"),
+                    ]),
+                    ("구역조건", "dw-gh-zone", [
+                        ("name", 95, "구역명", "검토 대상 구역명 (직접 입력)"),
+                        ("struct_type", 95, "구조형식", "기초(내수압포함) / RC라멘 / 무량판"),
+                    ]),
                     ("슬래브조건", "dw-gh-slab", [
-                        ("h_mm", 56), ("fck", 74),
-                        ("rebar_dia", 64), ("rebar_spacing", 64),
-                        ("top_rebar_dia", 64), ("top_rebar_spacing", 64),
-                        ("Ls_m", 56), ("Lg_m", 56),
+                        ("h_mm", 50, "두께", "슬래브 두께 h (mm)"),
+                        ("fck", 54, "콘크리트 강도", "콘크리트 설계기준압축강도 fck (MPa)"),
+                        ("rebar_dia", 54, "하부근 직경", "경간 중앙부 하부 주근 직경 (+M 정모멘트 저항)"),
+                        ("rebar_spacing", 54, "하부근 간격", "경간 중앙부 하부 주근 간격 (mm)"),
+                        ("top_rebar_dia", 54, "상부근 직경", "지점 단부 상부 주근 직경 (-M 부모멘트 저항)"),
+                        ("top_rebar_spacing", 54, "상부근 간격", "지점 단부 상부 주근 간격 (mm)"),
+                        ("Ls_m", 50, "단변길이", "슬래브 단변 스팬 Ls (m)"),
+                        ("Lg_m", 50, "장변길이", "큰보/장변 스팬 Lg (m)"),
                     ]),
                     ("하중조건", "dw-gh-load", [
-                        ("live_load", 60), ("D_rem", 74), ("D_add", 74),
+                        ("live_load", 52, "활하중", "설계 활하중 L (kN/㎡)"),
+                        ("D_rem", 58, "잔여고정하중", "미시공 잔여 마감·토피하중 D (kN/㎡) — 총여유하중 Lavail = L + 0.75·D에 가산"),
+                        ("D_add", 58, "추가적재하중", "기시공 마감·추가적재하중 D+ (골조단독=0, kN/㎡) — 2차 슬래브 휨 고정하중 wD에 가산"),
                     ]),
                     ("검토조건(자동)", "dw-gh-auto", [
-                        ("out_lavail", 70), ("out_phimn", 104), ("out_phivc", 64),
+                        ("out_lavail", 58, "총여유하중", "보·기둥 여유하중 Lavail = L + 0.75·D (kN/㎡)"),
+                        ("out_phimn", 84, "휨 모멘트(상/하)", "단부 상부(-M) / 중앙 하부(+M) 설계 휨강도 φMn (kN·m/m)"),
+                        ("out_phivc", 54, "펀칭", "슬래브 바퀴 펀칭전단강도 φVc (kN)"),
                     ]),
                 ]
-                col_w = {ck: w for _, _, cols in step1_groups for ck, w in cols}
+                col_w = {ck: w for _, _, cols in step1_groups for ck, w, _, _ in cols}
                 total_cols = len(col_w)
                 total_base_w = sum(col_w.values())
-                gh_cells_html = []
-                gh_tints_html = []
-                for g_label, g_cls, g_cols in step1_groups:
-                    k_g = len(g_cols)
-                    s_g = sum(w for _, w in g_cols)
-                    pct = 100.0 * k_g / total_cols
-                    offset = s_g - (k_g / total_cols) * total_base_w
+
+                def _calc_w(k_cnt: int, base_sum: int) -> str:
+                    pct = 100.0 * k_cnt / total_cols
+                    offset = base_sum - (k_cnt / total_cols) * total_base_w
                     sign = "+" if offset >= 0 else "-"
-                    style_w = f"width:calc({pct:.4f}% {sign} {abs(offset):.2f}px); min-width:{s_g}px;"
-                    gh_cells_html.append(f'<div class="dw-gh-cell {g_cls}" style="{style_w}">{g_label}</div>')
-                    gh_tints_html.append(f'<div class="dw-gh-tint {g_cls}" style="{style_w}"></div>')
+                    return f"width:calc({pct:.4f}% {sign} {abs(offset):.2f}px); min-width:{base_sum}px;"
+
+                gh_r1_html = []
+                gh_r2_html = []
+                for g_label, g_cls, g_cols in step1_groups:
+                    s_g = sum(w for _, w, _, _ in g_cols)
+                    gh_r1_html.append(f'<div class="dw-gh-cell {g_cls}" style="{_calc_w(len(g_cols), s_g)}">{g_label}</div>')
+                    for _, w_c, c_lbl, c_tip in g_cols:
+                        gh_r2_html.append(
+                            f'<div class="dw-gh-sub {g_cls}" style="{_calc_w(1, w_c)}" title="{c_tip}">{c_lbl}</div>'
+                        )
 
                 # 키를 고정(구조 변경 시에만 ver 증가)해야 열 너비·스크롤이 수정 중에도 유지된다.
                 z_df = pd.DataFrame(z_unified_rows)
@@ -416,9 +435,9 @@ def render() -> None:
                 )
                 with st.container(border=False, key="dw_step1_table_wrap"):
                     st.markdown(
-                        f'<div class="dw-gh-wrap">'
-                        f'<div class="dw-gh-bar">{"".join(gh_cells_html)}</div>'
-                        f'<div class="dw-gh-tint-row">{"".join(gh_tints_html)}</div>'
+                        f'<div class="dw-gh-2row">'
+                        f'<div class="dw-gh-r1">{"".join(gh_r1_html)}</div>'
+                        f'<div class="dw-gh-r2">{"".join(gh_r2_html)}</div>'
                         f'</div>',
                         unsafe_allow_html=True,
                     )
@@ -431,22 +450,22 @@ def render() -> None:
                         disabled=["out_lavail", "out_phimn", "out_phivc"],
                         column_config={
                             "_sel": st.column_config.CheckboxColumn("선택", width=col_w["_sel"]),
-                            "name": st.column_config.TextColumn("구역명 ✏️", width=col_w["name"]),
-                            "struct_type": st.column_config.SelectboxColumn("구조형식 ✏️", options=STRUCT_TYPES, width=col_w["struct_type"]),
-                            "h_mm": st.column_config.NumberColumn("두께 ✏️", min_value=100, max_value=2000, step=10, format="%d", width=col_w["h_mm"], help="슬래브 두께 h (mm)"),
-                            "fck": st.column_config.NumberColumn("콘크리트강도 ✏️", min_value=15.0, max_value=80.0, step=1.0, format="%.1f", width=col_w["fck"], help="콘크리트 설계기준압축강도 fck (MPa)"),
-                            "rebar_dia": st.column_config.SelectboxColumn("하부근 직경 ✏️", options=REBAR_DIAS, width=col_w["rebar_dia"], help="경간 중앙부 하부 주근 직경 (+M 정모멘트 저항)"),
-                            "rebar_spacing": st.column_config.NumberColumn("하부근 간격 ✏️", min_value=50, max_value=600, step=25, format="%d", width=col_w["rebar_spacing"], help="경간 중앙부 하부 주근 간격 (mm)"),
-                            "top_rebar_dia": st.column_config.SelectboxColumn("상부근 직경 ✏️", options=REBAR_DIAS, width=col_w["top_rebar_dia"], help="지점 단부 상부 주근 직경 (-M 부모멘트 저항)"),
-                            "top_rebar_spacing": st.column_config.NumberColumn("상부근 간격 ✏️", min_value=50, max_value=600, step=25, format="%d", width=col_w["top_rebar_spacing"], help="지점 단부 상부 주근 간격 (mm)"),
-                            "Ls_m": st.column_config.NumberColumn("단변길이 ✏️", min_value=0.0, max_value=20.0, step=0.1, format="%.1f", width=col_w["Ls_m"], help="슬래브 단변 스팬 Ls (m)"),
-                            "Lg_m": st.column_config.NumberColumn("장변길이 ✏️", min_value=0.0, max_value=25.0, step=0.1, format="%.1f", width=col_w["Lg_m"], help="큰보/장변 스팬 Lg (m)"),
-                            "live_load": st.column_config.NumberColumn("활하중 ✏️", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=col_w["live_load"], help="설계 활하중 L (kN/㎡)"),
-                            "D_rem": st.column_config.NumberColumn("잔여고정하중 ✏️", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_rem"], help="미시공 잔여 마감·토피하중 D (kN/㎡) — 총여유하중 Lavail = L + 0.75·D에 가산"),
-                            "D_add": st.column_config.NumberColumn("추가적재하중 ✏️", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_add"], help="기시공 마감·추가적재하중 D+ (골조단독=0, kN/㎡) — 2차 슬래브 휨 고정하중 wD에 가산"),
-                            "out_lavail": st.column_config.TextColumn("총여유하중", width=col_w["out_lavail"], help="보·기둥 여유하중 Lavail = L + 0.75·D (kN/㎡)"),
-                            "out_phimn": st.column_config.TextColumn("휨 모멘트(상/하)", width=col_w["out_phimn"], help="단부 상부(-M) / 중앙 하부(+M) 설계 휨강도 φMn (kN·m/m)"),
-                            "out_phivc": st.column_config.TextColumn("펀칭", width=col_w["out_phivc"], help="슬래브 바퀴 펀칭전단강도 φVc (kN)"),
+                            "name": st.column_config.TextColumn("구역명", width=col_w["name"]),
+                            "struct_type": st.column_config.SelectboxColumn("구조형식", options=STRUCT_TYPES, width=col_w["struct_type"]),
+                            "h_mm": st.column_config.NumberColumn("두께", min_value=100, max_value=2000, step=10, format="%d", width=col_w["h_mm"]),
+                            "fck": st.column_config.NumberColumn("콘크리트 강도", min_value=15.0, max_value=80.0, step=1.0, format="%.1f", width=col_w["fck"]),
+                            "rebar_dia": st.column_config.SelectboxColumn("하부근 직경", options=REBAR_DIAS, width=col_w["rebar_dia"]),
+                            "rebar_spacing": st.column_config.NumberColumn("하부근 간격", min_value=50, max_value=600, step=25, format="%d", width=col_w["rebar_spacing"]),
+                            "top_rebar_dia": st.column_config.SelectboxColumn("상부근 직경", options=REBAR_DIAS, width=col_w["top_rebar_dia"]),
+                            "top_rebar_spacing": st.column_config.NumberColumn("상부근 간격", min_value=50, max_value=600, step=25, format="%d", width=col_w["top_rebar_spacing"]),
+                            "Ls_m": st.column_config.NumberColumn("단변길이", min_value=0.0, max_value=20.0, step=0.1, format="%.1f", width=col_w["Ls_m"]),
+                            "Lg_m": st.column_config.NumberColumn("장변길이", min_value=0.0, max_value=25.0, step=0.1, format="%.1f", width=col_w["Lg_m"]),
+                            "live_load": st.column_config.NumberColumn("활하중", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=col_w["live_load"]),
+                            "D_rem": st.column_config.NumberColumn("잔여고정하중", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_rem"]),
+                            "D_add": st.column_config.NumberColumn("추가적재하중", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=col_w["D_add"]),
+                            "out_lavail": st.column_config.TextColumn("총여유하중", width=col_w["out_lavail"]),
+                            "out_phimn": st.column_config.TextColumn("휨 모멘트(상/하)", width=col_w["out_phimn"]),
+                            "out_phivc": st.column_config.TextColumn("펀칭", width=col_w["out_phivc"]),
                         },
                     )
 
@@ -510,7 +529,7 @@ def render() -> None:
                         else:
                             _commit_zones(rem, reset_widget=True)
                 with zb_info:
-                    st.caption("💡 **흰색 셀(`✏️`)** = 직접 입력·수정  |  **연회색 셀(`총여유하중·휨 모멘트·펀칭`)** = 자동 계산 결과 (수정 불가)")
+                    st.caption("💡 **흰색 셀** = 직접 입력·수정 (헤더 마우스 오버 시 단위 확인)  |  **연회색 셀(`검토조건·자동`)** = 자동 계산 결과 (수정 불가)")
 
                 zones_by_name = {z["name"]: z for z in zones_eval if z["name"]}
                 low_fck_zones = [z["name"] for z in zones_eval if z["is_active"] and z["fck"] < cmn["fck_min"]]
