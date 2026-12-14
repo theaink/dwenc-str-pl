@@ -587,6 +587,59 @@ PLATFORM_CSS = """
         overflow: hidden !important;
     }
 
+    /* STEP 1 2행 그룹 헤더 + data_editor 밀착 통합 래퍼 */
+    [class*="st-key-dw_step1_table_wrap"],
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stVerticalBlock"] {
+        gap: 0 !important;
+    }
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stElementContainer"] {
+        margin-bottom: 0 !important;
+    }
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stMarkdownContainer"] p {
+        margin: 0 !important;
+    }
+    [class*="st-key-dw_step1_table_wrap"] [data-testid="stDataFrame"] {
+        border-top: none !important;
+        border-top-left-radius: 0 !important;
+        border-top-right-radius: 0 !important;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important;
+    }
+    .dw-gh-bar {
+        display: flex;
+        width: 100%;
+        box-sizing: border-box;
+        border: 1.5px solid #cbd5e1;
+        border-bottom: 1px solid #cbd5e1;
+        border-radius: 8px 8px 0 0;
+        overflow: hidden;
+        background: #f1f5f9;
+        padding: 0 1px;
+        user-select: none;
+    }
+    .dw-gh-cell {
+        box-sizing: border-box;
+        flex: 0 0 auto;
+        height: 29px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.78rem;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        border-right: 1px solid #cbd5e1;
+    }
+    .dw-gh-cell:last-child {
+        border-right: none;
+    }
+    .dw-gh-sel  { background: #f1f5f9; color: #64748b; }
+    .dw-gh-zone { background: #dbeafe; color: #1e3a8a; }
+    .dw-gh-slab { background: #e0f2fe; color: #0c4a6e; }
+    .dw-gh-load { background: #e0e7ff; color: #312e81; }
+    .dw-gh-auto { background: #e2e8f0; color: #0f274c; }
+
     /* STEP 2 내부 신규 장비 추가 바 (공식 st-key 클래스 적용 — Streamlit 전 버전 100% 호환) */
     [class*="st-key-dw_add_bar"] {
         background: #f4f7fb !important;
