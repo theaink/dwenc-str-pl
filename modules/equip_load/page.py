@@ -408,23 +408,31 @@ def render() -> None:
                     ]),
                 ]
                 col_w = {ck: w for _, _, cols in step1_groups for ck, w, _, _ in cols}
-                total_cols = len(col_w)
-                total_base_w = sum(col_w.values())
-
-                def _calc_w(k_cnt: int, base_sum: int) -> str:
-                    pct = 100.0 * k_cnt / total_cols
-                    offset = base_sum - (k_cnt / total_cols) * total_base_w
-                    sign = "+" if offset >= 0 else "-"
-                    return f"width:calc({pct:.4f}% {sign} {abs(offset):.2f}px); min-width:{base_sum}px;"
 
                 gh_r1_html = []
                 gh_r2_html = []
-                for g_label, g_cls, g_cols in step1_groups:
+                num_groups = len(step1_groups)
+                for g_idx, (g_label, g_cls, g_cols) in enumerate(step1_groups):
+                    is_last_grp = g_idx == num_groups - 1
                     s_g = sum(w for _, w, _, _ in g_cols)
-                    gh_r1_html.append(f'<div class="dw-gh-cell {g_cls}" style="{_calc_w(len(g_cols), s_g)}">{g_label}</div>')
-                    for _, w_c, c_lbl, c_tip in g_cols:
+                    k_g = len(g_cols)
+                    if is_last_grp:
+                        # Glide Data Grid가 floor 잔여 픽셀(0~16px)을 마지막 열에 몰아주는 로직과 100% 일치
+                        r1_style = f"flex:1 1 0px; min-width:{s_g}px;"
+                    else:
+                        r1_style = f"width:calc({s_g}px + {k_g} * var(--dw-grow)); min-width:{s_g}px;"
+                    gh_r1_html.append(f'<div class="dw-gh-cell {g_cls}" style="{r1_style}">{g_label}</div>')
+
+                    for c_idx, (_, w_c, c_lbl, c_tip) in enumerate(g_cols):
+                        is_grp_end = (c_idx == k_g - 1) and (not is_last_grp)
+                        is_last_col = is_last_grp and (c_idx == k_g - 1)
+                        if is_last_col:
+                            r2_style = f"flex:1 1 0px; min-width:{w_c}px;"
+                        else:
+                            r2_style = f"width:calc({w_c}px + var(--dw-grow)); min-width:{w_c}px;"
+                        end_cls = " dw-gh-gend" if is_grp_end else ""
                         gh_r2_html.append(
-                            f'<div class="dw-gh-sub {g_cls}" style="{_calc_w(1, w_c)}" title="{c_tip}">{c_lbl}</div>'
+                            f'<div class="dw-gh-sub {g_cls}{end_cls}" style="{r2_style}" title="{c_tip}">{c_lbl}</div>'
                         )
 
                 # 키를 고정(구조 변경 시에만 ver 증가)해야 열 너비·스크롤이 수정 중에도 유지된다.
@@ -440,10 +448,10 @@ def render() -> None:
 
                 with st.container(border=False, key="dw_step1_table_wrap"):
                     st.markdown(
-                        f'<div class="dw-gh-2row">'
+                        f'<div class="dw-gh-2row"><div class="dw-gh-inner">'
                         f'<div class="dw-gh-r1">{"".join(gh_r1_html)}</div>'
                         f'<div class="dw-gh-r2">{"".join(gh_r2_html)}</div>'
-                        f'</div>',
+                        f'</div></div>',
                         unsafe_allow_html=True,
                     )
                     edited_z_df = st.data_editor(
