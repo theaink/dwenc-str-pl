@@ -501,9 +501,10 @@ def render() -> None:
 
                 with st.container(border=False, key="dw_add_bar_eq"):
                     st.markdown('<div class="dw-add-bar-marker">➕ 신규 투입 장비 추가 (선택 후 우측 추가 버튼 클릭)</div>', unsafe_allow_html=True)
-                    ca1, ca2, ca3, ca4, ca5 = st.columns([1.25, 2.55, 1.45, 0.85, 0.95])
+                    # 전체 8열 기준: 장비종류(1) | 투입장비 검색(3) | 검토 구역(1) | 아웃리거 검토유무(1) | 장비추가(2)
+                    ca1, ca2, ca3, ca4, ca5 = st.columns([1, 3, 1, 1, 2], gap="small", vertical_alignment="bottom")
                     with ca1:
-                        sel_group = st.selectbox("장비 종류 필터", cat_groups, index=0, key="eq_cat_group_sel")
+                        sel_group = st.selectbox("장비 종류", cat_groups, index=0, key="eq_cat_group_sel")
 
                     picker_items = [
                         x for x in ordered_db
@@ -516,7 +517,7 @@ def render() -> None:
 
                     with ca2:
                         pick_model = st.selectbox(
-                            f"투입 장비 검색·선택 ({len(picker_models):,}종)",
+                            f"투입 장비 검색 ({len(picker_models):,}종)",
                             picker_models,
                             index=0,
                             format_func=lambda m: picker_label_map.get(m, m),
@@ -524,7 +525,7 @@ def render() -> None:
                         )
                     with ca3:
                         pick_zone = st.selectbox(
-                            "투입 검토 구역",
+                            "검토 구역",
                             active_only_zones,
                             index=0 if active_only_zones else None,
                             placeholder="STEP 1 검토 구역 없음",
@@ -532,9 +533,8 @@ def render() -> None:
                             key="eq_add_zone_sel",
                         )
                     with ca4:
-                        pick_out = st.selectbox("아웃리거", ["미검토", "검토"], index=0, key="eq_add_out_sel")
+                        pick_out = st.selectbox("아웃리거 검토유무", ["미검토", "검토"], index=0, key="eq_add_out_sel")
                     with ca5:
-                        st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
                         if st.button(
                             "➕ 장비 추가",
                             type="primary",
@@ -551,7 +551,7 @@ def render() -> None:
                             _commit_cases(nxt_cases, reset_widget=True)
 
                 if not active_only_zones:
-                    st.info("STEP 1에서 검토 대상(`O`)으로 설정된 구역이 없습니다. STEP 1에 구역을 입력하고 `검토 = O`로 지정하면 선택지가 표시됩니다.")
+                    st.info("STEP 1에 등록된 검토 구역이 없습니다. STEP 1에서 구역을 추가해 주세요.")
 
                 # 단일 통합 3단계 장비 테이블 구성 (입력열 + 자동판정열 1:1 동일 행 매칭!)
                 results = [
