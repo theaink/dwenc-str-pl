@@ -49,6 +49,7 @@ def _init_state() -> None:
         for z in st.session_state.eq_zones_live:
             z.setdefault("top_rebar_dia", z.get("rebar_dia", "D13"))
             z.setdefault("top_rebar_spacing", z.get("rebar_spacing", 200))
+            z.setdefault("D_add", 0.0)
     if "eq_zone_ver" not in st.session_state:
         st.session_state.eq_zone_ver = 0
     if "eq_cases_live" not in st.session_state:
@@ -213,25 +214,21 @@ def _match_category_group(cat: str, group: str) -> bool:
 
 
 def _render_step0_conditions() -> None:
-    """STEP 0: 프로젝트 기본정보 및 공통 구조검토 조건을 접이식 구분 없이 2줄로 한 번에 입력."""
+    """STEP 0: 8칸 균등 그리드 기준(각 항목 2칸씩, 2행 × 4열 균등 배치)으로 기본정보·공통조건 일괄 입력."""
     proj = st.session_state.eq_project
     cmn = st.session_state.eq_common
 
     render_section_header(
         "기본정보 및 공통 조건",
-        right_badge="현장정보 · J/S 보강 · 공통 하중·강도 조건 한 번에 입력",
+        right_badge="현장정보 · J/S 보강 · 공통 강도·하중계수 한 번에 입력",
         step_label="STEP 0",
     )
 
     with st.container(border=False, key="dw_step_box_0"):
         is_slab_js = st.session_state.get("eq_in_js_mode", cmn["js_mode"]) == "슬래브 직하부 J/S"
 
-        # 1행: 프로젝트 정보 + J/S 보강 방식
-        if is_slab_js:
-            r1_1, r1_2, r1_3, r1_4, r1_5 = st.columns([1.65, 1.0, 1.0, 1.25, 0.85], gap="small")
-        else:
-            r1_1, r1_2, r1_3, r1_4 = st.columns([1.85, 1.1, 1.1, 1.4], gap="small")
-
+        # 1행 (8칸 중 각 2칸씩 균등 4분할): 사업명 | 작성자 | 검토자 | J/S 보강 유무
+        r1_1, r1_2, r1_3, r1_4 = st.columns([1, 1, 1, 1], gap="small")
         with r1_1:
             proj["site_name"] = st.text_input("사업명 (현장명)", value=proj["site_name"], key="eq_in_site")
         with r1_2:
@@ -239,28 +236,62 @@ def _render_step0_conditions() -> None:
         with r1_3:
             proj["reviewer"] = st.text_input("검토자", value=proj["reviewer"], key="eq_in_reviewer")
         with r1_4:
-            cmn["js_mode"] = st.selectbox(
-                "J/S 보강 방식",
-                JS_MODES,
-                index=JS_MODES.index(cmn["js_mode"]) if cmn["js_mode"] in JS_MODES else 1,
-                key="eq_in_js_mode",
-                help="• 보 중앙 J/S: 1차 보·기둥 하부전달 / 2차 슬래브 원스팬 유지\n• 슬래브 직하부 J/S: 1차 하부전달 + 2차 스팬 MIN(Ls, 지지간격)",
-            )
-        if is_slab_js:
-            with r1_5:
-                cmn["js_spacing"] = st.number_input(
-                    "J/S 지지간격 (m)",
-                    min_value=0.8,
-                    max_value=6.0,
-                    value=float(cmn["js_spacing"]),
-                    step=0.2,
-                    format="%.1f",
-                    key="eq_in_js_sp",
+            if is_slab_js:
+                j1, j2 = st.columns([1.3, 0.7], gap="small")
+                with j1:
+                    cmn["js_mode"] = st.selectbox(
+                        "J/S 보강 유무",
+                        JS_MODES,
+                        index=JS_MODES.index(cmn["js_mode"]) if cmn["js_mode"] in JS_MODES else 1,
+                        key="eq_in_js_mode",
+                        help="• 보 중앙 J/S: 1차 보·기둥 하부전달 / 2차 슬래브 원스팬 유지\n• 슬래브 직하부 J/S: 1차 하부전달 + 2차 스팬 MIN(Ls, 지지간격)",
+                    )
+                with j2:
+                    cmn["js_spacing"] = st.number_input(
+                        "J/S 간격(m)",
+                        min_value=0.8,
+                        max_value=6.0,
+                        value=float(cmn["js_spacing"]),
+                        step=0.2,
+                        format="%.1f",
+                        key="eq_in_js_sp",
+                    )
+            else:
+                cmn["js_mode"] = st.selectbox(
+                    "J/S 보강 유무",
+                    JS_MODES,
+                    index=JS_MODES.index(cmn["js_mode"]) if cmn["js_mode"] in JS_MODES else 1,
+                    key="eq_in_js_mode",
+                    help="• 보 중앙 J/S: 1차 보·기둥 하부전달 / 2차 슬래브 원스팬 유지\n• 슬래브 직하부 J/S: 1차 하부전달 + 2차 스팬 MIN(Ls, 지지간격)",
                 )
 
-        # 2행: 공통 하중·재료·지압판 조건
-        r2_1, r2_2, r2_3, r2_4, r2_5 = st.columns([1.0, 1.0, 1.0, 1.15, 1.25], gap="small")
+        # 2행 (8칸 중 각 2칸씩 균등 4분할): 철근강도 | 콘크리트 양생강도 | 충격계수 | 지압판
+        r2_1, r2_2, r2_3, r2_4 = st.columns([1, 1, 1, 1], gap="small")
         with r2_1:
+            cmn["fy"] = float(
+                st.number_input(
+                    "철근강도 fy (MPa)",
+                    min_value=240.0,
+                    max_value=800.0,
+                    value=float(cmn.get("fy", 500.0)),
+                    step=10.0,
+                    format="%.0f",
+                    key="eq_in_fy",
+                    help="원하는 철근 항복강도(400, 500, 600 등) 직접 입력",
+                )
+            )
+        with r2_2:
+            cmn["fck_min"] = st.number_input(
+                "콘크리트 양생강도 (MPa)",
+                min_value=15.0,
+                max_value=40.0,
+                value=float(cmn["fck_min"]),
+                step=1.0,
+                format="%.1f",
+                key="eq_in_fck_min",
+                help="장비 운행 시 최소 확보 콘크리트 양생강도",
+            )
+        with r2_3:
             cmn["Im"] = st.number_input(
                 "충격계수 Im",
                 min_value=1.00,
@@ -271,49 +302,16 @@ def _render_step0_conditions() -> None:
                 key="eq_in_im",
                 help="KDS 기본 1.30 / 서행 운행 1.20",
             )
-        with r2_2:
-            cmn["fy"] = float(
-                st.number_input(
-                    "철근 fy (MPa)",
-                    min_value=240.0,
-                    max_value=800.0,
-                    value=float(cmn.get("fy", 500.0)),
-                    step=10.0,
-                    format="%.0f",
-                    key="eq_in_fy",
-                    help="원하는 철근 항복강도(400, 500, 600 등) 직접 입력",
-                )
-            )
-        with r2_3:
-            cmn["fck_min"] = st.number_input(
-                "최소 양생강도 (MPa)",
-                min_value=15.0,
-                max_value=40.0,
-                value=float(cmn["fck_min"]),
-                step=1.0,
-                format="%.1f",
-                key="eq_in_fck_min",
-                help="장비 운행 시 최소 확보 콘크리트 양생강도",
-            )
         with r2_4:
             cmn["outrigger_plate_mm"] = st.number_input(
-                "아웃리거 지압판 B (mm)",
+                "지압판 크기 B (mm)",
                 min_value=300.0,
                 max_value=1500.0,
                 value=float(cmn["outrigger_plate_mm"]),
                 step=50.0,
                 format="%.0f",
                 key="eq_in_plate",
-            )
-        with r2_5:
-            cmn["finish_load"] = st.number_input(
-                "시공완료 마감하중 (골조=0, kN/㎡)",
-                min_value=0.0,
-                max_value=20.0,
-                value=float(cmn["finish_load"]),
-                step=0.5,
-                format="%.1f",
-                key="eq_in_fin",
+                help="아웃리거 하부 강재 지압판 한 변 길이 (mm)",
             )
 
 
@@ -372,6 +370,7 @@ def render() -> None:
                         "Lg_m": float(z["Lg_m"]),
                         "live_load": float(z["live_load"]),
                         "D_rem": float(z["D_rem"]),
+                        "D_add": float(z.get("D_add", 0.0)),
                         "out_lavail": f"{ze['Lavail']:.1f}" if ze["is_active"] else "-",
                         "out_phimn": f"{ze['phi_Mn_pos']:.1f} / {ze['phi_Mn_neg']:.1f}" if ze["is_active"] else "-",
                         "out_phivc": f"{ze['phi_Vc']:,.1f}" if ze["is_active"] else "-",
@@ -392,7 +391,7 @@ def render() -> None:
                     disabled=["out_lavail", "out_phimn", "out_phivc"],
                     column_config={
                         "_sel": st.column_config.CheckboxColumn("선택", width=40),
-                        "name": st.column_config.TextColumn("구역명 ✏️", width=170),
+                        "name": st.column_config.TextColumn("구역명 ✏️", width=130),
                         "active": st.column_config.SelectboxColumn("검토 ✏️", options=["O", "X"], width=60),
                         "struct_type": st.column_config.SelectboxColumn("구조형식 ✏️", options=STRUCT_TYPES, width=140),
                         "h_mm": st.column_config.NumberColumn("두께 h ✏️", min_value=100, max_value=2000, step=10, format="%d", width=70),
@@ -403,8 +402,9 @@ def render() -> None:
                         "top_rebar_spacing": st.column_config.NumberColumn("상부간격 ✏️", min_value=50, max_value=600, step=25, format="%d", width=70, help="지점 단부 상부 주근 간격 (mm)"),
                         "Ls_m": st.column_config.NumberColumn("단변 Ls ✏️", min_value=0.0, max_value=20.0, step=0.1, format="%.1f", width=60),
                         "Lg_m": st.column_config.NumberColumn("큰보 Lg ✏️", min_value=0.0, max_value=25.0, step=0.1, format="%.1f", width=60),
-                        "live_load": st.column_config.NumberColumn("활하중 L ✏️", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=60),
-                        "D_rem": st.column_config.NumberColumn("잔여 Drem ✏️", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=80),
+                        "live_load": st.column_config.NumberColumn("활하중 L ✏️", min_value=0.0, max_value=200.0, step=0.5, format="%.1f", width=70),
+                        "D_rem": st.column_config.NumberColumn("잔여하중 D ✏️", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=75, help="미시공 잔여 마감·토피하중 (Lavail = L + 0.75·D에 가산)"),
+                        "D_add": st.column_config.NumberColumn("추가적재 D+ ✏️", min_value=0.0, max_value=50.0, step=0.5, format="%.1f", width=85, help="구역별 기시공 마감·추가적재하중 (골조단독=0, kN/㎡) — 2차 슬래브 휨 고정하중 wD에 가산"),
                         "out_lavail": st.column_config.TextColumn("여유 Lavail", width=80),
                         "out_phimn": st.column_config.TextColumn("휨 φMn (하/상)", width=120),
                         "out_phivc": st.column_config.TextColumn("펀칭 φVc", width=80),
@@ -436,6 +436,7 @@ def render() -> None:
                         "Lg_m": _num_or_default(rec.get("Lg_m"), 8.4),
                         "live_load": _num_or_default(rec.get("live_load"), 5.0),
                         "D_rem": _num_or_default(rec.get("D_rem"), 0.0),
+                        "D_add": _num_or_default(rec.get("D_add"), 0.0),
                     })
 
                 if new_zone_inputs != st.session_state.eq_zones_live:
@@ -458,6 +459,7 @@ def render() -> None:
                             "Lg_m": 8.4,
                             "live_load": 5.0,
                             "D_rem": 0.0,
+                            "D_add": 0.0,
                         }]
                         _commit_zones(nxt, reset_widget=True)
                 with zb2:

@@ -88,6 +88,7 @@ def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
     lg = float(zone.get("Lg_m", 0.0) or 0.0)
     live_load = float(zone.get("live_load", 0.0) or 0.0)
     d_rem = float(zone.get("D_rem", 0.0) or 0.0)
+    d_add = float(zone.get("D_add", 0.0) or 0.0)
 
     fy = float(common.get("fy", 500.0))
     fck_min = float(common.get("fck_min", 21.0))
@@ -170,6 +171,7 @@ def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
         "rho_top": rho_top,
         "rho_warn": rho_warn,
         "Lavail": round(lavail, 1),
+        "D_add": round(d_add, 1),
         "phi_Mn": phi_mn_pos,
         "phi_Mn_pos": phi_mn_pos,
         "phi_Mn_neg": phi_mn_neg,
@@ -371,7 +373,8 @@ def evaluate_equipment_item(
         s2_pos_text = s2_neg_text = s2_text = "지압검토(하단)"
         s2_gov = "-"
     else:
-        w_d = 24.0 * h_mm / 1000.0 + finish_load
+        d_add = float(z.get("D_add", finish_load) or 0.0)
+        w_d = 24.0 * h_mm / 1000.0 + d_add
         if ztype == "무량판":
             # 무량판 주열대 정모멘트(+M) 및 기둥열 단부 부모멘트(-M, KDS 직접설계법 0.65M0 주열대 분담)
             md_pos = 0.035 * w_d * (l_eff ** 2)
@@ -596,6 +599,7 @@ def default_zones() -> List[Dict[str, Any]]:
             "Lg_m": 8.4,
             "live_load": 6.0,
             "D_rem": 0.0,
+            "D_add": 0.0,
         },
     ]
 

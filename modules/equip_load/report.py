@@ -367,7 +367,7 @@ def build_html_opinion_report(
   <div class="report-sec keep-together">
     <div class="sec-title">■ 1. 검토 구역별 슬래브 단면 · 배근 · 여유하중 조건</div>
     <div class="cond-bar">
-      <span class="nowrap">• 공통 조건: 충격계수 Im = {common['Im']:.2f}</span><span class="cond-sep">|</span><span class="nowrap">J/S 보강 = {escape(js_str)}</span><span class="cond-sep">|</span><span class="nowrap">철근 fy = {common['fy']:.0f} MPa</span><span class="cond-sep">|</span><span class="nowrap">최소강도 ≥ {common['fck_min']:.0f} MPa</span><span class="cond-sep">|</span><span class="nowrap">마감하중 = {common['finish_load']:.1f} kN/㎡</span>
+      <span class="nowrap">• 공통 조건: 충격계수 Im = {common['Im']:.2f}</span><span class="cond-sep">|</span><span class="nowrap">J/S 보강 = {escape(js_str)}</span><span class="cond-sep">|</span><span class="nowrap">철근 fy = {common['fy']:.0f} MPa</span><span class="cond-sep">|</span><span class="nowrap">최소강도 ≥ {common['fck_min']:.0f} MPa</span>
     </div>
     <table>
       <colgroup>
@@ -699,6 +699,7 @@ def build_excel_workbook_bytes(
         ("상부 휨강도\nφMn- (kN·m/m)", False),
         ("2방향 펀칭\nφVc (kN)", False),
         ("강도 · 최소배근\n판정 (ρ≥0.0018)", False),
+        ("추가적재 D+\n(kN/㎡)", True),
     ]
     for ci, (htxt, is_in) in enumerate(zone_cols, start=1):
         c = ws2.cell(z_hdr_row, ci, htxt)
@@ -715,7 +716,7 @@ def build_excel_workbook_bytes(
             "name": "", "active": "X", "struct_type": "RC라멘",
             "h_mm": 0, "fck": 0.0, "rebar_dia": "D13", "rebar_spacing": 200,
             "top_rebar_dia": "D13", "top_rebar_spacing": 150,
-            "Ls_m": 0.0, "Lg_m": 0.0, "live_load": 0.0, "D_rem": 0.0,
+            "Ls_m": 0.0, "Lg_m": 0.0, "live_load": 0.0, "D_rem": 0.0, "D_add": 0.0,
         })
 
     z_start = 10
@@ -790,6 +791,13 @@ def build_excel_workbook_bytes(
             c.fill = fill_calc
             c.alignment = al_c
             c.border = border_all
+        # W(23): 구역별 추가적재하중 D+ (기시공 마감·추가적재, kN/㎡)
+        c_dadd = ws2.cell(r, 23, float(z.get("D_add", 0.0) or 0.0) if has_name else "")
+        c_dadd.font = f_in
+        c_dadd.fill = fill_input
+        c_dadd.alignment = al_c
+        c_dadd.border = border_all
+        c_dadd.number_format = "0.0"
         ws2.row_dimensions[r].height = 21
 
     dv_ox.add(f"B{z_start}:B{z_end}")
@@ -961,7 +969,8 @@ def build_excel_workbook_bytes(
             f'=IF(OR({empty_guard},C{r}="미등록"),"",IF({zt}="기초(내수압포함)",0,IF($B$6="슬래브 직하부 J/S",MIN({zls},MAX($C$6,0.5)),{zls})))',
         )
         # N(14): 중앙 고정하중 정모멘트 MD+ (무량판 0.035*wD*Leff^2 / RC라멘 wD*Leff^2/14)
-        wd_expr = f"(24*{zh}/1000+$G$6)"
+        zd_add = _z_idx("W", r, "0")
+        wd_expr = f"(24*{zh}/1000+{zd_add}+$G$6)"
         ws2.cell(
             r, 14,
             f'=IF(M{r}="","",IF({zt}="기초(내수압포함)",0,ROUND(IF({zt}="무량판",0.035*{wd_expr}*(M{r}^2),{wd_expr}*(M{r}^2)/14),2)))',
