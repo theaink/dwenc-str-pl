@@ -661,20 +661,32 @@ def render() -> None:
 
 
             # -----------------------------------------------------------------
-            # STEP 3: 선택 장비 SVG 단면 모식도 + 계산근거 + 내수압 지압검토
+            # STEP 3: 선택 장비 SVG 단면 모식도 + 계산근거 + 기초 아웃리거 지압검토 (단일 박스 내 소분류 구성)
             # -----------------------------------------------------------------
-            if results:
-                st.markdown('<div style="height:0.65rem;"></div>', unsafe_allow_html=True)
-                render_section_header(
-                    "검토 장비 개요도",
-                    right_badge="실시간 SVG 시각화",
-                    step_label="STEP 3",
-                )
-                with st.container(border=False, key="dw_step_box_3"):
+            st.markdown('<div style="height:0.65rem;"></div>', unsafe_allow_html=True)
+            render_section_header(
+                "검토 장비 개요도",
+                right_badge="실시간 SVG 시각화 · 기초 아웃리거 지압검토",
+                step_label="STEP 3",
+            )
+            with st.container(border=False, key="dw_step_box_3"):
+                # [소분류 1] 선택 케이스 장비 개요도 및 KDS 3단계 상세 산정근거
+                if results:
                     case_labels = [
                         f"[No.{i+1}] {r['model']} ({r['category']} {r['spec_text']})  @  {r['zone']}  →  {r['final_status']}"
                         for i, r in enumerate(results)
                     ]
+                    _cur_idx = st.session_state.get("eq_svg_sel", 0)
+                    if not isinstance(_cur_idx, int) or _cur_idx < 0 or _cur_idx >= len(results):
+                        _cur_idx = 0
+                    _hdr_res = results[_cur_idx]
+                    st.markdown(
+                        f'<div class="dw-subsec-hdr">'
+                        f'<span class="dw-subsec-title">1. 선택 장비 단면 개요도 및 KDS 3단계 상세 산정근거</span>'
+                        f'{_badge_html(_hdr_res["final_status"], _hdr_res["final_level"])}'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
                     sel_idx = st.selectbox(
                         "상세 모식도를 확인할 검토 케이스 선택",
                         range(len(results)),
@@ -735,16 +747,36 @@ def render() -> None:
                             f'</ul>',
                             unsafe_allow_html=True,
                         )
+                else:
+                    st.markdown(
+                        '<div class="dw-subsec-hdr">'
+                        '<span class="dw-subsec-title">1. 선택 장비 단면 개요도 및 KDS 3단계 상세 산정근거</span>'
+                        '</div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.info("STEP 2에서 검토할 장비를 추가하면 단면 개요도와 상세 산정근거가 표시됩니다.")
 
-            st.markdown(
-                f'<div class="status-card" style="margin-top:0.6rem;">'
-                f'<h4>기초(내수압포함) 아웃리거 지압강도 자동 검토 (KDS 14 20 20) {_badge_html(mat_eval["status"], mat_eval["level"])}</h4>'
-                f'<ul>'
-                f'<li><b>최대 아웃리거 축하중 (Pmax):</b> {mat_eval["P_max"]:.1f} kN &nbsp;→&nbsp; <b>계수 집중하중 (Pu = 1.6·Pmax):</b> {mat_eval["Pu"]:,.1f} kN</li>'
-                f'<li><b>지압강도 식:</b> φPn = 0.65 × 0.85 × fck × {mat_eval["B_mm"]}² / 1000 = <b>{mat_eval["coeff"]:,.1f}·fck</b> ≥ Pu ({mat_eval["Pu"]:,.1f} kN) &nbsp;→&nbsp; <b>요구강도 fck ≥ {mat_eval["fck_req"]:.2f} MPa</b> (적용 내수압 fck = {mat_eval["fck_mat"]:.1f} MPa)</li>'
-                f'</ul></div>',
-                unsafe_allow_html=True,
-            )
+                # [소분류 2] 기초(내수압포함) 아웃리거 지압강도 자동 검토
+                st.markdown(
+                    f'<hr class="dw-subsec-divider" />'
+                    f'<div class="dw-subsec-hdr">'
+                    f'<span class="dw-subsec-title">2. 기초(내수압포함) 아웃리거 지압강도 자동 검토 (KDS 14 20 20)</span>'
+                    f'{_badge_html(mat_eval["status"], mat_eval["level"])}'
+                    f'</div>'
+                    f'<div class="dw-subsec-box">'
+                    f'<ul class="dw-calc-list">'
+                    f'<li><span class="dw-calc-label">• 최대 아웃리거 축하중 (Pmax):</span> '
+                    f'<span class="dw-val-chip">{mat_eval["P_max"]:.1f} kN</span> &nbsp;→&nbsp; '
+                    f'<span class="dw-calc-label">계수 집중하중 (Pu = 1.6·Pmax):</span> '
+                    f'<span class="dw-val-strong">{mat_eval["Pu"]:,.1f} kN</span></li>'
+                    f'<li><span class="dw-calc-label">• 지압강도 식:</span> '
+                    f'<span class="dw-val-chip">φPn = 0.65 × 0.85 × fck × {mat_eval["B_mm"]}² / 1000 = {mat_eval["coeff"]:,.1f}·fck</span> '
+                    f'≥ Pu ({mat_eval["Pu"]:,.1f} kN) &nbsp;→&nbsp; '
+                    f'<b>요구강도</b> <span class="dw-val-strong">fck ≥ {mat_eval["fck_req"]:.2f} MPa</span> '
+                    f'(적용 기초 fck = <span class="dw-val-chip">{mat_eval["fck_mat"]:.1f} MPa</span>)</li>'
+                    f'</ul></div>',
+                    unsafe_allow_html=True,
+                )
 
         # 상단 1줄 슬림 헤더 요약 (기존 KPI 카드 4개 대체 — 모든 핵심 수치를 1줄로 간결하게 표시)
         ok_cnt = sum(1 for r in results if r["final_status"].startswith("OK"))

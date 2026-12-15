@@ -649,6 +649,37 @@ PLATFORM_CSS = """
         margin: 0 !important;
     }
 
+    /* STEP 3 내부 소분류 헤더 · 구분선 · 보조 박스 */
+    .dw-subsec-hdr {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.6rem;
+        background: #f4f7fb;
+        border: 1px solid #dde6f0;
+        border-left: 3.5px solid #334155;
+        border-radius: 6px;
+        padding: 0.42rem 0.80rem;
+        margin-bottom: 0.55rem;
+    }
+    .dw-subsec-title {
+        font-size: 0.84rem;
+        font-weight: 800;
+        color: #0f172a;
+        letter-spacing: -0.01em;
+    }
+    .dw-subsec-divider {
+        border: none;
+        border-top: 1px dashed #cbd5e1;
+        margin: 0.95rem 0 0.85rem 0;
+    }
+    .dw-subsec-box {
+        background: #f8fafc;
+        border: 1px solid #dbe3ee;
+        border-radius: 8px;
+        padding: 0.45rem 0.85rem;
+    }
+
     /* STEP 2 내부 신규 장비 추가 바 (공식 st-key 클래스 적용 — Streamlit 전 버전 100% 호환) */
     [class*="st-key-dw_add_bar"] {
         background: #f4f7fb !important;
