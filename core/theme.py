@@ -525,27 +525,40 @@ PLATFORM_CSS = """
         line-height: 1.5;
     }
 
-    /* 입력 컨트롤 및 메인 화면 버튼 스타일 (A-1 클린 화이트 + 또렷한 테두리 — 전 레이어 적용) */
+    /* 입력·선택 컨트롤 전 레이어 순백색(#ffffff) 통일 — BaseWeb(구버전) & React-Aria(Streamlit 1.6x+) 100% 호환
+       시각 규칙: 순백색(#ffffff) = 사용자가 직접 입력·선택하는 칸 / 연회색(#eef2f7) = 자동계산·비활성 칸 */
     [data-testid="stTextInput"] div[data-baseweb="input"],
+    [data-testid="stTextInput"] [data-testid="stTextInputRootElement"],
     [data-testid="stTextArea"] div[data-baseweb="textarea"],
+    [data-testid="stTextArea"] div:has(> textarea),
     [data-testid="stNumberInput"] [data-testid="stNumberInputContainer"],
-    [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
+    [data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+    [data-testid="stSelectbox"] .react-aria-Group,
+    [data-testid="stSelectbox"] div[role="group"],
+    [data-testid="stMultiSelect"] div[data-baseweb="select"] > div,
+    [data-testid="stMultiSelect"] .react-aria-Group,
+    [data-testid="stMultiSelect"] div[role="group"] {
         background-color: #ffffff !important;
+        background: #ffffff !important;
         border: 1.5px solid #94a3b8 !important;
         border-radius: 8px !important;
         font-size: 0.86rem !important;
         font-weight: 600 !important;
         color: #0f172a !important;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
         transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease !important;
     }
     [data-testid="stTextInput"] div[data-baseweb="base-input"],
     [data-testid="stTextInput"] input,
+    [data-testid="stTextArea"] textarea,
     [data-testid="stNumberInput"] div[data-baseweb="input"],
     [data-testid="stNumberInput"] div[data-baseweb="base-input"],
     [data-testid="stNumberInput"] input,
-    [data-testid="stSelectbox"] div[data-baseweb="select"] input {
+    [data-testid="stSelectbox"] div[data-baseweb="select"] input,
+    [data-testid="stSelectbox"] input,
+    [data-testid="stMultiSelect"] input {
         background-color: transparent !important;
+        background: transparent !important;
         color: #0f172a !important;
         font-weight: 600 !important;
     }
@@ -555,22 +568,52 @@ PLATFORM_CSS = """
     }
     [data-testid="stNumberInput"] button[data-testid="stNumberInputStepDown"],
     [data-testid="stNumberInput"] button[data-testid="stNumberInputStepUp"] {
-        background-color: #f8fafc !important;
+        background-color: #ffffff !important;
         color: #334155 !important;
-        border-left: 1px solid #cbd5e1 !important;
+        border-left: 1px solid #e2e8f0 !important;
+    }
+    [data-testid="stNumberInput"] button[data-testid="stNumberInputStepDown"]:hover,
+    [data-testid="stNumberInput"] button[data-testid="stNumberInputStepUp"]:hover {
+        background-color: #f1f5f9 !important;
     }
     [data-testid="stTextInput"] div[data-baseweb="input"]:hover,
+    [data-testid="stTextInput"] [data-testid="stTextInputRootElement"]:hover,
+    [data-testid="stTextArea"] div[data-baseweb="textarea"]:hover,
+    [data-testid="stTextArea"] div:has(> textarea):hover,
     [data-testid="stNumberInput"] [data-testid="stNumberInputContainer"]:hover,
-    [data-testid="stSelectbox"] div[data-baseweb="select"] > div:hover {
+    [data-testid="stSelectbox"] div[data-baseweb="select"] > div:hover,
+    [data-testid="stSelectbox"] .react-aria-Group:hover,
+    [data-testid="stSelectbox"] div[role="group"]:hover,
+    [data-testid="stMultiSelect"] div[data-baseweb="select"] > div:hover,
+    [data-testid="stMultiSelect"] .react-aria-Group:hover,
+    [data-testid="stMultiSelect"] div[role="group"]:hover {
         background-color: #ffffff !important;
         border-color: #137fec !important;
     }
     [data-testid="stTextInput"] div[data-baseweb="input"]:focus-within,
+    [data-testid="stTextInput"] [data-testid="stTextInputRootElement"]:focus-within,
+    [data-testid="stTextArea"] div[data-baseweb="textarea"]:focus-within,
+    [data-testid="stTextArea"] div:has(> textarea):focus-within,
     [data-testid="stNumberInput"] [data-testid="stNumberInputContainer"]:focus-within,
-    [data-testid="stSelectbox"] div[data-baseweb="select"] > div:focus-within {
+    [data-testid="stSelectbox"] div[data-baseweb="select"] > div:focus-within,
+    [data-testid="stSelectbox"] .react-aria-Group:focus-within,
+    [data-testid="stSelectbox"] .react-aria-Group[data-focus-within],
+    [data-testid="stSelectbox"] div[role="group"]:focus-within,
+    [data-testid="stMultiSelect"] div[data-baseweb="select"] > div:focus-within,
+    [data-testid="stMultiSelect"] .react-aria-Group:focus-within,
+    [data-testid="stMultiSelect"] div[role="group"]:focus-within {
         border-color: #137fec !important;
         background-color: #ffffff !important;
         box-shadow: 0 0 0 3px rgba(19, 127, 236, 0.18) !important;
+    }
+    /* 비활성(disabled) 입력칸만 연회색(#eef2f7)으로 자동 구분 */
+    [data-testid="stTextInput"] [data-testid="stTextInputRootElement"]:has(input:disabled),
+    [data-testid="stNumberInput"] [data-testid="stNumberInputContainer"]:has(input:disabled),
+    [data-testid="stSelectbox"] .react-aria-Group:has(input:disabled),
+    [data-testid="stSelectbox"] div[role="group"]:has(input:disabled) {
+        background-color: #eef2f7 !important;
+        background: #eef2f7 !important;
+        border-color: #cbd5e1 !important;
     }
     .stNumberInput label, .stSelectbox label, .stTextInput label, .stRadio > label {
         color: #0f172a !important;
