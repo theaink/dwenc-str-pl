@@ -763,8 +763,9 @@ PLATFORM_CSS = """
         box-shadow: 0 0 0 2.5px rgba(59, 130, 246, 0.16), 0 4px 12px rgba(19, 127, 236, 0.10) !important;
         transition: box-shadow 0.16s ease, border-color 0.16s ease !important;
     }
-    /* STEP 박스 마지막 자식 stMarkdownContainer의 기본 -1rem(-16px) 음수 마진 제거 → 하단 테두리 겹침 방지 */
+    /* STEP 박스 내 커스텀 HTML 블록의 기본 -1rem(-16px) 음수 마진 제거 → 하단 요소/테두리 겹침 방지 */
     [class*="st-key-dw_step_box"] [data-testid="stElementContainer"]:last-child [data-testid="stMarkdownContainer"],
+    [class*="st-key-dw_step_box"] [data-testid="stMarkdownContainer"]:has(.dw-subsec-hdr),
     [class*="st-key-dw_step_box"] [data-testid="stMarkdownContainer"]:has(.dw-subsec-box),
     [class*="st-key-dw_step_box"] [data-testid="stMarkdownContainer"]:has(.dw-eng-fset) {
         margin-bottom: 0 !important;

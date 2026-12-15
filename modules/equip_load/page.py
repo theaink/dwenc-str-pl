@@ -924,10 +924,14 @@ def render() -> None:
                     f'<div class="dw-subsec-hdr">'
                     f'<span class="dw-subsec-title">2. 기초(내수압포함) 아웃리거 지압강도 자동 검토 (KDS 14 20 20)</span>'
                     f'{_badge_html(mat_eval["status"], mat_eval["level"])}'
-                    f'</div>'
-                    f'{_build_mat_bearing_sheet_html(mat_eval)}',
+                    f'</div>',
                     unsafe_allow_html=True,
                 )
+                with st.expander("📐 기초(내수압포함) 아웃리거 지압강도 상세 산정근거 펼쳐보기", expanded=False):
+                    st.markdown(
+                        _build_mat_bearing_sheet_html(mat_eval),
+                        unsafe_allow_html=True,
+                    )
 
         # 상단 1줄 슬림 헤더 요약 (기존 KPI 카드 4개 대체 — 모든 핵심 수치를 1줄로 간결하게 표시)
         ok_cnt = sum(1 for r in results if r["final_status"].startswith("OK"))
