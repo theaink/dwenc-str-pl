@@ -185,6 +185,39 @@ def _badge_html(text: str, level: str) -> str:
     return f'<span class="{cls}">{text}</span>'
 
 
+def _pick_governing_case_indices(zones_eval: List[Dict[str, Any]], results: List[Dict[str, Any]]) -> set[int]:
+    """검토 구역(부재)별로 가장 불리한 지배 케이스 인덱스 1개씩 자동 추출."""
+    if not results:
+        return set()
+    level_rank = {"ng": 3, "warn": 2, "ok": 0, "muted": -1}
+
+    def _score(idx: int) -> tuple:
+        r = results[idx]
+        lv = level_rank.get(r.get("final_level", "muted"), 0)
+        max_ratio = max(
+            float(r.get("stage1_ratio", 0.0) or 0.0),
+            float(r.get("stage2_ratio", 0.0) or 0.0),
+            float(r.get("stage3_ratio", 0.0) or 0.0),
+        )
+        max_load = max(float(r.get("P_out_kN", 0.0) or 0.0), float(r.get("total_weight_kN", 0.0) or 0.0))
+        return (lv, round(max_ratio, 4), round(max_load, 2), -idx)
+
+    gov_idxs: set[int] = set()
+    seen_zones: set[str] = set()
+    for z in zones_eval:
+        zn = str(z.get("name", "")).strip()
+        if not zn or not z.get("is_active") or zn in seen_zones:
+            continue
+        seen_zones.add(zn)
+        cand = [i for i, r in enumerate(results) if str(r.get("zone", "")).strip() == zn]
+        if cand:
+            gov_idxs.add(max(cand, key=_score))
+
+    if not gov_idxs:
+        gov_idxs.add(max(range(len(results)), key=_score))
+    return gov_idxs
+
+
 def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any] | None, cmn: Dict[str, Any]) -> str:
     """구조계산서(beST / MIDAS) 스타일 — 심플 테두리 · 전 행 좌/우 등호·수치 수직 정렬 산정근거 HTML."""
     im = float(cmn["Im"])
@@ -1149,10 +1182,81 @@ def render() -> None:
                     with er2:
                         st.caption("💡 수정한 문구는 아래 **실시간 미리보기**와 상단 **HTML 의견서 다운로드**에 즉시 반영됩니다.")
 
-            rep_svg = ""
+            # [별첨] 단면 모식도 수록 케이스 자동 선정(구역별 지배 1건씩) + 사용자 추가 체크 UI
+            if "eq_appx_extra" not in st.session_state:
+                st.session_state.eq_appx_extra = set()
+            if "eq_appx_excl" not in st.session_state:
+                st.session_state.eq_appx_excl = set()
+            if "eq_appx_ver" not in st.session_state:
+                st.session_state.eq_appx_ver = 0
+
+            gov_idxs = _pick_governing_case_indices(zones_eval, results)
+            appendix_diagrams: List[Dict[str, Any]] = []
+
             if results:
-                ng_first = next((r for r in results if r["final_level"] == "ng"), results[0])
-                rep_svg = render_equipment_svg(ng_first, zones_by_name.get(ng_first["zone"]), cmn)
+                case_sigs = [(i, r["model"], r["zone"]) for i, r in enumerate(results)]
+                with st.expander(
+                    f"📐 [별첨] 단면 모식도 수록 케이스 선택 (기본: 구역별 지배 {len(gov_idxs)}건 자동 포함 · 추가 체크 가능)",
+                    expanded=False,
+                ):
+                    qb1, qb2, qb3, qb_cap = st.columns([1.25, 1.15, 1.15, 2.85], gap="small")
+                    with qb1:
+                        if st.button("⭐ 구역별 지배만 (기본)", use_container_width=True, key="eq_appx_btn_gov"):
+                            st.session_state.eq_appx_extra = set()
+                            st.session_state.eq_appx_excl = set()
+                            st.session_state.eq_appx_ver += 1
+                            st.rerun()
+                    with qb2:
+                        if st.button("✅ 전체 케이스 수록", use_container_width=True, key="eq_appx_btn_all"):
+                            st.session_state.eq_appx_extra = set(case_sigs)
+                            st.session_state.eq_appx_excl = set()
+                            st.session_state.eq_appx_ver += 1
+                            st.rerun()
+                    with qb3:
+                        if st.button("⬜ 별첨 생략 (갑지만)", use_container_width=True, key="eq_appx_btn_none"):
+                            st.session_state.eq_appx_extra = set()
+                            st.session_state.eq_appx_excl = set(case_sigs)
+                            st.session_state.eq_appx_ver += 1
+                            st.rerun()
+                    with qb_cap:
+                        st.caption("💡 `★ 구역지배`는 각 부재(구역)에서 가장 불리한 대표 케이스입니다. 추가할 케이스를 체크하세요.")
+
+                    chk_cols = st.columns(2 if len(results) >= 2 else 1, gap="small")
+                    next_extra: set[tuple] = set()
+                    next_excl: set[tuple] = set()
+                    for i, r in enumerate(results):
+                        sig = case_sigs[i]
+                        is_gov = i in gov_idxs
+                        default_on = (sig not in st.session_state.eq_appx_excl) if is_gov else (sig in st.session_state.eq_appx_extra)
+                        spec_s = f" {r['spec_text']}" if r["spec_text"] != "-" else ""
+                        gov_tag = "  ★ 구역지배" if is_gov else ""
+                        lbl = f"[No.{i+1}] {r['model']} ({r['category']}{spec_s}) @ {r['zone'] or '구역미지정'} → {r['final_status']}{gov_tag}"
+                        with chk_cols[i % len(chk_cols)]:
+                            checked = st.checkbox(
+                                lbl,
+                                value=default_on,
+                                key=f"eq_appx_chk_{st.session_state.eq_appx_ver}_{i}_{r['model']}_{r['zone']}",
+                            )
+                        if is_gov and not checked:
+                            next_excl.add(sig)
+                        elif (not is_gov) and checked:
+                            next_extra.add(sig)
+
+                        if checked:
+                            appendix_diagrams.append({
+                                "no": i + 1,
+                                "model": r["model"],
+                                "category": r["category"],
+                                "spec_text": r["spec_text"],
+                                "zone": r["zone"] or "-",
+                                "struct_type": r["struct_type"],
+                                "final_status": r["final_status"],
+                                "final_level": r["final_level"],
+                                "is_governing": is_gov,
+                                "svg_html": render_equipment_svg(r, zones_by_name.get(r["zone"]), cmn),
+                            })
+                    st.session_state.eq_appx_extra = next_extra
+                    st.session_state.eq_appx_excl = next_excl
 
             html_doc = build_html_opinion_report(
                 proj,
@@ -1160,9 +1264,9 @@ def render() -> None:
                 zones_eval,
                 results,
                 mat_eval,
-                svg_html=rep_svg,
                 custom_notes=st.session_state.eq_report_notes,
                 custom_slab_comment=st.session_state.eq_report_slab_comment,
+                appendix_diagrams=appendix_diagrams,
             )
 
             with action_slot:
@@ -1226,8 +1330,10 @@ def render() -> None:
                             st.rerun()
 
             st.markdown('<div style="height:0.45rem;"></div>', unsafe_allow_html=True)
-            preview_height = min(max(1480 + len(results) * 50, 1550), 2400)
-            with st.expander("👁️ 구조검토의견서(갑지) 실시간 미리보기", expanded=True):
+            n_appx_pages = (len(appendix_diagrams) + 2) // 3
+            preview_height = min(max(1260 + len(results) * 45 + n_appx_pages * 480, 1450), 2600)
+            appx_lbl = f" + 별첨 모식도 {len(appendix_diagrams)}건({n_appx_pages}p)" if appendix_diagrams else ""
+            with st.expander(f"👁️ 구조검토의견서(갑지{appx_lbl}) 실시간 미리보기", expanded=True):
                 components.html(html_doc, height=preview_height, scrolling=True)
 
         # =====================================================================

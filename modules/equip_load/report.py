@@ -122,43 +122,53 @@ def build_html_opinion_report(
     svg_html: str = "",
     custom_notes: str | None = None,
     custom_slab_comment: str | None = None,
+    appendix_diagrams: List[Dict[str, Any]] | None = None,
 ) -> str:
-    """A4 세로 인쇄 최적화 공식 구조검토의견서(갑지) HTML 생성."""
+    """A4 세로 인쇄 최적화 공식 구조검토의견서(갑지 + 별첨 단면모식도) HTML 생성.
+
+    - 전 표(문서정보 · 1번 구역표 · 2번 장비표 · 3번 종합의견표)를 144칸 공통 수직 격자에 정렬
+      (주요 기준선: 24칸 / 36칸 / 56칸 / 72칸(중앙) / 84칸 / 96칸 / 144칸 일직선 관통)
+    - 갑지(1페이지~)는 표와 종합 검토의견·유의사항으로 깔끔하게 완결하고,
+      단면 및 내력비 모식도는 별첨 페이지(A4 1장당 최대 3개 도면 자동 분할)로 분리 배치.
+    """
     now_str = project.get("review_date") or datetime.now().strftime("%Y-%m-%d")
     js_str = common["js_mode"]
     if js_str == "슬래브 직하부 J/S":
         js_str += f" (간격 {common['js_spacing']:.1f}m)"
+    b_plate = int(round(float(common.get("outrigger_plate_mm", 600.0) or 600.0)))
 
     ok_cnt = sum(1 for r in results if r["final_status"].startswith("OK"))
     cond_cnt = sum(1 for r in results if r["final_status"].startswith("조건부"))
     ng_cnt = sum(1 for r in results if r["final_status"].startswith("NG"))
     chk_cnt = sum(1 for r in results if r["final_status"].startswith("확인필요"))
 
+    # 1번 구역 조건 표 행 생성 (10열 · 상/하 순서 및 3종 하중 L/D/D+ 표기 통일)
     zone_rows_html = []
     for z in zones_eval:
         if z["is_active"]:
             st_disp = escape(z["struct_type"]).replace("(", "<br>(")
+            top_rb = escape(z.get("top_rebar_text", z["rebar_text"]))
+            bot_rb = escape(z["rebar_text"])
+            l_val = float(z.get("live_load", 0.0))
+            dr_val = float(z.get("D_rem", 0.0))
+            da_val = float(z.get("D_add", 0.0))
+            load_disp = f"{l_val:g} / {dr_val:g} / {da_val:g}"
             zone_rows_html.append(
                 f"<tr>"
-                f"<td style='text-align:left; font-weight:700; padding-left:7px;'>{escape(z['name']).replace('(', '<br>(')}</td>"
-                f"<td>{st_disp}</td>"
+                f"<td style='font-weight:700;'>{escape(z['name']).replace('(', '<br>(')}</td>"
+                f"<td class='g-end'>{st_disp}</td>"
                 f"<td class='num'>{z['h_mm']:.0f}</td>"
                 f"<td class='num'>{z['fck']:.1f}</td>"
-                f"<td class='nowrap'>하 {escape(z['rebar_text'])}<br><span style='color:#b45309;'>상 {escape(z.get('top_rebar_text', z['rebar_text']))}</span></td>"
+                f"<td class='nowrap'><span class='sub-lbl'>상</span> {top_rb}<br><span class='sub-lbl'>하</span> {bot_rb}</td>"
                 f"<td class='num'>{escape(z['span_text'])}</td>"
-                f"<td class='num'>{z['Lavail']:.1f}</td>"
-                f"<td class='nowrap'>하 {z['phi_Mn_pos']:.1f}<br><span style='color:#b45309;'>상 {z['phi_Mn_neg']:.1f}</span></td>"
-                f"<td class='num'>{z['phi_Vc']:,.1f}</td>"
-                f"</tr>"
-            )
-        else:
-            zone_rows_html.append(
-                f"<tr style='color:#94a3b8;'>"
-                f"<td style='text-align:left; padding-left:7px;'>{escape(z['name'] or '-')}</td>"
-                f"<td colspan='8'>검토 제외 구역</td>"
+                f"<td class='num g-end'>{escape(load_disp)}</td>"
+                f"<td class='num td-ro'>{z['Lavail']:.1f}</td>"
+                f"<td class='nowrap td-ro'>{z['phi_Mn_neg']:.1f} / {z['phi_Mn_pos']:.1f}</td>"
+                f"<td class='num td-ro'>{z['phi_Vc']:,.1f}</td>"
                 f"</tr>"
             )
 
+    # 2번 장비 검토 결과 표 행 생성 (11열 · STEP 2 양식 및 상·하 순서 통일)
     eq_rows_html = []
     for idx, r in enumerate(results, start=1):
         s1_lvl = "ok" if r["stage1_ok"] else ("muted" if r["stage1_text"] in ("-", "구역미검토") else "ng")
@@ -168,26 +178,43 @@ def build_html_opinion_report(
         def _fmt_stg(txt: str) -> str:
             return "지압검토 (하단참조)" if txt == "지압검토(하단)" else txt
 
-        zone_disp = escape(r["zone"]).replace("(", "<br>(")
+        if "·" in str(r["stage2_text"]):
+            s2_txt = f"{'OK' if r['stage2_ok'] else 'NG'} (상{r['ratio_neg'] * 100:.0f}%·하{r['ratio_pos'] * 100:.0f}%)"
+        else:
+            s2_txt = _fmt_stg(r["stage2_text"])
+
+        zone_disp = escape(r["zone"] or "-").replace("(", "<br>(")
+        cat_spec_cell = (
+            f"<div class='cs-main'>{_fmt_cat_html(r['category'])}</div>"
+            + (f"<div class='cs-sub'>{_fmt_spec_html(r['spec_text'])}</div>" if r["spec_text"] != "-" else "")
+        )
+        weight_cell = (
+            f"<div class='cs-main num'>{r['total_weight_kN']:.1f}</div>"
+            f"<div class='cs-sub num'>({r['self_weight_kN']:.1f}+{r['applied_payload_kN']:.1f})</div>"
+        )
+        if r.get("outrigger") == "검토":
+            out_cell = f"<div class='cs-main'>검토</div><div class='cs-sub num'>({r['P_out_kN']:.1f}kN)</div>"
+        else:
+            out_cell = "<span style='color:#64748b;'>미검토</span>"
+
         eq_rows_html.append(
             f"<tr>"
-            f"<td class='num'>{idx}</td>"
-            f"<td style='text-align:left; font-weight:700; padding-left:6px;'>{escape(r['model'])}</td>"
-            f"<td>{_fmt_cat_html(r['category'])}</td>"
-            f"<td style='font-size:9.7px;'>{_fmt_spec_html(r['spec_text'])}</td>"
-            f"<td style='text-align:left; padding-left:6px;'>{zone_disp}</td>"
-            f"<td class='num'>{r['total_weight_kN']:.1f}</td>"
-            f"<td class='num'>{r['P_out_kN']:.1f}</td>"
-            f"<td class='num'>{escape(r['weq_text'])}</td>"
+            f"<td class='num td-ro'>{idx}</td>"
+            f"<td style='font-weight:700;'>{escape(r['model'])}</td>"
+            f"<td class='td-ro g-end'>{cat_spec_cell}</td>"
+            f"<td>{zone_disp}</td>"
+            f"<td class='td-ro'>{weight_cell}</td>"
+            f"<td>{out_cell}</td>"
+            f"<td class='num td-ro g-end'>{escape(r['weq_text'])}</td>"
             f"{_status_td(_fmt_stg(r['stage1_text']), s1_lvl)}"
-            f"{_status_td(_fmt_stg(r['stage2_text']), s2_lvl)}"
+            f"{_status_td(s2_txt, s2_lvl)}"
             f"{_status_td(_fmt_stg(r['stage3_text']), s3_lvl)}"
             f"{_status_td(r['final_status'], r['final_level'])}"
             f"</tr>"
         )
 
     if not mat_eval["has_active_mat"]:
-        mat_comment = "• 내수압 슬래브 검토 제외"
+        mat_comment = "• 기초(내수압포함) 구역 해당 없음"
     elif mat_eval["P_max"] > 0:
         mat_comment = (
             f"• 지반 상부 밀착 부재로 하부 지내력 50 kN/㎡ 이상 확보 조건. "
@@ -206,7 +233,7 @@ def build_html_opinion_report(
         )
     elif ng_cnt > 0:
         slab_comment = (
-            "• <b style='color:#dc2626;'>[주의]</b> 일부 장비가 보·기둥 여유하중, 슬래브 실제 휨강도(중앙하부 φMn+ / 단부상부 φMn-), 또는 펀칭전단(φVc) 기준을 초과(NG)합니다. "
+            "• <b style='color:#dc2626;'>[주의]</b> 일부 장비가 보·기둥 여유하중, 슬래브 실제 휨강도(단부상부 φMn- / 중앙하부 φMn+), 또는 펀칭전단(φVc) 기준을 초과(NG)합니다. "
             "해당 장비는 적재하중 감량, 운행경로 조정, 또는 하부 J/S 보강(30t/본, 최하층 기초까지 설치) 후 투입해야 합니다."
         )
     else:
@@ -218,16 +245,78 @@ def build_html_opinion_report(
     notes_source = custom_notes if (custom_notes is not None and str(custom_notes).strip()) else default_opinion_notes_text(common["fck_min"])
     notes_body_html = _format_notes_html(notes_source)
 
+    # 별첨 모식도 목록 정리 (신규 appendix_diagrams 우선, 하위호환 단일 svg_html 지원)
+    diag_items: List[Dict[str, Any]] = []
+    if appendix_diagrams:
+        diag_items = [d for d in appendix_diagrams if d.get("svg_html")]
+    elif svg_html and results:
+        r0 = results[0]
+        diag_items = [{
+            "no": 1,
+            "model": r0["model"],
+            "category": r0["category"],
+            "spec_text": r0["spec_text"],
+            "zone": r0["zone"],
+            "struct_type": r0["struct_type"],
+            "final_status": r0["final_status"],
+            "final_level": r0["final_level"],
+            "is_governing": True,
+            "svg_html": svg_html,
+        }]
+
     chk_badge = f" / [확인필요(미등록): {chk_cnt}건]" if chk_cnt > 0 else ""
-    svg_block = (
-        f'<div class="report-sec keep-together">'
-        f'<div class="sec-title">■ 3. 대표 검토 단면 및 단계별 내력비 모식도</div>'
-        f'<div style="text-align:center; margin:8px 0 4px 0;">{svg_html}</div>'
-        f'</div>'
-        if svg_html
+    appx_ref_note = (
+        f"<div class='appx-ref'>※ 구역(부재)별 슬래브 배근 단면 및 단계별 내력비 모식도는 다음 페이지 <b>[별첨] (총 {len(diag_items)}건 수록)</b>을 참조하시기 바랍니다.</div>"
+        if diag_items
         else ""
     )
-    sec2_cls = "report-sec keep-together" if len(results) <= 7 else "report-sec"
+    sec2_cls = "report-sec keep-together" if len(results) <= 8 else "report-sec"
+
+    # 별첨 페이지 생성: A4 1페이지당 최대 3개 모식도씩 자동 페이지 분할
+    appendix_sheets_html = []
+    if diag_items:
+        per_page = 3
+        chunks = [diag_items[i : i + per_page] for i in range(0, len(diag_items), per_page)]
+        total_pages = len(chunks)
+        global_idx = 0
+        for p_idx, chunk in enumerate(chunks, start=1):
+            cards_html = []
+            for d in chunk:
+                global_idx += 1
+                lv = d.get("final_level", "muted")
+                pill_cls = {"ok": "p-ok", "warn": "p-warn", "ng": "p-ng"}.get(lv, "p-muted")
+                role_tag = (
+                    "<span class='tag-gov'>★ 구역 지배 케이스</span>"
+                    if d.get("is_governing")
+                    else "<span class='tag-extra'>추가 수록 케이스</span>"
+                )
+                spec_part = f" ({escape(str(d.get('category', '')))} {escape(str(d.get('spec_text', '')))})" if d.get("spec_text", "-") != "-" else f" ({escape(str(d.get('category', '')))})"
+                cards_html.append(
+                    f"<div class='appx-card'>"
+                    f"<div class='appx-card-hdr'>"
+                    f"<div class='appx-card-title'>"
+                    f"<span class='appx-num'>모식도 {global_idx}</span>"
+                    f"<b>[No.{d.get('no', global_idx)}] {escape(str(d.get('model', '')))}</b>{spec_part}"
+                    f"<span class='cond-sep'>@</span>"
+                    f"<b>{escape(str(d.get('zone', '-')))}</b> ({escape(str(d.get('struct_type', '-')))}) "
+                    f"{role_tag}"
+                    f"</div>"
+                    f"<span class='appx-pill {pill_cls}'>{escape(str(d.get('final_status', '-')))}</span>"
+                    f"</div>"
+                    f"<div class='appx-svg-wrap'>{d['svg_html']}</div>"
+                    f"</div>"
+                )
+            page_badge = f"({p_idx} / {total_pages})" if total_pages > 1 else f"(총 {len(diag_items)}건)"
+            appendix_sheets_html.append(
+                f"<div class='sheet appendix-sheet'>"
+                f"<div class='appx-header'>"
+                f"<div><span class='doc-brand'>DAEWOO E&amp;C · 구조검토의견서 [별첨]</span>"
+                f"<span class='appx-site'>{escape(project.get('site_name', '(현장명 입력)'))}</span></div>"
+                f"<div class='appx-heading'>검토 부재별 단면 및 내력비 모식도 {page_badge}</div>"
+                f"</div>"
+                f"<div class='appx-grid'>{''.join(cards_html)}</div>"
+                f"</div>"
+            )
 
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -236,7 +325,7 @@ def build_html_opinion_report(
 <title>구조검토의견서 - {escape(project.get('site_name', '현장명'))}</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
 <style>
-  @page {{ size: A4 portrait; margin: 14mm 12mm; }}
+  @page {{ size: A4 portrait; margin: 12mm 12mm; }}
   * {{
     box-sizing: border-box;
     -webkit-print-color-adjust: exact !important;
@@ -245,16 +334,24 @@ def build_html_opinion_report(
   body {{
     font-family: 'Pretendard', 'Malgun Gothic', sans-serif;
     color: #0f172a; background: #eef2f6; margin: 0; padding: 16px;
-    font-size: 10.3px; line-height: 1.5; font-variant-numeric: tabular-nums;
+    font-size: 10.1px; line-height: 1.48; font-variant-numeric: tabular-nums;
   }}
-  /* 화면 미리보기 폭 자체를 A4 세로 실측(210mm)과 1:1 일치시켜 인쇄 시 줄바꿈 어긋남 원천 방지 */
+  /* 화면 미리보기 폭을 A4 세로 실측(210mm)과 1:1 일치시켜 인쇄 시 줄바꿈 어긋남 방지 */
   .sheet {{
     width: 210mm; max-width: 100%; margin: 0 auto; background: #ffffff;
-    border: 1px solid #cbd5e1; border-radius: 8px; padding: 14mm 12mm;
+    border: 1px solid #cbd5e1; border-radius: 8px; padding: 13mm 12mm;
     box-shadow: 0 6px 20px rgba(15,23,42,0.06);
   }}
+  .sheet.appendix-sheet {{
+    margin-top: 20px;
+    break-before: page;
+    page-break-before: always;
+  }}
   .print-bar {{
-    width: 210mm; max-width: 100%; margin: 0 auto 10px auto; display: flex; justify-content: flex-end; gap: 8px;
+    width: 210mm; max-width: 100%; margin: 0 auto 10px auto; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }}
+  .print-hint {{
+    font-size: 11.5px; font-weight: 700; color: #475569;
   }}
   .print-btn {{
     background: #137fec; color: #fff; border: none; border-radius: 8px;
@@ -262,130 +359,197 @@ def build_html_opinion_report(
   }}
   .doc-header {{
     display: flex; justify-content: space-between; align-items: flex-end;
-    border-bottom: 2.5px solid #14233c; padding-bottom: 10px; margin-bottom: 16px;
+    border-bottom: 2.5px solid #14233c; padding-bottom: 9px; margin-bottom: 14px;
   }}
-  .doc-brand {{ font-size: 13.5px; font-weight: 900; color: #137fec; font-style: italic; letter-spacing: -0.04em; }}
-  .doc-title {{ font-size: 22px; font-weight: 900; letter-spacing: 0.26em; color: #14233c; }}
+  .doc-brand {{ font-size: 13px; font-weight: 900; color: #137fec; font-style: italic; letter-spacing: -0.04em; }}
+  .doc-title {{ font-size: 21.5px; font-weight: 900; letter-spacing: 0.26em; color: #14233c; }}
 
-  /* 섹션(1, 2, 3, 4번) 간 1줄 이상의 여유 공간 확보 및 제목 단독 고립(Orphan) 방지 */
-  .report-sec {{
-    margin-top: 26px;
-  }}
-  .keep-together {{
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }}
+  .report-sec {{ margin-top: 20px; }}
+  .keep-together {{ break-inside: avoid; page-break-inside: avoid; }}
   .sec-title {{
-    font-size: 12.3px; font-weight: 900; color: #14233c;
-    border-left: 4px solid #137fec; padding-left: 9px; margin: 0 0 10px 0;
-    break-after: avoid;
-    page-break-after: avoid;
+    font-size: 11.8px; font-weight: 900; color: #14233c;
+    border-left: 4px solid #137fec; padding-left: 8px; margin: 0 0 8px 0;
+    break-after: avoid; page-break-after: avoid;
   }}
   .cond-bar {{
-    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;
-    padding: 7.5px 10px; font-size: 9.8px; font-weight: 700; color: #334155;
-    margin-bottom: 10px; line-height: 1.48;
-    break-after: avoid;
-    page-break-after: avoid;
+    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px;
+    padding: 6.5px 10px; font-size: 9.5px; font-weight: 700; color: #334155;
+    margin-bottom: 8px; line-height: 1.45;
+    break-after: avoid; page-break-after: avoid;
   }}
-  .cond-sep {{ color: #cbd5e1; margin: 0 5px; font-weight: 500; }}
+  .cond-sep {{ color: #94a3b8; margin: 0 5px; font-weight: 500; }}
   .nowrap {{ white-space: nowrap; }}
-  .num {{ white-space: nowrap; font-size: 9.8px; }}
+  .num {{ white-space: nowrap; font-size: 9.6px; }}
+  .sub-lbl {{ font-size: 8.5px; font-weight: 700; color: #64748b; }}
+  .cs-main {{ font-weight: 700; line-height: 1.22; }}
+  .cs-sub {{ font-size: 8.6px; color: #475569; line-height: 1.22; margin-top: 1px; }}
 
-  table {{ width: 100%; border-collapse: collapse; margin: 0; table-layout: fixed; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 0; table-layout: fixed; border: 1px solid #94a3b8; }}
   tr {{ break-inside: avoid; page-break-inside: avoid; }}
   thead {{ display: table-header-group; }}
   th, td {{
-    border: 1px solid #cbd5e1; padding: 7px 3.5px; text-align: center; vertical-align: middle;
-    word-break: keep-all; overflow-wrap: break-word; font-size: 9.8px;
+    border: 1px solid #cbd5e1; padding: 6px 3px; text-align: center; vertical-align: middle;
+    word-break: keep-all; overflow-wrap: break-word; font-size: 9.5px;
   }}
   th {{
-    background: #eff6ff; color: #1e293b; font-weight: 800; font-size: 9.5px;
-    line-height: 1.32; padding: 7.5px 2.5px; white-space: nowrap;
+    background: #e5eaf1; color: #1e293b; font-weight: 800; font-size: 9.2px;
+    line-height: 1.25; padding: 5.5px 2.5px;
   }}
+  /* STEP 1 · 2와 통일된 2행 대분류 무채색~연네이비 헤더 */
+  thead tr.r1 th {{ height: 22px; font-size: 9.5px; font-weight: 800; border-bottom: 1px solid #b0becf; }}
+  thead tr.r2 th {{ height: 28px; font-size: 9.0px; font-weight: 700; border-bottom: 1.5px solid #94a3b8; border-right-color: #b0becf; }}
+  th.g-c1 {{ background: #e5eaf1; color: #1e293b; }}
+  th.g-c2 {{ background: #dae3ef; color: #162d4d; }}
+  th.g-c3 {{ background: #dfe5ec; color: #0f172a; }}
+  .g-end {{ border-right: 1px solid #94a3b8 !important; }}
+  td.td-ro {{ background: #f4f7fa; color: #0f274c; font-weight: 700; }}
 
-  .meta-tbl th {{ background: #f1f5f9; font-size: 10px; }}
-  .meta-tbl td {{ text-align: left; padding: 7px 9px; font-weight: 600; font-size: 10.2px; }}
+  .meta-tbl th {{ background: #e5eaf1; color: #1e293b; font-size: 9.7px; }}
+  .meta-tbl td {{ text-align: left; padding: 6.5px 9px; font-weight: 600; font-size: 9.9px; }}
 
-  /* 판정 셀: 셀 밖으로 튀어나가는 내부 박스 제거 → 셀 배경 직접 음영 + 2줄 타이포그래피 */
-  td.st-ok {{ background: #f0fdf4; color: #15803d; padding: 5.5px 2.5px; }}
-  td.st-warn {{ background: #fffbeb; color: #b45309; padding: 5.5px 2.5px; }}
-  td.st-ng {{ background: #fef2f2; color: #dc2626; padding: 5.5px 2.5px; }}
-  td.st-muted {{ background: #f8fafc; color: #64748b; padding: 5.5px 2.5px; }}
-  .st-head {{ font-size: 10.4px; font-weight: 900; line-height: 1.18; letter-spacing: -0.01em; white-space: nowrap; }}
-  .st-sub {{ font-size: 8.5px; font-weight: 700; line-height: 1.24; margin-top: 2px; letter-spacing: -0.02em; white-space: nowrap; }}
-  .st-only {{ font-size: 9.5px; font-weight: 800; line-height: 1.2; white-space: nowrap; }}
+  td.st-ok {{ background: #f0fdf4; color: #15803d; padding: 5px 2px; }}
+  td.st-warn {{ background: #fffbeb; color: #b45309; padding: 5px 2px; }}
+  td.st-ng {{ background: #fef2f2; color: #dc2626; padding: 5px 2px; }}
+  td.st-muted {{ background: #f8fafc; color: #64748b; padding: 5px 2px; }}
+  .st-head {{ font-size: 9.9px; font-weight: 900; line-height: 1.16; letter-spacing: -0.01em; white-space: nowrap; }}
+  .st-sub {{ font-size: 8.2px; font-weight: 700; line-height: 1.22; margin-top: 1.5px; letter-spacing: -0.02em; white-space: nowrap; }}
+  .st-only {{ font-size: 9.2px; font-weight: 800; line-height: 1.2; white-space: nowrap; }}
 
-  .opinion-box th {{ white-space: normal; line-height: 1.38; }}
-  .opinion-box td {{ text-align: left; padding: 8.5px 11px; line-height: 1.62; font-size: 10.1px; }}
+  .opinion-box th {{ background: #e5eaf1; white-space: normal; line-height: 1.35; font-size: 9.5px; }}
+  .opinion-box td {{ text-align: left; padding: 7.5px 10px; line-height: 1.58; font-size: 9.8px; }}
+  .appx-ref {{
+    margin-top: 7px; font-size: 9.3px; color: #1e3a8a; font-weight: 600;
+  }}
   .notes {{
-    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;
-    padding: 11px 14px; font-size: 9.9px; color: #334155; line-height: 1.7;
-    margin-top: 12px;
+    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px;
+    padding: 9.5px 12px; font-size: 9.6px; color: #334155; line-height: 1.65;
+    margin-top: 10px;
   }}
+
+  /* 별첨 페이지(단면 및 내력비 모식도 · A4 1장당 3단 배치) */
+  .appx-header {{
+    display: flex; justify-content: space-between; align-items: flex-end;
+    border-bottom: 2px solid #14233c; padding-bottom: 7px; margin-bottom: 11px;
+  }}
+  .appx-site {{ font-size: 10px; font-weight: 700; color: #475569; margin-left: 8px; }}
+  .appx-heading {{ font-size: 13.5px; font-weight: 900; color: #14233c; letter-spacing: -0.01em; }}
+  .appx-grid {{
+    display: flex; flex-direction: column; gap: 10px;
+  }}
+  .appx-card {{
+    border: 1px solid #94a3b8; border-radius: 7px; overflow: hidden; background: #ffffff;
+    break-inside: avoid; page-break-inside: avoid;
+  }}
+  .appx-card-hdr {{
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    background: #f1f5f9; border-bottom: 1px solid #cbd5e1; padding: 5px 10px;
+  }}
+  .appx-card-title {{ font-size: 9.8px; color: #0f172a; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }}
+  .appx-num {{
+    background: #14233c; color: #ffffff; font-size: 8.6px; font-weight: 800;
+    padding: 1.5px 6px; border-radius: 4px; margin-right: 3px;
+  }}
+  .tag-gov {{
+    background: #dbeafe; color: #1e3a8a; border: 1px solid #93c5fd;
+    font-size: 8.4px; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-left: 3px;
+  }}
+  .tag-extra {{
+    background: #e2e8f0; color: #334155;
+    font-size: 8.4px; font-weight: 700; padding: 1px 5px; border-radius: 4px; margin-left: 3px;
+  }}
+  .appx-pill {{ font-size: 9.0px; font-weight: 800; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }}
+  .p-ok {{ background: #dcfce7; color: #15803d; border: 1px solid #86efac; }}
+  .p-warn {{ background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }}
+  .p-ng {{ background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; }}
+  .p-muted {{ background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }}
+  .appx-svg-wrap {{
+    padding: 4px 8px; text-align: center; background: #ffffff;
+  }}
+  .appx-svg-wrap svg {{
+    width: 100% !important; max-width: 100% !important; max-height: 67mm !important;
+    height: auto !important; border: none !important; border-radius: 0 !important; display: block; margin: 0 auto;
+  }}
+
   @media print {{
     body {{ background: #fff; padding: 0; }}
     .print-bar {{ display: none; }}
     .sheet {{ width: 100%; border: none; box-shadow: none; padding: 0; border-radius: 0; }}
+    .sheet.appendix-sheet {{ margin-top: 0; }}
   }}
 </style>
 </head>
 <body>
 <div class="print-bar">
+  <span class="print-hint">📄 구성: 갑지(표·종합의견){f' + 별첨 단면모식도 {len(diag_items)}건 ({len(appendix_sheets_html)}페이지)' if appendix_sheets_html else ''}</span>
   <button class="print-btn" onclick="window.print()">🖨️ A4 세로 인쇄 / PDF 저장</button>
 </div>
-<div class="sheet">
+<div class="sheet cover-sheet">
   <div class="doc-header">
     <div>
       <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
-      <div style="font-size:10.3px; color:#64748b; font-weight:600; margin-top:2px;">KDS 41 10 15 · KDS 14 20 20/22 · KCESI 공식 제원 적용</div>
+      <div style="font-size:10.0px; color:#64748b; font-weight:600; margin-top:2px;">KDS 41 10 15 · KDS 14 20 20/22 · KCESI 공식 제원 적용</div>
     </div>
     <div class="doc-title">구 조 검 토 의 견 서</div>
   </div>
 
+  <!-- [144칸 공통 수직 격자] 문서정보: 24 | 48 (누적72=중앙) | 24 (누적96) | 48 (누적144) -->
   <table class="meta-tbl">
     <colgroup>
-      <col style="width:11%;">
-      <col style="width:33%;">
-      <col style="width:11%;">
-      <col style="width:45%;">
+      <col style="width:calc(100% * 24 / 144);">
+      <col style="width:calc(100% * 48 / 144);">
+      <col style="width:calc(100% * 24 / 144);">
+      <col style="width:calc(100% * 48 / 144);">
     </colgroup>
     <tr>
-      <th>사 업 명</th><td>{escape(project.get('site_name', '(현장명 입력)'))}</td>
-      <th>검 토 일</th><td>{escape(now_str)}</td>
+      <th class="g-end">사 업 명</th><td class="g-end">{escape(project.get('site_name', '(현장명 입력)'))}</td>
+      <th class="g-end">검 토 일</th><td>{escape(now_str)}</td>
     </tr>
     <tr>
-      <th>작 성 자</th><td>{escape(project.get('author', '㈜대우건설 건축기술팀'))}</td>
-      <th>연 락 처</th><td>{escape(project.get('contact', 'T : 02-2288-2788'))}</td>
+      <th class="g-end">작 성 자</th><td class="g-end">{escape(project.get('author', '㈜대우건설 건축기술팀'))}</td>
+      <th class="g-end">연 락 처</th><td>{escape(project.get('contact', 'T : 02-2288-2788'))}</td>
     </tr>
     <tr>
-      <th>검 토 자</th><td>{escape(project.get('reviewer', '㈜대우건설 건축기술팀'))}</td>
-      <th>제    목</th><td><b>{escape(project.get('doc_title', '지하주차장 골조 건설장비 운행 구조안전성 검토'))}</b></td>
+      <th class="g-end">검 토 자</th><td class="g-end">{escape(project.get('reviewer', '㈜대우건설 건축기술팀'))}</td>
+      <th class="g-end">제    목</th><td><b>{escape(project.get('doc_title', '지하주차장 골조 건설장비 운행 구조안전성 검토'))}</b></td>
     </tr>
   </table>
 
   <div class="report-sec keep-together">
-    <div class="sec-title">■ 1. 검토 구역별 슬래브 단면 · 배근 · 여유하중 조건</div>
+    <div class="sec-title">■ 1. 검토조건 설정 (부재 제원 · 설계하중 · 단면내력)</div>
     <div class="cond-bar">
-      <span class="nowrap">• 공통 조건: 충격계수 Im = {common['Im']:.2f}</span><span class="cond-sep">|</span><span class="nowrap">J/S 보강 = {escape(js_str)}</span><span class="cond-sep">|</span><span class="nowrap">철근 fy = {common['fy']:.0f} MPa</span><span class="cond-sep">|</span><span class="nowrap">최소강도 ≥ {common['fck_min']:.0f} MPa</span>
+      <span class="nowrap">• 공통 조건: 철근 fy = {common['fy']:.0f} MPa</span><span class="cond-sep">|</span><span class="nowrap">최소 양생강도 ≥ {common['fck_min']:.0f} MPa</span><span class="cond-sep">|</span><span class="nowrap">충격계수 Im = {common['Im']:.2f}</span><span class="cond-sep">|</span><span class="nowrap">J/S 보강 = {escape(js_str)}</span><span class="cond-sep">|</span><span class="nowrap">지압판 B = {b_plate} mm</span>
     </div>
+    <!-- [144칸 공통 수직 격자] 구역조건(24+12=36) | 슬래브·하중조건(10+10+16+12+12=60, 누적96) | 검토조건(16+16+16=48, 누적144) -->
     <table>
       <colgroup>
-        <col style="width:18.5%;">
-        <col style="width:12.5%;">
-        <col style="width:7.5%;">
-        <col style="width:8.0%;">
-        <col style="width:15.0%;">
-        <col style="width:10.0%;">
-        <col style="width:8.5%;">
-        <col style="width:11.0%;">
-        <col style="width:9.0%;">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 10 / 144);">
+        <col style="width:calc(100% * 10 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
       </colgroup>
       <thead>
-        <tr>
-          <th>검토 구역명</th><th>구조형식</th><th>두께 h<br>(mm)</th><th>강도 fck<br>(MPa)</th>
-          <th>슬래브 주근<br>(하부 / 상부)</th><th>스팬<br>Ls/Lg(m)</th><th>여유하중<br>Lavail</th>
-          <th>휨강도 φMn<br>(kN·m/m)</th><th>펀칭 φVc<br>(kN)</th>
+        <tr class="r1">
+          <th colspan="2" class="g-c1 g-end">구역조건</th>
+          <th colspan="5" class="g-c2 g-end">슬래브 · 하중 조건</th>
+          <th colspan="3" class="g-c3">검토조건 (자동 내력)</th>
+        </tr>
+        <tr class="r2">
+          <th class="g-c1">구역명</th>
+          <th class="g-c1 g-end">구조형식</th>
+          <th class="g-c2">두께 h<br>(mm)</th>
+          <th class="g-c2">강도 fck<br>(MPa)</th>
+          <th class="g-c2">주근 배근<br>(상 / 하)</th>
+          <th class="g-c2">스팬<br>Ls/Lg(m)</th>
+          <th class="g-c2 g-end">하중 L/D/D+<br>(kN/㎡)</th>
+          <th class="g-c3">총여유하중<br>Lavail</th>
+          <th class="g-c3">휨 모멘트(상/하)<br>φMn (kN·m/m)</th>
+          <th class="g-c3">펀칭<br>φVc (kN)</th>
         </tr>
       </thead>
       <tbody>{''.join(zone_rows_html)}</tbody>
@@ -393,55 +557,68 @@ def build_html_opinion_report(
   </div>
 
   <div class="{sec2_cls}">
-    <div class="sec-title">■ 2. 투입 장비별 3단계 구조검토 결과 (보·기둥 여유 + 슬래브 상·하부 휨 φMn + 바퀴 펀칭 φVc)</div>
+    <div class="sec-title">■ 2. 투입 장비별 3단계 구조검토 결과 (보·기둥 여유 + 슬래브 상·하부 휨 + 바퀴 펀칭)</div>
+    <!-- [144칸 공통 수직 격자] 장비구분(6+18+12=36) | 운행조건(20+16+12+12=60, 누적96) | 검토결과(12+12+12+12=48, 누적144) -->
     <table>
       <colgroup>
-        <col style="width:3.5%;">
-        <col style="width:13.3%;">
-        <col style="width:8.6%;">
-        <col style="width:7.4%;">
-        <col style="width:12.8%;">
-        <col style="width:6.4%;">
-        <col style="width:6.6%;">
-        <col style="width:6.3%;">
-        <col style="width:8.5%;">
-        <col style="width:9.8%;">
-        <col style="width:7.2%;">
-        <col style="width:9.6%;">
+        <col style="width:calc(100% * 6 / 144);">
+        <col style="width:calc(100% * 18 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 20 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
       </colgroup>
       <thead>
-        <tr>
-          <th>No</th><th>장비형식명</th><th>종류</th><th>규격</th><th>검토 구역</th>
-          <th>총중량<br>(kN)</th><th>아웃리거<br>(kN)</th><th>1차 weq<br>(kN/㎡)</th>
-          <th>1차 판정<br>(보·기둥)</th><th>2차 판정<br>(상·하부 휨)</th><th>3차 판정<br>(바퀴펀칭)</th><th>최종 판정</th>
+        <tr class="r1">
+          <th colspan="3" class="g-c1 g-end">장비구분</th>
+          <th colspan="4" class="g-c2 g-end">운행조건</th>
+          <th colspan="4" class="g-c3">검토결과</th>
+        </tr>
+        <tr class="r2">
+          <th class="g-c1">No</th>
+          <th class="g-c1">장비형식명</th>
+          <th class="g-c1 g-end">종류 · 규격</th>
+          <th class="g-c2">검토구역</th>
+          <th class="g-c2">총 하중(kN)<br>(차체+적재)</th>
+          <th class="g-c2">아웃리거<br>(축력)</th>
+          <th class="g-c2 g-end">1차 weq<br>(kN/㎡)</th>
+          <th class="g-c3">1차 (보)</th>
+          <th class="g-c3">2차 (휨 상·하부)</th>
+          <th class="g-c3">3차 (펀칭)</th>
+          <th class="g-c3">최종판정</th>
         </tr>
       </thead>
       <tbody>{''.join(eq_rows_html)}</tbody>
     </table>
   </div>
 
-  {svg_block}
-
   <div class="report-sec keep-together">
-    <div class="sec-title">■ {'4' if svg_html else '3'}. 종합 구조검토 의견 및 시공 시 유의사항</div>
+    <div class="sec-title">■ 3. 종합 구조검토 의견 및 시공 시 유의사항</div>
+    <!-- [144칸 공통 수직 격자] 구분(24) | 내용(120) — 상단 문서정보·1번표·2번표의 24칸 세로선과 정확히 일치 -->
     <table class="opinion-box">
       <colgroup>
-        <col style="width:17%;">
-        <col style="width:83%;">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 120 / 144);">
       </colgroup>
       <tr>
-        <th>종합 판정 요약</th>
+        <th class="g-end">종합 판정 요약</th>
         <td><b>총 {len(results)}건 검토 결과</b> — [운행가능 OK: {ok_cnt}건] &nbsp;/&nbsp; [조건부OK(J/S필수): {cond_cnt}건] &nbsp;/&nbsp; [NG(보강·제한 필요): {ng_cnt}건]{chk_badge}</td>
       </tr>
       <tr>
-        <th>내수압 슬래브<br>검토 의견</th>
+        <th class="g-end">기초(내수압포함)<br>검토 의견</th>
         <td>{mat_comment}</td>
       </tr>
       <tr>
-        <th>중간층·지붕층<br>검토 의견</th>
+        <th class="g-end">중간층·지붕층<br>검토 의견</th>
         <td>{slab_comment}</td>
       </tr>
     </table>
+    {appx_ref_note}
 
     <div class="notes">
       <b>[시공 및 장비 운행 시 필수 유의사항]</b><br>
@@ -449,6 +626,7 @@ def build_html_opinion_report(
     </div>
   </div>
 </div>
+{''.join(appendix_sheets_html)}
 </body>
 </html>"""
 
