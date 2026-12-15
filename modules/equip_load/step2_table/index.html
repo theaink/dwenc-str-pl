@@ -216,19 +216,21 @@
 <body>
 <div id="tbl-wrap">
   <table class="dw-s2-table">
+    <!-- 144등분 그리드 (4칸 단위 배분 · 합계 144칸 · STEP 1 세로선 4/36/52/60/76/84/100/116/144 정렬):
+         선택(4) | 장비구분(4+16+12=32) | 운행조건(16+8+16+8=48) | 검토결과(16+16+12+16=60) -->
     <colgroup>
-      <col style="width:3.8%;" />
-      <col style="width:3.6%;" />
-      <col style="width:10.6%;" />
-      <col style="width:10.0%;" />
-      <col style="width:9.2%;" />
-      <col style="width:7.4%;" />
-      <col style="width:10.4%;" />
-      <col style="width:6.2%;" />
-      <col style="width:9.6%;" />
-      <col style="width:10.4%;" />
-      <col style="width:8.4%;" />
-      <col style="width:10.4%;" />
+      <col style="width:calc(100% * 4 / 144);" />
+      <col style="width:calc(100% * 4 / 144);" />
+      <col style="width:calc(100% * 16 / 144);" />
+      <col style="width:calc(100% * 12 / 144);" />
+      <col style="width:calc(100% * 16 / 144);" />
+      <col style="width:calc(100% * 8 / 144);" />
+      <col style="width:calc(100% * 16 / 144);" />
+      <col style="width:calc(100% * 8 / 144);" />
+      <col style="width:calc(100% * 16 / 144);" />
+      <col style="width:calc(100% * 16 / 144);" />
+      <col style="width:calc(100% * 12 / 144);" />
+      <col style="width:calc(100% * 16 / 144);" />
     </colgroup>
     <thead>
       <tr class="r1">
