@@ -681,6 +681,68 @@ PLATFORM_CSS = """
         margin-bottom: 0.15rem;
     }
 
+    /* STEP 3 구조계산서 양식 (beST / MIDAS 스타일 심플 테두리 · 등호/수치 열 정렬) */
+    .dw-eng-fset {
+        border: 1px solid #334155;
+        border-radius: 2px;
+        background: #ffffff;
+        padding: 0.45rem 1.05rem 0.65rem 1.05rem;
+        margin: 0.15rem 0 0.70rem 0;
+    }
+    .dw-eng-fset:last-child {
+        margin-bottom: 0.15rem;
+    }
+    .dw-eng-legend {
+        font-family: 'Pretendard', 'Malgun Gothic', '맑은 고딕', sans-serif;
+        font-size: 0.88rem;
+        font-weight: 800;
+        color: #0f172a;
+        padding: 0 6px;
+        letter-spacing: -0.01em;
+    }
+    .dw-eng-sub {
+        font-family: 'Pretendard', 'Malgun Gothic', '맑은 고딕', sans-serif;
+        font-size: 0.83rem;
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0.50rem 0 0.12rem 0;
+    }
+    .dw-eng-sub.first {
+        margin-top: 0.10rem;
+    }
+    table.dw-eng-tbl {
+        border-collapse: collapse;
+        margin: 0 0 0.15rem 1.0rem;
+        width: auto;
+        font-family: 'Consolas', 'D2Coding', 'SFMono-Regular', 'Pretendard', monospace;
+        font-size: 0.82rem;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.55;
+        color: #111827;
+    }
+    table.dw-eng-tbl td {
+        border: none !important;
+        background: transparent !important;
+        padding: 1px 0;
+        vertical-align: baseline;
+        white-space: nowrap;
+    }
+    table.dw-eng-tbl sub {
+        font-size: 0.72em;
+        line-height: 0;
+    }
+    table.dw-eng-tbl td.c-sym  { width: 58px; min-width: 58px; text-align: left; }
+    table.dw-eng-tbl td.c-eq   { width: 20px; min-width: 20px; text-align: center; }
+    table.dw-eng-tbl td.c-num  { width: 64px; min-width: 64px; text-align: right; font-weight: 600; }
+    table.dw-eng-tbl td.c-unit { width: 68px; min-width: 68px; padding-left: 5px; text-align: left; }
+    table.dw-eng-tbl td.c-cmp  { width: 36px; min-width: 36px; text-align: center; font-weight: 700; }
+    table.dw-eng-tbl td.c-res  { padding-left: 12px; text-align: left; font-weight: 700; }
+    table.dw-eng-tbl td.c-note { padding-left: 8px; text-align: left; color: #475569; font-family: 'Pretendard', 'Malgun Gothic', sans-serif; font-size: 0.79rem; }
+    table.dw-eng-tbl tr.chk-ok td    { color: #1d4ed8; }
+    table.dw-eng-tbl tr.chk-ng td    { color: #dc2626; }
+    table.dw-eng-tbl tr.chk-warn td  { color: #b45309; }
+    table.dw-eng-tbl tr.chk-muted td { color: #475569; }
+
     /* STEP 2 내부 신규 장비 추가 바 (공식 st-key 클래스 적용 — Streamlit 전 버전 100% 호환) */
     [class*="st-key-dw_add_bar"] {
         background: #f4f7fb !important;
@@ -703,7 +765,8 @@ PLATFORM_CSS = """
     }
     /* STEP 박스 마지막 자식 stMarkdownContainer의 기본 -1rem(-16px) 음수 마진 제거 → 하단 테두리 겹침 방지 */
     [class*="st-key-dw_step_box"] [data-testid="stElementContainer"]:last-child [data-testid="stMarkdownContainer"],
-    [class*="st-key-dw_step_box"] [data-testid="stMarkdownContainer"]:has(.dw-subsec-box) {
+    [class*="st-key-dw_step_box"] [data-testid="stMarkdownContainer"]:has(.dw-subsec-box),
+    [class*="st-key-dw_step_box"] [data-testid="stMarkdownContainer"]:has(.dw-eng-fset) {
         margin-bottom: 0 !important;
     }
     [class*="st-key-dw_step_box"]:hover {

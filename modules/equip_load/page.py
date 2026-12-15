@@ -185,6 +185,212 @@ def _badge_html(text: str, level: str) -> str:
     return f'<span class="{cls}">{text}</span>'
 
 
+def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any] | None, cmn: Dict[str, Any]) -> str:
+    """구조계산서(beST / MIDAS) 스타일 — 심플 테두리 · 전 행 좌/우 등호·수치 수직 정렬 산정근거 HTML."""
+    im = float(cmn["Im"])
+    fy = float(cmn["fy"])
+    pd_kn = float(sel_res["total_weight_kN"]) * im
+    z_name = sel_res.get("zone") or "-"
+    z_type = sel_res.get("struct_type") or "-"
+    h_mm = float(sel_zone["h_mm"]) if sel_zone else 0.0
+    fck = float(sel_zone["fck"]) if sel_zone else 0.0
+    ls_m = float(sel_zone["Ls_m"]) if sel_zone else 0.0
+    lg_m = float(sel_zone["Lg_m"]) if sel_zone else 0.0
+    lavail = float(sel_zone["Lavail"]) if sel_zone else 0.0
+    rebar_bot = sel_zone.get("rebar_text", "-") if sel_zone else "-"
+    rebar_top = sel_zone.get("top_rebar_text", "-") if sel_zone else "-"
+
+    def _pair_row(s1: str, v1: str, u1: str, s2: str, v2: str, u2: str, note: str = "") -> str:
+        return (
+            f'<tr>'
+            f'<td class="c-sym">{s1}</td><td class="c-eq">=</td><td class="c-num">{v1}</td><td class="c-unit">{u1}</td>'
+            f'<td class="c-cmp"></td>'
+            f'<td class="c-sym">{s2}</td><td class="c-eq">=</td><td class="c-num">{v2}</td><td class="c-unit">{u2}</td>'
+            f'<td class="c-note">{note}</td>'
+            f'</tr>'
+        )
+
+    def _chk_row(cls: str, s1: str, v1: str, u1: str, cmp_op: str, s2: str, v2: str, u2: str, res_txt: str) -> str:
+        return (
+            f'<tr class="{cls}">'
+            f'<td class="c-sym">{s1}</td><td class="c-eq">=</td><td class="c-num">{v1}</td><td class="c-unit">{u1}</td>'
+            f'<td class="c-cmp">{cmp_op}</td>'
+            f'<td class="c-sym">{s2}</td><td class="c-eq">=</td><td class="c-num">{v2}</td><td class="c-unit">{u2}</td>'
+            f'<td class="c-res">---&gt; {res_txt}</td>'
+            f'</tr>'
+        )
+
+    # 1) 장비 및 슬래브 적용 제원 박스
+    box1 = (
+        f'<fieldset class="dw-eng-fset">'
+        f'<legend class="dw-eng-legend">▪ 적용 하중 및 단면 제원 ▪</legend>'
+        f'<div class="dw-eng-sub first">투입 장비 : {sel_res["model"]} ({sel_res["category"]}, {sel_res["spec_text"]})</div>'
+        f'<table class="dw-eng-tbl">'
+        f'{_pair_row("W<sub>self</sub>", f"{sel_res["self_weight_kN"]:.1f}", "kN,", "W<sub>load</sub>", f"{sel_res["applied_payload_kN"]:.1f}", "kN")}'
+        f'{_pair_row("P", f"{sel_res["total_weight_kN"]:.1f}", "kN,", "I<sub>m</sub>·P", f"{pd_kn:.1f}", "kN", f"(I<sub>m</sub> = {im:.2f})")}'
+        f'{_pair_row("L<sub>w</sub>", f"{sel_res["Lw_m"]:.2f}", "m,", "B<sub>w</sub>", f"{sel_res["Bw_m"]:.2f}", "m")}'
+        f'</table>'
+        f'<div class="dw-eng-sub">검토 구역 : {z_name} ({z_type})</div>'
+        f'<table class="dw-eng-tbl">'
+        f'{_pair_row("h", f"{h_mm:.0f}", "mm,", "f<sub>ck</sub>", f"{fck:.1f}", "MPa", f"(f<sub>y</sub> = {fy:.0f} MPa)")}'
+        f'{_pair_row("L<sub>s</sub>", f"{ls_m:.2f}", "m,", "L<sub>g</sub>", f"{lg_m:.2f}", "m", f"(하부 {rebar_bot} / 상부 {rebar_top})")}'
+        f'</table>'
+        f'</fieldset>'
+    )
+
+    # 2) 1차 · 2차 · 3차 구조안전성 검토 박스
+    # --- 1차 검토 ---
+    if sel_res["weq"] is None and sel_res["stage1_ok"]:
+        js_desc = cmn["js_mode"] + (f" ({cmn['js_spacing']:.1f}m 간격)" if cmn["js_mode"] == "슬래브 직하부 J/S" else "")
+        s1_html = (
+            f'<table class="dw-eng-tbl"><tr class="chk-ok">'
+            f'<td>보강 조건 : {js_desc} 적용 (상부 하중 하부 직전달)</td>'
+            f'<td class="c-res">---&gt; O.K.</td>'
+            f'</tr></table>'
+        )
+    elif sel_res["weq"] is not None:
+        s1_cls = "chk-ok" if sel_res["stage1_ok"] else "chk-ng"
+        s1_cmp = "≤" if sel_res["stage1_ok"] else "&gt;"
+        s1_res = "O.K." if sel_res["stage1_ok"] else "N.G."
+        s1_pct = sel_res["stage1_ratio"] * 100.0
+        s1_html = (
+            f'<table class="dw-eng-tbl">'
+            f'{_pair_row("A<sub>eq</sub>", f"{sel_res["A_eq"]:.2f}", "㎡,", "w<sub>eq</sub>", f"{sel_res["weq"]:.1f}", "kN/㎡", "(= I<sub>m</sub>·P / A<sub>eq</sub>)")}'
+            f'{_chk_row(s1_cls, "w<sub>eq</sub>", f"{sel_res["weq"]:.1f}", "kN/㎡", s1_cmp, "L<sub>avail</sub>", f"{lavail:.1f}", "kN/㎡", f"{s1_res} ({s1_pct:.0f}%)")}'
+            f'</table>'
+        )
+    else:
+        s1_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {sel_res["stage1_text"]}</td></tr></table>'
+
+    # --- 2차 검토 ---
+    if z_type == "기초(내수압포함)":
+        s2_html = (
+            '<table class="dw-eng-tbl"><tr class="chk-muted">'
+            '<td>기초(내수압포함) 구역 : 슬래브 휨 검토 생략 (하단 아웃리거 지압강도 검토 적용)</td>'
+            '</tr></table>'
+        )
+    elif sel_res["stage2_text"] in ("-", "구역미검토"):
+        s2_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {sel_res["stage2_text"]}</td></tr></table>'
+    else:
+        pos_ok = bool(sel_res.get("pos_ok"))
+        neg_ok = bool(sel_res.get("neg_ok"))
+        pos_cls = "chk-ok" if pos_ok else "chk-ng"
+        neg_cls = "chk-ok" if neg_ok else "chk-ng"
+        pos_cmp = "≤" if pos_ok else "&gt;"
+        neg_cmp = "≤" if neg_ok else "&gt;"
+        pos_res = "O.K." if pos_ok else "N.G."
+        neg_res = "O.K." if neg_ok else "N.G."
+        r_pos_pct = float(sel_res.get("ratio_pos", 0.0)) * 100.0
+        r_neg_pct = float(sel_res.get("ratio_neg", 0.0)) * 100.0
+        s2_html = (
+            f'<table class="dw-eng-tbl">'
+            f'<tr>'
+            f'<td class="c-sym">L<sub>eff</sub></td><td class="c-eq">=</td><td class="c-num">{sel_res["L_eff"]:.2f}</td><td class="c-unit">m</td>'
+            f'<td class="c-cmp"></td>'
+            f'<td colspan="5" class="c-note" style="padding-left:0;">(지배 단면 : {sel_res.get("stage2_gov", "-")})</td>'
+            f'</tr>'
+            f'{_pair_row("M<sub>D+</sub>", f"{sel_res.get("MD_pos", 0.0):.2f}", "kN·m/m,", "M<sub>eq+</sub>", f"{sel_res.get("Meq_pos", 0.0):.2f}", "kN·m/m", "(중앙 하부 +M)")}'
+            f'{_pair_row("M<sub>D-</sub>", f"{sel_res.get("MD_neg", 0.0):.2f}", "kN·m/m,", "M<sub>eq-</sub>", f"{sel_res.get("Meq_neg", 0.0):.2f}", "kN·m/m", "(단부 상부 -M)")}'
+            f'{_chk_row(pos_cls, "+M<sub>u</sub>", f"{sel_res.get("Mu_pos", 0.0):.1f}", "kN·m/m", pos_cmp, "φM<sub>n+</sub>", f"{sel_res.get("phi_Mn_pos", 0.0):.1f}", "kN·m/m", f"{pos_res} ({r_pos_pct:.0f}%)")}'
+            f'{_chk_row(neg_cls, "-M<sub>u</sub>", f"{sel_res.get("Mu_neg", 0.0):.1f}", "kN·m/m", neg_cmp, "φM<sub>n-</sub>", f"{sel_res.get("phi_Mn_neg", 0.0):.1f}", "kN·m/m", f"{neg_res} ({r_neg_pct:.0f}%)")}'
+            f'</table>'
+        )
+
+    # --- 3차 검토 ---
+    if z_type == "기초(내수압포함)":
+        s3_html = (
+            '<table class="dw-eng-tbl"><tr class="chk-muted">'
+            '<td>기초(내수압포함) 구역 : 바퀴 펀칭전단 생략 (하단 아웃리거 지압강도 검토 적용)</td>'
+            '</tr></table>'
+        )
+    elif sel_res["stage3_text"] in ("-", "구역미검토"):
+        s3_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {sel_res["stage3_text"]}</td></tr></table>'
+    else:
+        s3_ok = bool(sel_res["stage3_ok"])
+        s3_cls = "chk-ok" if s3_ok else "chk-ng"
+        s3_cmp = "≤" if s3_ok else "&gt;"
+        s3_res = "O.K." if s3_ok else "N.G."
+        s3_pct = float(sel_res["stage3_ratio"]) * 100.0
+        s3_extra = " [양생강도 미달]" if sel_res["stage3_text"] == "NG(강도미달)" else ""
+        s3_html = (
+            f'<table class="dw-eng-tbl">'
+            f'{_pair_row("P<sub>w</sub>", f"{sel_res.get("Pw", 0.0):.1f}", "kN,", "V<sub>u</sub>", f"{sel_res["Vu"]:.1f}", "kN", "(= 1.6 × I<sub>m</sub> × P<sub>w</sub>)")}'
+            f'{_chk_row(s3_cls, "V<sub>u</sub>", f"{sel_res["Vu"]:.1f}", "kN", s3_cmp, "φV<sub>c</sub>", f"{sel_res["phi_Vc"]:,.1f}", "kN", f"{s3_res} ({s3_pct:.0f}%){s3_extra}")}'
+            f'</table>'
+        )
+
+    f_cls = {"ok": "chk-ok", "warn": "chk-warn", "ng": "chk-ng"}.get(sel_res["final_level"], "chk-muted")
+    box2 = (
+        f'<fieldset class="dw-eng-fset">'
+        f'<legend class="dw-eng-legend">▪ KDS 3단계 단면 안전성 검토 ▪</legend>'
+        f'<div class="dw-eng-sub first">1차 검토 : 보·기둥 등가 여유하중</div>'
+        f'{s1_html}'
+        f'<div class="dw-eng-sub">2차 검토 : 슬래브 휨강도 (M<sub>u</sub> = 1.2·M<sub>D</sub> + 1.6·M<sub>eq</sub>)</div>'
+        f'{s2_html}'
+        f'<div class="dw-eng-sub">3차 검토 : 슬래브 바퀴 펀칭전단</div>'
+        f'{s3_html}'
+        f'<div class="dw-eng-sub">최종 종합 판정</div>'
+        f'<table class="dw-eng-tbl"><tr class="{f_cls}">'
+        f'<td>판정 결과 : <b>{sel_res["final_status"]}</b></td>'
+        f'</tr></table>'
+        f'</fieldset>'
+    )
+    return box1 + box2
+
+
+def _build_mat_bearing_sheet_html(mat_eval: Dict[str, Any]) -> str:
+    """기초(내수압포함) 아웃리거 지압강도 구조계산서 양식 박스 HTML."""
+    b_mm = mat_eval["B_mm"]
+    p_max = float(mat_eval["P_max"])
+    pu = float(mat_eval["Pu"])
+    coeff = float(mat_eval["coeff"])
+    fck_req = float(mat_eval["fck_req"])
+    fck_mat = float(mat_eval["fck_mat"])
+    fck_min = float(mat_eval["fck_min"])
+    lvl = mat_eval["level"]
+
+    if p_max <= 0:
+        chk_row = (
+            f'<tr class="chk-muted">'
+            f'<td class="c-sym">P<sub>u</sub></td><td class="c-eq">=</td><td class="c-num">0.0</td><td class="c-unit">kN</td>'
+            f'<td class="c-cmp"></td>'
+            f'<td colspan="5" class="c-res" style="padding-left:0;">---&gt; {mat_eval["status"]}</td>'
+            f'</tr>'
+        )
+    else:
+        c_cls = "chk-ok" if lvl == "ok" else "chk-ng"
+        gov_req = max(fck_req, fck_min)
+        cmp_op = "≤" if fck_mat >= gov_req else "&gt;"
+        res_str = "O.K." if lvl == "ok" else "N.G."
+        chk_row = (
+            f'<tr class="{c_cls}">'
+            f'<td class="c-sym">f<sub>ck,req</sub></td><td class="c-eq">=</td><td class="c-num">{fck_req:.2f}</td><td class="c-unit">MPa</td>'
+            f'<td class="c-cmp">{cmp_op}</td>'
+            f'<td class="c-sym">f<sub>ck</sub></td><td class="c-eq">=</td><td class="c-num">{fck_mat:.1f}</td><td class="c-unit">MPa</td>'
+            f'<td class="c-res">---&gt; {res_str} (최소양생 {fck_min:.1f} MPa)</td>'
+            f'</tr>'
+        )
+
+    return (
+        f'<fieldset class="dw-eng-fset">'
+        f'<legend class="dw-eng-legend">▪ 기초(내수압포함) 아웃리거 지압강도 검토 (KDS 14 20 20) ▪</legend>'
+        f'<div class="dw-eng-sub first">작용 집중하중 및 지압판 제원 (B × B = {b_mm} × {b_mm} mm)</div>'
+        f'<table class="dw-eng-tbl">'
+        f'<tr>'
+        f'<td class="c-sym">P<sub>max</sub></td><td class="c-eq">=</td><td class="c-num">{p_max:.1f}</td><td class="c-unit">kN,</td>'
+        f'<td class="c-cmp"></td>'
+        f'<td class="c-sym">P<sub>u</sub></td><td class="c-eq">=</td><td class="c-num">{pu:,.1f}</td><td class="c-unit">kN</td>'
+        f'<td class="c-note">(= 1.6 × P<sub>max</sub>)</td>'
+        f'</tr>'
+        f'</table>'
+        f'<div class="dw-eng-sub">설계 지압강도 검토 (φP<sub>n</sub> = 0.65 × 0.85 × f<sub>ck</sub> × B² / 1000 = {coeff:,.1f}·f<sub>ck</sub>)</div>'
+        f'<table class="dw-eng-tbl">'
+        f'{chk_row}'
+        f'</table>'
+        f'</fieldset>'
+    )
+
+
 def _format_picker_label(item: Dict[str, Any]) -> str:
     """장비 선택 드롭다운에서 [종류·규격] + 장비형식명 + 총중량이 한눈에 보이도록 포맷."""
     star = "★ " if item.get("is_rep") else ""
@@ -699,52 +905,8 @@ def render() -> None:
                     st.markdown(f'<div style="text-align:center; margin:0.4rem 0 0.8rem 0;">{svg_code}</div>', unsafe_allow_html=True)
 
                     with st.expander("📐 선택 케이스 KDS 3단계 상세 산정근거 펼쳐보기", expanded=False):
-                        _s1_lv = "ok" if sel_res["stage1_ok"] else ("muted" if sel_res["stage1_text"] in ("-", "구역미검토") else "ng")
-                        _s2p_txt = sel_res.get("stage2_pos_text", "-")
-                        _s2n_txt = sel_res.get("stage2_neg_text", "-")
-                        _s2p_lv = "muted" if _s2p_txt in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res.get("pos_ok") else "ng")
-                        _s2n_lv = "muted" if _s2n_txt in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res.get("neg_ok") else "ng")
-                        _s3_lv = "muted" if sel_res["stage3_text"] in ("-", "지압검토(하단)", "구역미검토") else ("ok" if sel_res["stage3_ok"] else "ng")
-                        _rebar_bot = sel_zone.get("rebar_text", "-") if sel_zone else "-"
-                        _rebar_top = sel_zone.get("top_rebar_text", "-") if sel_zone else "-"
                         st.markdown(
-                            f'<ul class="dw-calc-list">'
-                            f'<li><span class="dw-calc-label">• 장비 제원:</span> '
-                            f'<span class="dw-val-strong">{sel_res["model"]}</span> ({sel_res["category"]}, {sel_res["spec_text"]}) — '
-                            f'자체중량 <span class="dw-val-chip">{sel_res["self_weight_kN"]:.1f} kN</span> + '
-                            f'적재 <span class="dw-val-chip">{sel_res["applied_payload_kN"]:.1f} kN</span> = '
-                            f'<b>운행 총중량</b> <span class="dw-val-strong">P = {sel_res["total_weight_kN"]:.1f} kN</span>, '
-                            f'동적하중 <span class="dw-val-chip">Im·P = {sel_res["total_weight_kN"] * cmn["Im"]:.1f} kN</span>, '
-                            f'축간 <span class="dw-val-chip">Lw = {sel_res["Lw_m"]:.2f} m</span>, '
-                            f'윤간 <span class="dw-val-chip">Bw = {sel_res["Bw_m"]:.2f} m</span></li>'
-                            f'<li><span class="dw-calc-label">• 1차 검토 (보·기둥 여유하중):</span> '
-                            f'{_badge_html(sel_res["stage1_text"], _s1_lv)} '
-                            f'(등가분담면적 <span class="dw-val-chip">Aeq = {sel_res["A_eq"]:.2f} ㎡</span>, '
-                            f'등가 등분포 <span class="dw-val-chip">weq = {sel_res["weq_text"]} kN/㎡</span>)</li>'
-                            f'<li><span class="dw-calc-label">• 2차-① 경간 중앙 하부휨 (+M, 정모멘트):</span> '
-                            f'유효스팬 <span class="dw-val-chip">Leff = {sel_res["L_eff"]:.2f} m</span> → '
-                            f'<span class="dw-val-chip">MD+ = {sel_res.get("MD_pos", 0):.2f}</span>, '
-                            f'<span class="dw-val-chip">Meq+ = {sel_res.get("Meq_pos", 0):.2f}</span> → '
-                            f'<span class="dw-val-strong">+Mu = {sel_res.get("Mu_pos", 0):.1f} kN·m/m</span> vs '
-                            f'중앙 하부근(<span class="dw-val-chip">{_rebar_bot}</span>) '
-                            f'<span class="dw-val-strong">φMn+ = {sel_res.get("phi_Mn_pos", 0):.1f} kN·m/m</span> → '
-                            f'{_badge_html(_s2p_txt, _s2p_lv)}</li>'
-                            f'<li><span class="dw-calc-label">• 2차-② 지점 단부 상부휨 (-M, 부모멘트):</span> '
-                            f'<span class="dw-val-chip">MD- = {sel_res.get("MD_neg", 0):.2f}</span>, '
-                            f'<span class="dw-val-chip">Meq- = {sel_res.get("Meq_neg", 0):.2f}</span> → '
-                            f'<span class="dw-val-strong">-Mu = {sel_res.get("Mu_neg", 0):.1f} kN·m/m</span> vs '
-                            f'단부 상부근(<span class="dw-val-chip">{_rebar_top}</span>) '
-                            f'<span class="dw-val-strong">φMn- = {sel_res.get("phi_Mn_neg", 0):.1f} kN·m/m</span> → '
-                            f'{_badge_html(_s2n_txt, _s2n_lv)} '
-                            f'<span style="color:#475569; font-weight:700;">(지배 단면: {sel_res.get("stage2_gov", "-")})</span></li>'
-                            f'<li><span class="dw-calc-label">• 3차 검토 (바퀴 펀칭전단):</span> '
-                            f'최대 바퀴하중 <span class="dw-val-chip">Pw = {sel_res.get("Pw", 0.0):.1f} kN</span> → '
-                            f'계수전단 <span class="dw-val-strong">Vu = 1.6 × Im × Pw = {sel_res["Vu"]:.1f} kN</span> vs '
-                            f'<span class="dw-val-strong">φVc = {sel_res["phi_Vc"]:,.1f} kN</span> → '
-                            f'{_badge_html(sel_res["stage3_text"], _s3_lv)}</li>'
-                            f'<li><span class="dw-calc-label">• 최종 판정:</span> '
-                            f'{_badge_html(sel_res["final_status"], sel_res["final_level"])}</li>'
-                            f'</ul>',
+                            _build_case_calc_sheet_html(sel_res, sel_zone, cmn),
                             unsafe_allow_html=True,
                         )
                 else:
@@ -763,18 +925,7 @@ def render() -> None:
                     f'<span class="dw-subsec-title">2. 기초(내수압포함) 아웃리거 지압강도 자동 검토 (KDS 14 20 20)</span>'
                     f'{_badge_html(mat_eval["status"], mat_eval["level"])}'
                     f'</div>'
-                    f'<div class="dw-subsec-box">'
-                    f'<ul class="dw-calc-list">'
-                    f'<li><span class="dw-calc-label">• 최대 아웃리거 축하중 (Pmax):</span> '
-                    f'<span class="dw-val-chip">{mat_eval["P_max"]:.1f} kN</span> &nbsp;→&nbsp; '
-                    f'<span class="dw-calc-label">계수 집중하중 (Pu = 1.6·Pmax):</span> '
-                    f'<span class="dw-val-strong">{mat_eval["Pu"]:,.1f} kN</span></li>'
-                    f'<li><span class="dw-calc-label">• 지압강도 식:</span> '
-                    f'<span class="dw-val-chip">φPn = 0.65 × 0.85 × fck × {mat_eval["B_mm"]}² / 1000 = {mat_eval["coeff"]:,.1f}·fck</span> '
-                    f'≥ Pu ({mat_eval["Pu"]:,.1f} kN) &nbsp;→&nbsp; '
-                    f'<b>요구강도</b> <span class="dw-val-strong">fck ≥ {mat_eval["fck_req"]:.2f} MPa</span> '
-                    f'(적용 기초 fck = <span class="dw-val-chip">{mat_eval["fck_mat"]:.1f} MPa</span>)</li>'
-                    f'</ul></div>',
+                    f'{_build_mat_bearing_sheet_html(mat_eval)}',
                     unsafe_allow_html=True,
                 )
 
