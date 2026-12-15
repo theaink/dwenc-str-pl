@@ -113,6 +113,216 @@ def _format_notes_html(notes_text: str) -> str:
     return "<br>\n      ".join(lines_html)
 
 
+def _build_appendix_calc_html(
+    res: Dict[str, Any],
+    zone: Dict[str, Any] | None,
+    common: Dict[str, Any],
+) -> str:
+    """별첨 페이지 하단 — beST / MIDAS 스타일 정밀 수직 정렬 KDS 산정근거 박스 HTML."""
+    im = float(common.get("Im", 1.30))
+    fy = float(common.get("fy", 500.0))
+    fck_min = float(common.get("fck_min", 21.0))
+    b_plate = int(round(float(common.get("outrigger_plate_mm", 600.0) or 600.0)))
+    pd_kn = float(res.get("total_weight_kN", 0.0)) * im
+    z_name = escape(str(res.get("zone") or "-"))
+    z_type = str(res.get("struct_type") or "-")
+
+    h_mm = float(zone["h_mm"]) if zone else 0.0
+    fck = float(zone["fck"]) if zone else 0.0
+    ls_m = float(zone["Ls_m"]) if zone else 0.0
+    lg_m = float(zone["Lg_m"]) if zone else 0.0
+    lavail = float(zone["Lavail"]) if zone else 0.0
+    l_load = float(zone.get("live_load", 0.0)) if zone else 0.0
+    d_rem = float(zone.get("D_rem", 0.0)) if zone else 0.0
+    d_add = float(zone.get("D_add", 0.0)) if zone else 0.0
+    w_d = 24.0 * h_mm / 1000.0 + d_add
+    d_eff = max(h_mm - 30.0, 50.0)
+    b0_mm = 4.0 * (200.0 + d_eff)
+    rebar_bot = escape(str(zone.get("rebar_text", "-"))) if zone else "-"
+    rebar_top = escape(str(zone.get("top_rebar_text", rebar_bot))) if zone else "-"
+
+    def _pair(s1: str, v1: str, u1: str, s2: str, v2: str, u2: str, note: str = "") -> str:
+        return (
+            f"<tr>"
+            f"<td class='c-sym'>{s1}</td><td class='c-eq'>=</td><td class='c-num'>{v1}</td><td class='c-unit'>{u1}</td>"
+            f"<td class='c-cmp'></td>"
+            f"<td class='c-sym'>{s2}</td><td class='c-eq'>=</td><td class='c-num'>{v2}</td><td class='c-unit'>{u2}</td>"
+            f"<td class='c-note'>{note}</td>"
+            f"</tr>"
+        )
+
+    def _chk(cls: str, s1: str, v1: str, u1: str, cmp_op: str, s2: str, v2: str, u2: str, res_txt: str) -> str:
+        return (
+            f"<tr class='{cls}'>"
+            f"<td class='c-sym'>{s1}</td><td class='c-eq'>=</td><td class='c-num'>{v1}</td><td class='c-unit'>{u1}</td>"
+            f"<td class='c-cmp'>{cmp_op}</td>"
+            f"<td class='c-sym'>{s2}</td><td class='c-eq'>=</td><td class='c-num'>{v2}</td><td class='c-unit'>{u2}</td>"
+            f"<td class='c-res'>---&gt; {res_txt}</td>"
+            f"</tr>"
+        )
+
+    out_mode = str(res.get("outrigger", "미검토"))
+    p_out = float(res.get("P_out_kN", 0.0))
+    out_note = f"(아웃리거 : {escape(out_mode)}, P<sub>out</sub> = {p_out:.1f} kN)" if out_mode == "검토" else "(아웃리거 : 미검토)"
+
+    w_self_s = f"{float(res.get('self_weight_kN', 0.0)):.1f}"
+    w_load_s = f"{float(res.get('applied_payload_kN', 0.0)):.1f}"
+    w_db_s = f"{float(res.get('db_payload_kN', 0.0)):.1f}"
+    p_tot_s = f"{float(res.get('total_weight_kN', 0.0)):.1f}"
+    lw_s = f"{float(res.get('Lw_m', 0.0)):.2f}"
+    bw_s = f"{float(res.get('Bw_m', 0.0)):.2f}"
+
+    row_eq1 = _pair("W<sub>self</sub>", w_self_s, "kN,", "W<sub>load</sub>", w_load_s, "kN", f"(DB 기본적재 {w_db_s} kN)")
+    row_eq2 = _pair("P", p_tot_s, "kN,", "I<sub>m</sub>·P", f"{pd_kn:.1f}", "kN", f"(충격계수 I<sub>m</sub> = {im:.2f})")
+    row_eq3 = _pair("L<sub>w</sub>", lw_s, "m,", "B<sub>w</sub>", bw_s, "m", out_note)
+    row_zn1 = _pair("h", f"{h_mm:.0f}", "mm,", "f<sub>ck</sub>", f"{fck:.1f}", "MPa", f"(f<sub>y</sub> = {fy:.0f} MPa, 최소양생 {fck_min:.0f} MPa)")
+    row_zn2 = _pair("L<sub>s</sub>", f"{ls_m:.2f}", "m,", "L<sub>g</sub>", f"{lg_m:.2f}", "m", f"(단부 상부 {rebar_top} / 중앙 하부 {rebar_bot})")
+    row_zn3 = _pair("L", f"{l_load:.1f}", "kN/㎡,", "D<sub>rem</sub>", f"{d_rem:.1f}", "kN/㎡", f"(추가적재 D+ = {d_add:.1f} kN/㎡, w<sub>D</sub> = {w_d:.2f} kN/㎡)")
+
+    box1 = (
+        f"<fieldset class='appx-eng-fset'>"
+        f"<legend class='appx-eng-legend'>▪ 1. 적용 하중 및 부재 단면 제원 ▪</legend>"
+        f"<div class='appx-eng-sub first'>투입 장비 및 동적하중 : {escape(str(res.get('model', '-')))} ({escape(str(res.get('category', '-')))}, {escape(str(res.get('spec_text', '-')))})</div>"
+        f"<table class='appx-eng-tbl'>{row_eq1}{row_eq2}{row_eq3}</table>"
+        f"<div class='appx-eng-sub'>슬래브 단면 · 배근 · 설계하중 : {z_name} ({escape(z_type)})</div>"
+        f"<table class='appx-eng-tbl'>{row_zn1}{row_zn2}{row_zn3}</table>"
+        f"</fieldset>"
+    )
+
+    # 1차 검토
+    if res.get("weq") is None and res.get("stage1_ok"):
+        js_desc = str(common.get("js_mode", "보 중앙 J/S"))
+        if js_desc == "슬래브 직하부 J/S":
+            js_desc += f" ({float(common.get('js_spacing', 2.0)):.1f}m 간격)"
+        s1_html = (
+            f"<table class='appx-eng-tbl'><tr class='chk-ok'>"
+            f"<td>보강 조건 : {escape(js_desc)} 적용 (상부 장비하중 잭서포트 하부 직전달)</td>"
+            f"<td class='c-res'>---&gt; O.K.</td>"
+            f"</tr></table>"
+        )
+    elif res.get("weq") is not None:
+        s1_ok = bool(res.get("stage1_ok"))
+        s1_cls = "chk-ok" if s1_ok else "chk-ng"
+        s1_cmp = "≤" if s1_ok else "&gt;"
+        s1_res = "O.K." if s1_ok else "N.G."
+        s1_pct = float(res.get("stage1_ratio", 0.0)) * 100.0
+        aeq_s = f"{float(res.get('A_eq', 0.0)):.2f}"
+        weq_s = f"{float(res['weq']):.1f}"
+        r_s1_1 = _pair("A<sub>eq</sub>", aeq_s, "㎡,", "w<sub>eq</sub>", weq_s, "kN/㎡", "(= I<sub>m</sub>·P / A<sub>eq</sub>)")
+        r_s1_2 = _chk(s1_cls, "w<sub>eq</sub>", weq_s, "kN/㎡", s1_cmp, "L<sub>avail</sub>", f"{lavail:.1f}", "kN/㎡", f"{s1_res} ({s1_pct:.0f}%)")
+        s1_html = f"<table class='appx-eng-tbl'>{r_s1_1}{r_s1_2}</table>"
+    else:
+        s1_html = f"<table class='appx-eng-tbl'><tr class='chk-muted'><td>판정 : {escape(str(res.get('stage1_text', '-')))}</td></tr></table>"
+
+    # 2차 검토
+    if z_type == "기초(내수압포함)":
+        s2_html = (
+            "<table class='appx-eng-tbl'><tr class='chk-muted'>"
+            "<td>기초(내수압포함) 지반 밀착 부재 : 슬래브 휨 검토 생략 (하단 아웃리거 지압강도 검토 적용)</td>"
+            "</tr></table>"
+        )
+    elif res.get("stage2_text") in ("-", "구역미검토"):
+        s2_html = f"<table class='appx-eng-tbl'><tr class='chk-muted'><td>판정 : {escape(str(res.get('stage2_text', '-')))}</td></tr></table>"
+    else:
+        pos_ok = bool(res.get("pos_ok"))
+        neg_ok = bool(res.get("neg_ok"))
+        pos_cls = "chk-ok" if pos_ok else "chk-ng"
+        neg_cls = "chk-ok" if neg_ok else "chk-ng"
+        r_pos_pct = float(res.get("ratio_pos", 0.0)) * 100.0
+        r_neg_pct = float(res.get("ratio_neg", 0.0)) * 100.0
+        gov_s = escape(str(res.get("stage2_gov", "-")))
+        leff_s = f"{float(res.get('L_eff', 0.0)):.2f}"
+        mdp_s = f"{float(res.get('MD_pos', 0.0)):.2f}"
+        meqp_s = f"{float(res.get('Meq_pos', 0.0)):.2f}"
+        mdn_s = f"{float(res.get('MD_neg', 0.0)):.2f}"
+        meqn_s = f"{float(res.get('Meq_neg', 0.0)):.2f}"
+        mup_s = f"{float(res.get('Mu_pos', 0.0)):.1f}"
+        pmnp_s = f"{float(res.get('phi_Mn_pos', 0.0)):.1f}"
+        mun_s = f"{float(res.get('Mu_neg', 0.0)):.1f}"
+        pmnn_s = f"{float(res.get('phi_Mn_neg', 0.0)):.1f}"
+        pos_tag = f"{'O.K.' if pos_ok else 'N.G.'} ({r_pos_pct:.0f}%)"
+        neg_tag = f"{'O.K.' if neg_ok else 'N.G.'} ({r_neg_pct:.0f}%)"
+
+        r_s2_1 = _pair("L<sub>eff</sub>", leff_s, "m,", "w<sub>D</sub>", f"{w_d:.2f}", "kN/㎡", f"(지배 단면 : {gov_s})")
+        r_s2_2 = _pair("M<sub>D+</sub>", mdp_s, "kN·m/m,", "M<sub>eq+</sub>", meqp_s, "kN·m/m", f"(중앙 하부 +M, {rebar_bot})")
+        r_s2_3 = _pair("M<sub>D-</sub>", mdn_s, "kN·m/m,", "M<sub>eq-</sub>", meqn_s, "kN·m/m", f"(단부 상부 -M, {rebar_top})")
+        r_s2_4 = _chk(pos_cls, "+M<sub>u</sub>", mup_s, "kN·m/m", "≤" if pos_ok else "&gt;", "φM<sub>n+</sub>", pmnp_s, "kN·m/m", pos_tag)
+        r_s2_5 = _chk(neg_cls, "-M<sub>u</sub>", mun_s, "kN·m/m", "≤" if neg_ok else "&gt;", "φM<sub>n-</sub>", pmnn_s, "kN·m/m", neg_tag)
+        s2_html = f"<table class='appx-eng-tbl'>{r_s2_1}{r_s2_2}{r_s2_3}{r_s2_4}{r_s2_5}</table>"
+
+    # 3차 검토
+    if z_type == "기초(내수압포함)":
+        s3_html = (
+            "<table class='appx-eng-tbl'><tr class='chk-muted'>"
+            "<td>기초(내수압포함) 지반 밀착 부재 : 2방향 바퀴 펀칭전단 생략 (하단 아웃리거 지압강도 검토 적용)</td>"
+            "</tr></table>"
+        )
+    elif res.get("stage3_text") in ("-", "구역미검토"):
+        s3_html = f"<table class='appx-eng-tbl'><tr class='chk-muted'><td>판정 : {escape(str(res.get('stage3_text', '-')))}</td></tr></table>"
+    else:
+        s3_ok = bool(res.get("stage3_ok"))
+        s3_cls = "chk-ok" if s3_ok else "chk-ng"
+        s3_pct = float(res.get("stage3_ratio", 0.0)) * 100.0
+        s3_extra = " [양생강도 미달]" if res.get("stage3_text") == "NG(강도미달)" else ""
+        pw_s = f"{float(res.get('Pw', 0.0)):.1f}"
+        vu_s = f"{float(res.get('Vu', 0.0)):.1f}"
+        pvc_s = f"{float(res.get('phi_Vc', 0.0)):,.1f}"
+        s3_tag = f"{'O.K.' if s3_ok else 'N.G.'} ({s3_pct:.0f}%){s3_extra}"
+        r_s3_1 = _pair("P<sub>w</sub>", pw_s, "kN,", "V<sub>u</sub>", vu_s, "kN", f"(= 1.6·I<sub>m</sub>·P<sub>w</sub>, d={d_eff:.0f}mm, b<sub>0</sub>={b0_mm:,.0f}mm)")
+        r_s3_2 = _chk(s3_cls, "V<sub>u</sub>", vu_s, "kN", "≤" if s3_ok else "&gt;", "φV<sub>c</sub>", pvc_s, "kN", s3_tag)
+        s3_html = f"<table class='appx-eng-tbl'>{r_s3_1}{r_s3_2}</table>"
+
+    # 기초 지압강도 또는 아웃리거 전개 케이스일 때 4차 지압/보강 검토 추가
+    s4_block = ""
+    if z_type == "기초(내수압포함)" or out_mode == "검토":
+        coeff = 0.65 * 0.85 * b_plate * b_plate / 1000.0
+        if z_type == "기초(내수압포함)" and out_mode == "검토" and p_out > 0:
+            pu_out = round(1.6 * p_out, 1)
+            fck_req = round(pu_out / coeff, 2) if coeff > 0 else 0.0
+            b_ok = (fck >= fck_req) and (fck >= fck_min)
+            b_cls = "chk-ok" if b_ok else "chk-ng"
+            b_tag = f"{'O.K.' if b_ok else 'N.G.'} (φP<sub>n</sub>={coeff:,.1f}·f<sub>ck</sub>, 최소양생 {fck_min:.0f}MPa)"
+            r_s4_1 = _pair("P<sub>out</sub>", f"{p_out:.1f}", "kN,", "P<sub>u</sub>", f"{pu_out:,.1f}", "kN", f"(= 1.6·P<sub>out</sub>, 지압판 {b_plate}×{b_plate} mm)")
+            r_s4_2 = _chk(b_cls, "f<sub>ck,req</sub>", f"{fck_req:.2f}", "MPa", "≤" if b_ok else "&gt;", "f<sub>ck</sub>", f"{fck:.1f}", "MPa", b_tag)
+            s4_rows = f"<table class='appx-eng-tbl'>{r_s4_1}{r_s4_2}</table>"
+        elif z_type == "기초(내수압포함)":
+            b_ok = fck >= fck_min
+            b_cls = "chk-ok" if b_ok else "chk-ng"
+            s4_rows = (
+                f"<table class='appx-eng-tbl'><tr class='{b_cls}'>"
+                f"<td>아웃리거 미전개 (P<sub>u</sub> = 0.0 kN) · 적용 콘크리트 f<sub>ck</sub> = {fck:.1f} MPa (최소양생 {fck_min:.0f} MPa)</td>"
+                f"<td class='c-res'>---&gt; {'O.K.' if b_ok else 'N.G.'}</td>"
+                f"</tr></table>"
+            )
+        else:
+            s4_rows = (
+                f"<table class='appx-eng-tbl'><tr class='chk-warn'>"
+                f"<td>공중 슬래브 아웃리거 전개 (P<sub>out</sub> = {p_out:.1f} kN) : 각 지점 하부 J/S(30t/본) 최하층 기초까지 설치 필수</td>"
+                f"<td class='c-res'>---&gt; 조건부 O.K.</td>"
+                f"</tr></table>"
+            )
+        s4_block = f"<div class='appx-eng-sub'>4차 검토 : 아웃리거 지압강도 및 보강 조건 (KDS 14 20 20)</div>{s4_rows}"
+
+    f_cls = {"ok": "chk-ok", "warn": "chk-warn", "ng": "chk-ng"}.get(res.get("final_level", "muted"), "chk-muted")
+    box2 = (
+        f"<fieldset class='appx-eng-fset'>"
+        f"<legend class='appx-eng-legend'>▪ 2. KDS 단계별 구조안전성 상세 산정근거 ▪</legend>"
+        f"<div class='appx-eng-sub first'>1차 검토 : 보·기둥 등가 여유하중 (L<sub>avail</sub> = L + 0.75·D<sub>rem</sub>)</div>"
+        f"{s1_html}"
+        f"<div class='appx-eng-sub'>2차 검토 : 슬래브 휨강도 (KDS 14 20 20, M<sub>u</sub> = 1.2·M<sub>D</sub> + 1.6·M<sub>eq</sub>)</div>"
+        f"{s2_html}"
+        f"<div class='appx-eng-sub'>3차 검토 : 슬래브 바퀴 펀칭전단 (KDS 14 20 22, φV<sub>c</sub> = 0.75·0.33·√f<sub>ck</sub>·b<sub>0</sub>·d)</div>"
+        f"{s3_html}"
+        f"{s4_block}"
+        f"<div class='appx-eng-sub'>최종 종합 판정</div>"
+        f"<table class='appx-eng-tbl'><tr class='{f_cls}'>"
+        f"<td>판정 결과 : <b>{escape(str(res.get('final_status', '-')))}</b></td>"
+        f"</tr></table>"
+        f"</fieldset>"
+    )
+    return box1 + box2
+
+
 def build_html_opinion_report(
     project: Dict[str, Any],
     common: Dict[str, Any],
@@ -245,10 +455,21 @@ def build_html_opinion_report(
     notes_source = custom_notes if (custom_notes is not None and str(custom_notes).strip()) else default_opinion_notes_text(common["fck_min"])
     notes_body_html = _format_notes_html(notes_source)
 
-    # 별첨 모식도 목록 정리 (신규 appendix_diagrams 우선, 하위호환 단일 svg_html 지원)
+    # 별첨 모식도 + 상세 산정근거 목록 정리 (1케이스 = A4 1페이지: 상단 단면모식도 + 하단 KDS 상세 산정근거 완결)
+    zones_lookup = {str(z.get("name", "")).strip(): z for z in zones_eval if z.get("name")}
     diag_items: List[Dict[str, Any]] = []
     if appendix_diagrams:
-        diag_items = [d for d in appendix_diagrams if d.get("svg_html")]
+        for d in appendix_diagrams:
+            if not d.get("svg_html"):
+                continue
+            no_1based = int(d.get("no", 1))
+            res_obj = d.get("res")
+            if res_obj is None and 1 <= no_1based <= len(results):
+                res_obj = results[no_1based - 1]
+            zone_obj = d.get("zone_obj")
+            if zone_obj is None and res_obj is not None:
+                zone_obj = zones_lookup.get(str(res_obj.get("zone", "")).strip())
+            diag_items.append({**d, "res": res_obj, "zone_obj": zone_obj})
     elif svg_html and results:
         r0 = results[0]
         diag_items = [{
@@ -262,61 +483,63 @@ def build_html_opinion_report(
             "final_level": r0["final_level"],
             "is_governing": True,
             "svg_html": svg_html,
+            "res": r0,
+            "zone_obj": zones_lookup.get(str(r0.get("zone", "")).strip()),
         }]
 
     chk_badge = f" / [확인필요(미등록): {chk_cnt}건]" if chk_cnt > 0 else ""
     appx_ref_note = (
-        f"<div class='appx-ref'>※ 구역(부재)별 슬래브 배근 단면 및 단계별 내력비 모식도는 다음 페이지 <b>[별첨] (총 {len(diag_items)}건 수록)</b>을 참조하시기 바랍니다.</div>"
+        f"<div class='appx-ref'>※ 구역(부재)별 단면 모식도 및 KDS 단계별 상세 산정근거는 다음 페이지 <b>[별첨 1 ~ {len(diag_items)}] (총 {len(diag_items)}페이지)</b>를 참조하시기 바랍니다.</div>"
         if diag_items
         else ""
     )
     sec2_cls = "report-sec keep-together" if len(results) <= 8 else "report-sec"
 
-    # 별첨 페이지 생성: A4 1페이지당 최대 3개 모식도씩 자동 페이지 분할
+    # 별첨 페이지 생성: 1케이스 = A4 1페이지 완결 (상단 단면·내력비 모식도 + 하단 KDS 단계별 상세 산정근거)
     appendix_sheets_html = []
-    if diag_items:
-        per_page = 3
-        chunks = [diag_items[i : i + per_page] for i in range(0, len(diag_items), per_page)]
-        total_pages = len(chunks)
-        global_idx = 0
-        for p_idx, chunk in enumerate(chunks, start=1):
-            cards_html = []
-            for d in chunk:
-                global_idx += 1
-                lv = d.get("final_level", "muted")
-                pill_cls = {"ok": "p-ok", "warn": "p-warn", "ng": "p-ng"}.get(lv, "p-muted")
-                role_tag = (
-                    "<span class='tag-gov'>★ 구역 지배 케이스</span>"
-                    if d.get("is_governing")
-                    else "<span class='tag-extra'>추가 수록 케이스</span>"
-                )
-                spec_part = f" ({escape(str(d.get('category', '')))} {escape(str(d.get('spec_text', '')))})" if d.get("spec_text", "-") != "-" else f" ({escape(str(d.get('category', '')))})"
-                cards_html.append(
-                    f"<div class='appx-card'>"
-                    f"<div class='appx-card-hdr'>"
-                    f"<div class='appx-card-title'>"
-                    f"<span class='appx-num'>모식도 {global_idx}</span>"
-                    f"<b>[No.{d.get('no', global_idx)}] {escape(str(d.get('model', '')))}</b>{spec_part}"
-                    f"<span class='cond-sep'>@</span>"
-                    f"<b>{escape(str(d.get('zone', '-')))}</b> ({escape(str(d.get('struct_type', '-')))}) "
-                    f"{role_tag}"
-                    f"</div>"
-                    f"<span class='appx-pill {pill_cls}'>{escape(str(d.get('final_status', '-')))}</span>"
-                    f"</div>"
-                    f"<div class='appx-svg-wrap'>{d['svg_html']}</div>"
-                    f"</div>"
-                )
-            page_badge = f"({p_idx} / {total_pages})" if total_pages > 1 else f"(총 {len(diag_items)}건)"
-            appendix_sheets_html.append(
-                f"<div class='sheet appendix-sheet'>"
-                f"<div class='appx-header'>"
-                f"<div><span class='doc-brand'>DAEWOO E&amp;C · 구조검토의견서 [별첨]</span>"
-                f"<span class='appx-site'>{escape(project.get('site_name', '(현장명 입력)'))}</span></div>"
-                f"<div class='appx-heading'>검토 부재별 단면 및 내력비 모식도 {page_badge}</div>"
-                f"</div>"
-                f"<div class='appx-grid'>{''.join(cards_html)}</div>"
-                f"</div>"
-            )
+    total_pages = len(diag_items)
+    for p_idx, d in enumerate(diag_items, start=1):
+        lv = d.get("final_level", "muted")
+        pill_cls = {"ok": "p-ok", "warn": "p-warn", "ng": "p-ng"}.get(lv, "p-muted")
+        role_tag = (
+            "<span class='tag-gov'>★ 구역 지배 케이스</span>"
+            if d.get("is_governing")
+            else "<span class='tag-extra'>추가 수록 케이스</span>"
+        )
+        spec_part = (
+            f" ({escape(str(d.get('category', '')))} {escape(str(d.get('spec_text', '')))})"
+            if d.get("spec_text", "-") != "-"
+            else f" ({escape(str(d.get('category', '')))})"
+        )
+        res_obj = d.get("res")
+        calc_sheet_html = (
+            f"<div class='appx-calc-wrap'>{_build_appendix_calc_html(res_obj, d.get('zone_obj'), common)}</div>"
+            if res_obj is not None
+            else ""
+        )
+        appendix_sheets_html.append(
+            f"<div class='sheet appendix-sheet'>"
+            f"<div class='appx-header'>"
+            f"<div><span class='doc-brand'>DAEWOO E&amp;C · 구조검토의견서 [별첨 {p_idx}/{total_pages}]</span>"
+            f"<span class='appx-site'>{escape(project.get('site_name', '(현장명 입력)'))}</span></div>"
+            f"<div class='appx-heading'>검토 케이스별 단면 모식도 및 KDS 상세 산정근거 ({p_idx} / {total_pages})</div>"
+            f"</div>"
+            f"<div class='appx-card'>"
+            f"<div class='appx-card-hdr'>"
+            f"<div class='appx-card-title'>"
+            f"<span class='appx-num'>별첨 {p_idx}</span>"
+            f"<b>[No.{d.get('no', p_idx)}] {escape(str(d.get('model', '')))}</b>{spec_part}"
+            f"<span class='cond-sep'>@</span>"
+            f"<b>{escape(str(d.get('zone', '-')))}</b> ({escape(str(d.get('struct_type', '-')))}) "
+            f"{role_tag}"
+            f"</div>"
+            f"<span class='appx-pill {pill_cls}'>{escape(str(d.get('final_status', '-')))}</span>"
+            f"</div>"
+            f"<div class='appx-svg-wrap'>{d['svg_html']}</div>"
+            f"</div>"
+            f"{calc_sheet_html}"
+            f"</div>"
+        )
 
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -463,12 +686,54 @@ def build_html_opinion_report(
   .p-ng {{ background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; }}
   .p-muted {{ background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }}
   .appx-svg-wrap {{
-    padding: 4px 8px; text-align: center; background: #ffffff;
+    padding: 5px 8px; text-align: center; background: #ffffff;
   }}
   .appx-svg-wrap svg {{
-    width: 100% !important; max-width: 100% !important; max-height: 67mm !important;
+    width: 100% !important; max-width: 100% !important; max-height: 66mm !important;
     height: auto !important; border: none !important; border-radius: 0 !important; display: block; margin: 0 auto;
   }}
+  /* 별첨 하단 beST/MIDAS 스타일 KDS 상세 산정근거 시트 */
+  .appx-calc-wrap {{ margin-top: 10px; }}
+  .appx-eng-fset {{
+    border: 1px solid #334155; border-radius: 2px; background: #ffffff;
+    padding: 6px 13px 9px 13px; margin: 0 0 9px 0;
+    break-inside: avoid; page-break-inside: avoid;
+  }}
+  .appx-eng-fset:last-child {{ margin-bottom: 0; }}
+  .appx-eng-legend {{
+    font-family: 'Pretendard', 'Malgun Gothic', sans-serif;
+    font-size: 10.4px; font-weight: 800; color: #0f172a; padding: 0 6px;
+  }}
+  .appx-eng-sub {{
+    font-family: 'Pretendard', 'Malgun Gothic', sans-serif;
+    font-size: 9.8px; font-weight: 700; color: #0f172a; margin: 7px 0 2px 0;
+  }}
+  .appx-eng-sub.first {{ margin-top: 2px; }}
+  table.appx-eng-tbl {{
+    width: auto !important; table-layout: auto !important; border: none !important;
+    border-collapse: collapse; margin: 0 0 2px 12px;
+    font-family: 'Consolas', 'D2Coding', 'Pretendard', monospace;
+    font-size: 9.5px; line-height: 1.50; color: #111827; font-variant-numeric: tabular-nums;
+  }}
+  table.appx-eng-tbl td {{
+    border: none !important; background: transparent !important;
+    padding: 1px 0 !important; vertical-align: baseline; white-space: nowrap; font-size: 9.5px;
+  }}
+  table.appx-eng-tbl sub {{ font-size: 0.72em; line-height: 0; }}
+  table.appx-eng-tbl td.c-sym  {{ width: 52px; min-width: 52px; text-align: left; }}
+  table.appx-eng-tbl td.c-eq   {{ width: 18px; min-width: 18px; text-align: center; }}
+  table.appx-eng-tbl td.c-num  {{ width: 58px; min-width: 58px; text-align: right; font-weight: 600; }}
+  table.appx-eng-tbl td.c-unit {{ width: 62px; min-width: 62px; padding-left: 4px !important; text-align: left; }}
+  table.appx-eng-tbl td.c-cmp  {{ width: 30px; min-width: 30px; text-align: center; font-weight: 700; }}
+  table.appx-eng-tbl td.c-res  {{ padding-left: 11px !important; text-align: left; font-weight: 700; }}
+  table.appx-eng-tbl td.c-note {{
+    padding-left: 8px !important; text-align: left; color: #475569;
+    font-family: 'Pretendard', 'Malgun Gothic', sans-serif; font-size: 9.0px;
+  }}
+  table.appx-eng-tbl tr.chk-ok td    {{ color: #1d4ed8; }}
+  table.appx-eng-tbl tr.chk-ng td    {{ color: #dc2626; }}
+  table.appx-eng-tbl tr.chk-warn td  {{ color: #b45309; }}
+  table.appx-eng-tbl tr.chk-muted td {{ color: #475569; }}
 
   @media print {{
     body {{ background: #fff; padding: 0; }}
@@ -480,7 +745,7 @@ def build_html_opinion_report(
 </head>
 <body>
 <div class="print-bar">
-  <span class="print-hint">📄 구성: 갑지(표·종합의견){f' + 별첨 단면모식도 {len(diag_items)}건 ({len(appendix_sheets_html)}페이지)' if appendix_sheets_html else ''}</span>
+  <span class="print-hint">📄 구성: 갑지(표·종합의견){f' + 별첨(단면모식도·산정근거) {len(appendix_sheets_html)}페이지' if appendix_sheets_html else ''}</span>
   <button class="print-btn" onclick="window.print()">🖨️ A4 세로 인쇄 / PDF 저장</button>
 </div>
 <div class="sheet cover-sheet">

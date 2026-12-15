@@ -1196,7 +1196,7 @@ def render() -> None:
             if results:
                 case_sigs = [(i, r["model"], r["zone"]) for i, r in enumerate(results)]
                 with st.expander(
-                    f"📐 [별첨] 단면 모식도 수록 케이스 선택 (기본: 구역별 지배 {len(gov_idxs)}건 자동 포함 · 추가 체크 가능)",
+                    f"📐 [별첨] 단면 모식도 · 상세 산정근거 수록 케이스 선택 (기본: 구역별 지배 {len(gov_idxs)}건 자동 포함 · 추가 체크 가능)",
                     expanded=False,
                 ):
                     qb1, qb2, qb3, qb_cap = st.columns([1.25, 1.15, 1.15, 2.85], gap="small")
@@ -1243,6 +1243,7 @@ def render() -> None:
                             next_extra.add(sig)
 
                         if checked:
+                            z_obj = zones_by_name.get(r["zone"])
                             appendix_diagrams.append({
                                 "no": i + 1,
                                 "model": r["model"],
@@ -1253,7 +1254,9 @@ def render() -> None:
                                 "final_status": r["final_status"],
                                 "final_level": r["final_level"],
                                 "is_governing": is_gov,
-                                "svg_html": render_equipment_svg(r, zones_by_name.get(r["zone"]), cmn),
+                                "svg_html": render_equipment_svg(r, z_obj, cmn),
+                                "res": r,
+                                "zone_obj": z_obj,
                             })
                     st.session_state.eq_appx_extra = next_extra
                     st.session_state.eq_appx_excl = next_excl
@@ -1330,9 +1333,9 @@ def render() -> None:
                             st.rerun()
 
             st.markdown('<div style="height:0.45rem;"></div>', unsafe_allow_html=True)
-            n_appx_pages = (len(appendix_diagrams) + 2) // 3
-            preview_height = min(max(1260 + len(results) * 45 + n_appx_pages * 480, 1450), 2600)
-            appx_lbl = f" + 별첨 모식도 {len(appendix_diagrams)}건({n_appx_pages}p)" if appendix_diagrams else ""
+            n_appx_pages = len(appendix_diagrams)
+            preview_height = min(max(1260 + len(results) * 45 + n_appx_pages * 560, 1500), 2600)
+            appx_lbl = f" + 별첨 모식도·산정근거 {n_appx_pages}p" if n_appx_pages else ""
             with st.expander(f"👁️ 구조검토의견서(갑지{appx_lbl}) 실시간 미리보기", expanded=True):
                 components.html(html_doc, height=preview_height, scrolling=True)
 
