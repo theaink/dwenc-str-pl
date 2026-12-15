@@ -182,11 +182,12 @@
 <body>
 <div id="tbl-wrap">
   <table class="dw-s1-table">
-    <!-- 144등분 그리드 (4칸 단위 배분 · 합계 144칸): 선택(4) | 구역조건(12+12=24) | 슬래브조건(8×8=64) | 하중조건(8×3=24) | 검토조건(8+12+8=28) -->
+    <!-- 144등분 그리드 (4칸 단위 배분 · 합계 144칸 · STEP 2 대분류 경계 4 / 32 / 96 / 144 완벽 일치):
+         선택(4) | 구역조건(16+12=28) | 슬래브조건(8×8=64) | 하중조건(8×3=24) + 검토조건(8×3=24) [= 48] -->
     <colgroup>
       <col style="width:calc(100% * 4 / 144);" />
+      <col style="width:calc(100% * 16 / 144);" />
       <col style="width:calc(100% * 12 / 144);" />
-      <col style="width:calc(100% * 12 / 144);" />
       <col style="width:calc(100% * 8 / 144);" />
       <col style="width:calc(100% * 8 / 144);" />
       <col style="width:calc(100% * 8 / 144);" />
@@ -199,7 +200,7 @@
       <col style="width:calc(100% * 8 / 144);" />
       <col style="width:calc(100% * 8 / 144);" />
       <col style="width:calc(100% * 8 / 144);" />
-      <col style="width:calc(100% * 12 / 144);" />
+      <col style="width:calc(100% * 8 / 144);" />
       <col style="width:calc(100% * 8 / 144);" />
     </colgroup>
     <thead>
