@@ -678,6 +678,7 @@ PLATFORM_CSS = """
         border: 1px solid #dbe3ee;
         border-radius: 8px;
         padding: 0.45rem 0.85rem;
+        margin-bottom: 0.15rem;
     }
 
     /* STEP 2 내부 신규 장비 추가 바 (공식 st-key 클래스 적용 — Streamlit 전 버전 100% 호환) */
@@ -695,10 +696,15 @@ PLATFORM_CSS = """
         background: #ffffff !important;
         border: 2px solid #3b82f6 !important;
         border-radius: 10px !important;
-        padding: 0.90rem 1.05rem 0.85rem 1.05rem !important;
+        padding: 0.90rem 1.05rem 1.0rem 1.05rem !important;
         margin-bottom: 0.95rem !important;
         box-shadow: 0 0 0 2.5px rgba(59, 130, 246, 0.16), 0 4px 12px rgba(19, 127, 236, 0.10) !important;
         transition: box-shadow 0.16s ease, border-color 0.16s ease !important;
+    }
+    /* STEP 박스 마지막 자식 stMarkdownContainer의 기본 -1rem(-16px) 음수 마진 제거 → 하단 테두리 겹침 방지 */
+    [class*="st-key-dw_step_box"] [data-testid="stElementContainer"]:last-child [data-testid="stMarkdownContainer"],
+    [class*="st-key-dw_step_box"] [data-testid="stMarkdownContainer"]:has(.dw-subsec-box) {
+        margin-bottom: 0 !important;
     }
     [class*="st-key-dw_step_box"]:hover {
         border-color: #137fec !important;
