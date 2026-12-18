@@ -1506,6 +1506,13 @@ def build_excel_workbook_bytes(
             f'IF(AND(Y{r}="검토",{zt}<>"기초(내수압포함)"),"조건부OK (J/S필수)","OK (운행가능)")))))))))))',
         )
 
+        # AF(32, 숨김 보조열): 다중 기초구역 아웃리거 지압 지배 케이스 선별 점수 (NG 우선 > fck_req/fck 비율 > Pout)
+        ws2.cell(
+            r, 32,
+            f'=IFERROR(IF(AND(B{r}<>"",E{r}<>"",{zt}="기초(내수압포함)",Y{r}="검토",N(Z{r})>0),'
+            f'IF(LEFT(X{r},2)="NG",10000,0)+({fck_req_ex}/MAX({zfck},0.01))+Z{r}/1000000,0),0)',
+        )
+
         # 셀 서식 및 숫자 포맷 적용
         in_col_set = {2, 5, 7, 25}
         for ci in range(1, 32):
@@ -1561,16 +1568,26 @@ def build_excel_workbook_bytes(
                 ws2.cell(rr, cc).border = border_all
                 ws2.cell(m_val_row, cc).fill = fill_calc
 
-    # 비배열(non-CSE) MAX 수식으로 내수압 구역의 아웃리거 최대 축력 추출
-    max_terms = [
-        f'IF(AND(B{rr}<>"",{_z_idx("C", rr, "\"\"") }="기초(내수압포함)",Y{rr}="검토"),Z{rr},0)'
-        for rr in range(e_start, e_end + 1)
+    # 다중 기초구역 지배 케이스 자동 매칭 (AF 숨김 보조열 기준: NG 우선 → fck_req/fck 최대 → Pout 최대)
+    af_rng = f"$AF${e_start}:$AF${e_end}"
+    max_af = f"MAX({af_rng})"
+    gov_idx_ex = f"MATCH({max_af},{af_rng},0)"
+    gov_zone_ex = f"INDEX($E${e_start}:$E${e_end},{gov_idx_ex})"
+    min_mat_terms = [
+        f'IF(AND(B{zr}="O",C{zr}="기초(내수압포함)",E{zr}>0),E{zr},9999)'
+        for zr in range(z_start, z_end + 1)
     ]
-    ws2.cell(m_val_row, 1, f"=MAX({','.join(max_terms)})").number_format = '0.0" kN"'
+    min_mat_ex = f"MIN({','.join(min_mat_terms)})"
+    default_fck_ex = f"IF({min_mat_ex}<9999,{min_mat_ex},24)"
+
+    ws2.cell(m_val_row, 1, f"=IF({max_af}<=0,0,INDEX($Z${e_start}:$Z${e_end},{gov_idx_ex}))").number_format = '0.0" kN"'
     ws2.cell(m_val_row, 3, f"=ROUND(A{m_val_row}*1.6,1)").number_format = '0.0" kN"'
     ws2.cell(m_val_row, 5, '=F6&" × "&F6&" mm"')
     ws2.cell(m_val_row, 7, f"=IF(C{m_val_row}=0,0,ROUND(C{m_val_row}/(0.65*0.85*F6*F6/1000),2))").number_format = '0.00" MPa"'
-    ws2.cell(m_val_row, 9, f'=IFERROR(INDEX($E${z_start}:$E${z_end},MATCH("기초(내수압포함)",$C${z_start}:$C${z_end},0)),24)').number_format = '0.0" MPa"'
+    ws2.cell(
+        m_val_row, 9,
+        f"=IF({max_af}<=0,{default_fck_ex},IFERROR(INDEX($E${z_start}:$E${z_end},MATCH({gov_zone_ex},$A${z_start}:$A${z_end},0)),{default_fck_ex}))",
+    ).number_format = '0.0" MPa"'
     ws2.cell(
         m_val_row, 11,
         f'=IF(A{m_val_row}=0,"해당 없음 (아웃리거 미전개)",IF(AND(I{m_val_row}>=G{m_val_row},I{m_val_row}>=$E$6),"OK (지압·양생강도 충족)","NG (강도 부족 / 지압판 확대)"))',
@@ -1602,6 +1619,8 @@ def build_excel_workbook_bytes(
     ]
     for ci, w in enumerate(s2_widths, start=1):
         ws2.column_dimensions[get_column_letter(ci)].width = w
+    ws2.cell(e_hdr_row, 32, "지압지배점수(보조)")
+    ws2.column_dimensions["AF"].hidden = True
 
     ws2.page_setup.orientation = ws2.ORIENTATION_LANDSCAPE
     ws2.page_setup.paperSize = ws2.PAPERSIZE_A3

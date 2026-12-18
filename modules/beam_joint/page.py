@@ -2070,6 +2070,7 @@ def evaluate_horizontal_joint(
     actual_vu_kN=0.0,
     moment_mode=None,
     bot_dia=None,
+    is_isolated_rect=False,
 ):
     """KDS 기준 RC 보 수평 이어치기 전단마찰 검토 엔진
     - 일반 검토 모드: 최대 공칭전단강도 기반 균일 전단흐름 보수적 산정
@@ -2147,8 +2148,11 @@ def evaluate_horizontal_joint(
     # +M (정모멘트: 하부 인장 / 상부 압축 -> 압축연단 = 상단, y_comp = H - h_joint)
     k_pos, c_pos = _calc_cracked_c(bot_bars, As_bot_unit)
     y_top = max(0.0, min(H, H - h_joint))
-    # M2-4: T형보 슬래브 하단 분리타설 시 전단흐름 100% 전달 (alpha_q = 1.0 강제 적용)
-    alpha_q_pos, in_comp_pos = 1.0, False
+    # M2-4: 기본(슬래브 일체 T형보)은 +M 전단흐름 100% 전달(alpha_q=1.0), 독립보(직사각형) 선택 시에만 압축대 포물선 저감 적용
+    if bool(is_isolated_rect):
+        alpha_q_pos, in_comp_pos = _calc_alpha_q(y_top, c_pos)
+    else:
+        alpha_q_pos, in_comp_pos = 1.0, False
 
     # -M (부모멘트: 상부 인장 / 하부 압축 -> 압축연단 = 하단, y_comp = h_joint)
     k_neg, c_neg = _calc_cracked_c(top_bars, As_unit)
@@ -2259,6 +2263,7 @@ def evaluate_horizontal_joint(
         "s_req": s_req, "s_req_practical": s_req_practical,
         "dowel_options": dowel_options,
         "precision_mode": precision_mode,
+        "is_isolated_rect": bool(is_isolated_rect),
     }
 
 
@@ -2588,6 +2593,7 @@ def render_horizontal_joint_svg(
     y_comp = float(hj_res.get("y_comp", hj_res["y_top"]))
     alpha_q = float(hj_res["alpha_q"])
     is_prec = bool(hj_res["precision_mode"])
+    is_rect = bool(hj_res.get("is_isolated_rect", False))
     comp_face = str(hj_res.get("comp_face", "TOP")) if is_prec else ("BOTTOM" if "상부" in tension_zone else "TOP")
 
     if comp_face == "ENVELOPE":
@@ -2622,9 +2628,19 @@ def render_horizontal_joint_svg(
     comp_zone_svg = ""
     if is_prec:
         if comp_face == "TOP":
-            comp_zone_svg = (
-                f'<text x="{x0+rect_w-6:.1f}" y="{y0+14:.1f}" fill="#7dd3fc" font-size="9.0" font-weight="700" text-anchor="end">T형보 상부플랜지 (+M, αq=1.00)</text>'
-            )
+            if is_rect:
+                y_na = y0 + c_pos_px
+                comp_zone_svg = (
+                    f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{rect_w:.1f}" height="{c_pos_px:.1f}" '
+                    f'fill="rgba(56, 189, 248, 0.20)" stroke="none"/>'
+                    f'<line x1="{x0-8:.1f}" y1="{y_na:.1f}" x2="{x0+rect_w+8:.1f}" y2="{y_na:.1f}" '
+                    f'stroke="#38bdf8" stroke-width="1.3" stroke-dasharray="4,3"/>'
+                    f'<text x="{x0+rect_w-6:.1f}" y="{y_na-5:.1f}" fill="#7dd3fc" font-size="9.2" font-weight="700" text-anchor="end">독립보 상부압축 c={c_pos:.0f}mm (+M)</text>'
+                )
+            else:
+                comp_zone_svg = (
+                    f'<text x="{x0+rect_w-6:.1f}" y="{y0+14:.1f}" fill="#7dd3fc" font-size="9.0" font-weight="700" text-anchor="end">T형보 상부플랜지 (+M, αq=1.00)</text>'
+                )
         elif comp_face == "BOTTOM":
             y_na = y0 + rect_h - c_neg_px
             comp_zone_svg = (
@@ -2675,7 +2691,7 @@ def render_horizontal_joint_svg(
             yy = y0 + frac_h * rect_h
             y_from_top_mm = frac_h * H
             y_from_bot_mm = H - y_from_top_mm
-            aq_p = 1.0  # M2-4: T형보 상부 플랜지 전단흐름 100% 전달
+            aq_p = (1.0 if y_from_top_mm >= c_pos else max(0.0, min(1.0, 1.0 - (1.0 - y_from_top_mm / max(c_pos, 1e-6)) ** 2))) if is_rect else 1.0
             aq_n = 1.0 if y_from_bot_mm >= c_neg else max(0.0, min(1.0, 1.0 - (1.0 - y_from_bot_mm / max(c_neg, 1e-6)) ** 2))
             if comp_face == "TOP":
                 aq_s = aq_p
@@ -2691,7 +2707,7 @@ def render_horizontal_joint_svg(
         )
         qx_j = qx0 + alpha_q * qw
         y_ref_txt = (
-            "T형보 플랜지 (+M)" if comp_face == "TOP"
+            (f"상단 y={y_comp:.0f}mm (+M 독립보)" if is_rect else "T형보 플랜지 (+M)") if comp_face == "TOP"
             else (f"하단 y={y_comp:.0f}mm (-M)" if comp_face == "BOTTOM" else "포락 max(+M,-M)")
         )
         q_panel_svg.append(
@@ -3745,6 +3761,7 @@ def render() -> None:
                     hj_use_actual_vu = False
                     hj_actual_vu_val = 0.0
                     hj_moment_mode = None
+                    hj_is_isolated_rect = False
 
                     if is_hj_precision_selected and not hj_can_render:
                         st.markdown(
@@ -3800,6 +3817,12 @@ def render() -> None:
                             hj_mm_options,
                             key="hj_moment_mode_sel",
                             help="부모멘트(-M, 단부)는 보 하부가 압축대이므로 상부 타설면에서는 저감 불가(αq=1.0)입니다. 정모멘트(+M, 중앙부)는 보 상부가 압축대입니다.",
+                        )
+                        hj_is_isolated_rect = st.checkbox(
+                            "독립보(직사각형 단면) 적용 — 상부 슬래브 없음 (+M 상부압축대 저감 허용)",
+                            value=False,
+                            key="hj_is_isolated_rect_chk",
+                            help="일반 슬래브 일체 T형보는 체크 해제(기본, +M 시 αq=1.00 보수적 적용). 상부 슬래브가 없는 독립보·테두리보일 때만 체크하세요.",
                         )
 
                         if "hj_h_joint_slider" not in st.session_state or st.session_state.get("hj_last_H") != hj_H:
@@ -3862,6 +3885,7 @@ def render() -> None:
                         actual_vu_kN=hj_actual_vu_val,
                         moment_mode=hj_moment_mode,
                         bot_dia=hj_bot_dia,
+                        is_isolated_rect=hj_is_isolated_rect,
                     )
 
                     with hj_col_vis:
@@ -3885,21 +3909,22 @@ def render() -> None:
                         st.markdown(hj_svg_html, unsafe_allow_html=True)
                         if is_hj_precision_selected:
                             if hj_res["comp_face"] == "ENVELOPE":
+                                pos_desc = f"독립보 c(+M)={hj_res['c_pos']:.0f}mm" if hj_res["is_isolated_rect"] else "T형보(+M) αq=1.00"
                                 zone_txt = (
                                     f"양방향 포락 (αq,+M={hj_res['alpha_q_pos']:.2f}, αq,-M={hj_res['alpha_q_neg']:.2f} 중 지배값)"
                                 )
                                 st.caption(
                                     f"🔷 **{hj_res['moment_mode_label']}** | "
-                                    f"T형보(+M) αq=1.00 / c(-M)={hj_res['c_neg']:.0f}mm | "
+                                    f"{pos_desc} / c(-M)={hj_res['c_neg']:.0f}mm | "
                                     f"**{zone_txt}** → **αq = {hj_res['alpha_q']:.3f}**"
                                 )
-                            elif hj_res["comp_face"] == "TOP":
+                            elif hj_res["comp_face"] == "TOP" and not hj_res["is_isolated_rect"]:
                                 st.caption(
                                     f"🔷 **정모멘트 +M (T형보 슬래브 플랜지 거동)** | "
                                     f"슬래브 하단 분리타설 시 압축력 전량 전달 → **저감 불가 (αq = 1.000)**"
                                 )
                             else:
-                                comp_lbl = "하부 압축대 (-M)"
+                                comp_lbl = "상부 압축대 (+M, 독립보)" if hj_res["comp_face"] == "TOP" else "하부 압축대 (-M)"
                                 zone_txt = f"{comp_lbl} 내부 (포물선 저감 적용)" if hj_res["in_comp_zone"] else "인장 균열구간 (저감 불가 αq=1.00)"
                                 st.caption(
                                     f"🔷 **{comp_lbl} 중립축 c = {hj_res['c_depth']:.1f} mm** (k={hj_res['k_cr']:.3f}, y_comp={hj_res['y_comp']:.0f} mm) | "
@@ -4447,6 +4472,7 @@ def render() -> None:
                                     h_joint=h_j_b,
                                     moment_mode=mm_b,
                                     bot_dia=s_info.get("bot_dia"),
+                                    is_isolated_rect=hj_is_isolated_rect,
                                 )
                                 if hj_batch_filter == "🚨 보강 필요(NG)만 보기" and r_hb["hj_ok"]:
                                     continue
@@ -4534,8 +4560,9 @@ def render() -> None:
                         '</div></div>',
                         unsafe_allow_html=True,
                     )
+                    hj_sec_shape_lbl = "독립보 직사각형" if hj_res["is_isolated_rect"] else "슬래브 일체 T형보"
                     hj_prec_note = (
-                        f"\n> **압축·인장면 적용 ({hj_res['moment_mode_label']}):** "
+                        f"\n> **압축·인장면 적용 ({hj_res['moment_mode_label']} · {hj_sec_shape_lbl}):** "
                         f"압축연단 깊이 $y_{{\\text{{comp}}}} = {hj_res['y_comp']:.0f}\\text{{ mm}}$, "
                         f"중립축 깊이 $c = {hj_res['c_depth']:.1f}\\text{{ mm}}$ → 전단흐름 저감계수 $\\alpha_q = \\mathbf{{{hj_res['alpha_q']:.3f}}}$"
                         if is_hj_precision_selected
