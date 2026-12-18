@@ -286,10 +286,12 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
         s1_cmp = "≤" if sel_res["stage1_ok"] else "&gt;"
         s1_res = "O.K." if sel_res["stage1_ok"] else "N.G."
         s1_pct = sel_res["stage1_ratio"] * 100.0
+        s1_pair_note = "(= I<sub>m</sub>·P / A<sub>eq</sub>, 45° 하중분산)" if z_type == "기초(내수압포함)" else "(= I<sub>m</sub>·P / A<sub>eq</sub>)"
+        s1_lim_sym = "q<sub>a</sub>" if z_type == "기초(내수압포함)" else "L<sub>avail</sub>"
         s1_html = (
             f'<table class="dw-eng-tbl">'
-            f'{_pair_row("A<sub>eq</sub>", f"{sel_res["A_eq"]:.2f}", "㎡,", "w<sub>eq</sub>", f"{sel_res["weq"]:.1f}", "kN/㎡", "(= I<sub>m</sub>·P / A<sub>eq</sub>)")}'
-            f'{_chk_row(s1_cls, "w<sub>eq</sub>", f"{sel_res["weq"]:.1f}", "kN/㎡", s1_cmp, "L<sub>avail</sub>", f"{lavail:.1f}", "kN/㎡", f"{s1_res} ({s1_pct:.0f}%)")}'
+            f'{_pair_row("A<sub>eq</sub>", f"{sel_res["A_eq"]:.2f}", "㎡,", "w<sub>eq</sub>", f"{sel_res["weq"]:.1f}", "kN/㎡", s1_pair_note)}'
+            f'{_chk_row(s1_cls, "w<sub>eq</sub>", f"{sel_res["weq"]:.1f}", "kN/㎡", s1_cmp, s1_lim_sym, f"{lavail:.1f}", "kN/㎡", f"{s1_res} ({s1_pct:.0f}%)")}'
             f'</table>'
         )
     else:
@@ -344,10 +346,22 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
                 f'</table>'
             )
         else:
+            s3_ok = bool(sel_res["stage3_ok"])
+            s3_cls = "chk-ok" if s3_ok else "chk-ng"
+            s3_cmp = "≤" if s3_ok else "&gt;"
+            s3_res = "O.K." if s3_ok else "N.G."
+            s3_pct = float(sel_res["stage3_ratio"]) * 100.0
+            wb_cap = float(sel_res.get("wheel_bearing_cap", 0.0))
+            mw_cap = float(sel_res.get("mat_wheel_cap", wb_cap))
+            mw_gov = sel_res.get("mat_wheel_gov", "바퀴지압")
+            ax_desc_note = sel_res.get("axle_desc", "-")
+            s3_extra = " [양생강도 미달]" if sel_res["stage3_text"] == "NG(강도미달)" else ""
             s3_html = (
-                '<table class="dw-eng-tbl"><tr class="chk-muted">'
-                '<td>기초(내수압포함) 구역 : 바퀴 펀칭전단 생략 (아웃리거 미전개 · 하단 지압강도 검토 참조)</td>'
-                '</tr></table>'
+                f'<table class="dw-eng-tbl">'
+                f'{_pair_row("P<sub>w</sub>", f"{sel_res.get("Pw", 0.0):.1f}", "kN,", "V<sub>u</sub>", f"{sel_res["Vu"]:.1f}", "kN", f"({ax_desc_note}, = 1.6·I<sub>m</sub>·P<sub>w</sub>)")}'
+                f'{_pair_row("φP<sub>n,w</sub>", f"{wb_cap:.1f}", "kN,", "φV<sub>c</sub>", f"{sel_res["phi_Vc"]:,.1f}", "kN", "(지압 200×200 보수적 1.0 vs 펀칭)")}'
+                f'{_chk_row(s3_cls, "V<sub>u</sub>", f"{sel_res["Vu"]:.1f}", "kN", s3_cmp, "φR<sub>n</sub>", f"{mw_cap:,.1f}", "kN", f"{s3_res} ({mw_gov} {s3_pct:.0f}%){s3_extra}")}'
+                f'</table>'
             )
     elif sel_res["stage3_text"] in ("-", "구역미검토"):
         s3_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {sel_res["stage3_text"]}</td></tr></table>'
@@ -372,11 +386,11 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
     box2 = (
         f'<fieldset class="dw-eng-fset">'
         f'<legend class="dw-eng-legend">▪ KDS 3단계 단면 안전성 검토 ▪</legend>'
-        f'<div class="dw-eng-sub first">1차 검토 : 보·기둥 등가 여유하중</div>'
+        f'<div class="dw-eng-sub first">{"1차 검토 : 기초 하부 지반 지내력 (45° 하중분산)" if z_type == "기초(내수압포함)" else "1차 검토 : 보·기둥 등가 여유하중"}</div>'
         f'{s1_html}'
         f'<div class="dw-eng-sub">2차 검토 : 슬래브 휨강도 (M<sub>u</sub> = 1.2·M<sub>D</sub> + 1.6·M<sub>eq</sub>)</div>'
         f'{s2_html}'
-        f'<div class="dw-eng-sub">3차 검토 : 슬래브 바퀴 펀칭전단</div>'
+        f'<div class="dw-eng-sub">{"3차 검토 : 기초 바퀴 지압·펀칭 (아웃리거 전개 시 아웃리거 지압)" if z_type == "기초(내수압포함)" else "3차 검토 : 슬래브 바퀴 펀칭전단"}</div>'
         f'{s3_html}'
         f'<div class="dw-eng-sub">최종 종합 판정</div>'
         f'<table class="dw-eng-tbl"><tr class="{f_cls}">'
@@ -551,13 +565,13 @@ def _render_step0_conditions() -> None:
         with r2_2:
             cmn["fck_min"] = st.number_input(
                 "콘크리트 양생강도 (MPa)",
-                min_value=15.0,
+                min_value=5.0,
                 max_value=40.0,
                 value=float(cmn["fck_min"]),
                 step=1.0,
                 format="%.1f",
                 key="eq_in_fck_min",
-                help="장비 운행 시 최소 확보 콘크리트 양생강도",
+                help="장비 운행 시 최소 확보 콘크리트 양생강도 (기초 초기재령 5~10 MPa 검토 가능)",
             )
         with r2_3:
             cmn["Im"] = st.number_input(
@@ -658,6 +672,7 @@ def render() -> None:
 
                 new_zone_inputs: List[Dict[str, Any]] = []
                 sel_zone_idxs: List[int] = []
+                need_zone_widget_reset = False
                 for idx, rec in enumerate(active_records):
                     if bool(rec.get("_sel", False)):
                         sel_zone_idxs.append(idx)
@@ -667,10 +682,22 @@ def render() -> None:
                     b_sp = int(round(_num_or_default(rec.get("rebar_spacing"), 200.0)))
                     t_dia = str(rec.get("top_rebar_dia") or b_dia).strip()
                     t_sp = int(round(_num_or_default(rec.get("top_rebar_spacing"), float(b_sp))))
+                    new_st = str(rec.get("struct_type") or "RC라멘").strip()
+                    new_ll = _num_or_default(rec.get("live_load"), 50.0 if new_st == "기초(내수압포함)" else 5.0)
+                    if idx < len(st.session_state.eq_zones_live):
+                        prev_z = st.session_state.eq_zones_live[idx]
+                        prev_st = str(prev_z.get("struct_type") or "RC라멘").strip()
+                        prev_ll = float(prev_z.get("live_load", 5.0) or 0.0)
+                        if prev_st != "기초(내수압포함)" and new_st == "기초(내수압포함)" and abs(new_ll - prev_ll) < 1e-6:
+                            new_ll = 50.0
+                            need_zone_widget_reset = True
+                        elif prev_st == "기초(내수압포함)" and new_st != "기초(내수압포함)" and abs(new_ll - 50.0) < 1e-6 and abs(new_ll - prev_ll) < 1e-6:
+                            new_ll = 5.0
+                            need_zone_widget_reset = True
                     new_zone_inputs.append({
                         "name": nm,
                         "active": "O",
-                        "struct_type": str(rec.get("struct_type") or "RC라멘").strip(),
+                        "struct_type": new_st,
                         "h_mm": int(round(_num_or_default(rec.get("h_mm"), 180.0))),
                         "fck": _num_or_default(rec.get("fck"), 24.0),
                         "rebar_dia": b_dia,
@@ -679,13 +706,13 @@ def render() -> None:
                         "top_rebar_spacing": t_sp,
                         "Ls_m": _num_or_default(rec.get("Ls_m"), 4.2),
                         "Lg_m": _num_or_default(rec.get("Lg_m"), 8.4),
-                        "live_load": _num_or_default(rec.get("live_load"), 5.0),
+                        "live_load": new_ll,
                         "D_rem": _num_or_default(rec.get("D_rem"), 0.0),
                         "D_add": _num_or_default(rec.get("D_add"), 0.0),
                     })
 
                 if new_zone_inputs != st.session_state.eq_zones_live:
-                    _commit_zones(new_zone_inputs)
+                    _commit_zones(new_zone_inputs, reset_widget=need_zone_widget_reset)
 
                 zb1, zb2, zb_info = st.columns([1.15, 1.35, 4.0])
                 with zb1:
@@ -716,7 +743,7 @@ def render() -> None:
                         else:
                             _commit_zones(rem, reset_widget=True)
                 with zb_info:
-                    st.caption("💡 **흰색 셀** = 직접 입력·수정 (헤더 마우스 오버 시 단위 확인)  |  **연회색 셀(`검토조건·자동`)** = 자동 계산 결과 (수정 불가)")
+                    st.caption("💡 **흰색 셀** = 직접 입력·수정 (기초 구역은 **활하중 L 칸 = 허용지내력 qa**, 기본 50 kN/㎡ 직접 수정 가능)  |  **연회색 셀(`검토조건·자동`)** = 자동 계산 결과")
 
                 zones_by_name = {z["name"]: z for z in zones_eval if z["name"]}
                 low_fck_zones = [z["name"] for z in zones_eval if z["is_active"] and z["fck"] < cmn["fck_min"]]
@@ -1371,16 +1398,16 @@ def render() -> None:
             render_section_header("3단계 구조검토 산정식 및 KDS 설계기준 근거", right_badge="KDS 41 · KDS 14")
             guide_rows = [
                 {
-                    "검토 단계 / 항목": "등가 여유하중 (Lavail)",
-                    "적용 산정식": "Lavail = L + 0.75 × Drem (내수압: 지내력 50 kN/㎡)",
+                    "검토 단계 / 항목": "등가 여유하중 (Lavail) / 허용지내력 (qa)",
+                    "적용 산정식": "공중 슬래브: Lavail = L + 0.75 × Drem | 기초(내수압): 허용지내력 qa (기본 50 kN/㎡, 사용자 수정)",
                     "설계기준 / 출처": "KDS 41 10 15 (1.2D + 1.6L)",
-                    "구조역학적 근거": "미시공 잔여 고정하중(Drem)의 하중계수 1.2와 장비 시공하중 1.6의 비(1.2/1.6=0.75)로 환산.",
+                    "구조역학적 근거": "미시공 잔여 고정하중(Drem)의 하중계수 비(1.2/1.6=0.75) 환산. 기초 구역은 지반 허용지내력(qa)으로 적용.",
                 },
                 {
-                    "검토 단계 / 항목": "1차 판정 (보·기둥 여유)",
-                    "적용 산정식": "무량판: Ls·Lg²/(2(Lg-Lw/2)) | RC라멘: MIN(A_girder, (Ls/0.75)·Lg/2) | J/S 보강 시: 하부전달 OK",
+                    "검토 단계 / 항목": "1차 판정 (보·기둥 여유 / 기초 지내력)",
+                    "적용 산정식": "기초: (Lw+2h)(Bw+2h) 45°분산 ≤ qa | 무량판: Ls·Lg²/(2(Lg-Lw/2)) | RC라멘: MIN(A_girder, (Ls/0.75)·Lg/2)",
                     "설계기준 / 출처": "KDS 41 12 00 [3.4절]",
-                    "구조역학적 근거": "주열대(Ls)/큰보(Lg) 휨 등가면적 및 RC라멘 작은보 횡분배(75%)를 반영해 작은보 단독 과하중까지 동시 검증.",
+                    "구조역학적 근거": "공중 슬래브는 보·기둥 등가면적(J/S 시 하부전달 OK), 기초 구역은 두께 45° 하중분산에 의한 지반 접지압을 검증.",
                 },
                 {
                     "검토 단계 / 항목": "2차 판정 (슬래브 상·하부 휨강도)",
@@ -1389,10 +1416,10 @@ def render() -> None:
                     "구조역학적 근거": "중앙 하부근(+Mu)과 내부지점 양 스팬 걸침을 포함한 단부 상부근(-Mu) 동시 검토 (무량판 주열대 MD+=0.041wL², MD-=0.085wL², Meq-=1.35Meq+).",
                 },
                 {
-                    "검토 단계 / 항목": "3차 판정 (슬래브 바퀴 펀칭)",
-                    "적용 산정식": "Vu = 1.6 × Im × Pw ≤ φVc = 0.75×0.33·λs·√fck·bo·d (축구성별 Pw = 0.20~0.45P, λs=√(2/(1+0.004d))≤1)",
-                    "설계기준 / 출처": "KDS 14 20 22:2022 (2방향 펀칭·크기효과)",
-                    "구조역학적 근거": "제원 기반 축 구성별 최대 윤하중(지게차 45%·소형고소대 40%·2축 35%·3축 25%·4축+/궤도 20%) 및 후판 크기효과계수(λs) 반영.",
+                    "검토 단계 / 항목": "3차 판정 (바퀴 펀칭 / 기초 바퀴지압·펀칭)",
+                    "적용 산정식": "Vu = 1.6·Im·Pw ≤ φVc (기초 미전개 시 MIN(지압 0.65×0.85·fck·200², φVc) 적용, λs=√(2/(1+0.004d))≤1)",
+                    "설계기준 / 출처": "KDS 14 20 20 · 14 20 22:2022",
+                    "구조역학적 근거": "축 구성별 윤하중(20~45%) 및 후판 크기효과계수(λs) 반영. 기초 초기재령(5~10MPa) 운행 시 보수적 바퀴 지압·펀칭 동시 차단.",
                 },
                 {
                     "검토 단계 / 항목": "아웃리거 · 내수압 지압강도",

@@ -304,28 +304,33 @@ def render_equipment_svg(
             f'<line x1="{536 + 250}" y1="{y + 16}" x2="{536 + 250}" y2="{y + 34}" stroke="#0f172a" stroke-width="1.5" stroke-dasharray="3,2"/>'
         )
 
-    s1_na = res["stage1_text"].startswith("OK (J/S")
-    s1_sub = "J/S 보강으로 보·기둥 하중 하부 직접 전달" if s1_na else f"weq = {res['weq_text']} kN/㎡  vs  여유 Lavail = {lavail:.1f} kN/㎡"
     is_mat = ztype == "기초(내수압포함)"
+    s1_na = res["stage1_text"].startswith("OK (J/S")
+    if is_mat:
+        s1_title = "1차 · 기초 하부 지반 지내력"
+        s1_sub = f"접지압 weq = {res['weq_text']} kN/㎡  vs  허용지내력 qa = {lavail:.1f} kN/㎡ (45° 분산)"
+    else:
+        s1_title = "1차 · 보/기둥 여유하중"
+        s1_sub = "J/S 보강으로 보·기둥 하중 하부 직접 전달" if s1_na else f"weq = {res['weq_text']} kN/㎡  vs  여유 Lavail = {lavail:.1f} kN/㎡"
 
-    s2_pos_sub = "지반 지지 기초판 (하단 지압강도 검토)" if is_mat else f"+Mu = {res.get('Mu_pos', 0):.1f}  vs  φMn+(하부 {bot_rebar_txt}) = {res.get('phi_Mn_pos', 0):.1f} kN·m/m"
-    s2_neg_sub = "지반 지지 기초판 (하단 지압강도 검토)" if is_mat else f"-Mu = {res.get('Mu_neg', 0):.1f}  vs  φMn-(상부 {top_rebar_txt}) = {res.get('phi_Mn_neg', 0):.1f} kN·m/m"
+    s2_pos_sub = "지반 지지 기초판 (휨 생략 · 1차 지내력/3차 지압·펀칭)" if is_mat else f"+Mu = {res.get('Mu_pos', 0):.1f}  vs  φMn+(하부 {bot_rebar_txt}) = {res.get('phi_Mn_pos', 0):.1f} kN·m/m"
+    s2_neg_sub = "지반 지지 기초판 (휨 생략 · 1차 지내력/3차 지압·펀칭)" if is_mat else f"-Mu = {res.get('Mu_neg', 0):.1f}  vs  φMn-(상부 {top_rebar_txt}) = {res.get('phi_Mn_neg', 0):.1f} kN·m/m"
     is_mat_out = is_mat and (res.get("outrigger") == "검토") and float(res.get("P_out_kN", 0.0) or 0.0) > 0
     if is_mat_out:
         s3_title = "3차 · 기초 아웃리거 지압강도"
         s3_sub = f"요구 fck,req = {float(res.get('bearing_fck_req', 0.0)):.2f} MPa  vs  기초 fck = {fck:.1f} MPa"
         s3_na = False
     elif is_mat:
-        s3_title = "3차 · 바퀴 국부 펀칭전단"
-        s3_sub = "지반 지지 기초판 (아웃리거 미전개)"
-        s3_na = True
+        s3_title = "3차 · 기초 바퀴 지압·펀칭"
+        s3_sub = f"Vu = {res['Vu']:.1f} kN  vs  min(지압 {float(res.get('wheel_bearing_cap', 0.0)):.1f}, 펀칭 {res['phi_Vc']:,.1f}) kN"
+        s3_na = False
     else:
         s3_title = "3차 · 바퀴 국부 펀칭전단"
         s3_sub = f"Vu = {res['Vu']:.1f} kN  vs  φVc = {res['phi_Vc']:,.1f} kN"
         s3_na = False
 
     bars_svg = (
-        _bar(82, "1차 · 보/기둥 여유하중", s1_sub, res["stage1_text"], res["stage1_ratio"], res["stage1_ok"], is_na=s1_na)
+        _bar(82, s1_title, s1_sub, res["stage1_text"], res["stage1_ratio"], res["stage1_ok"], is_na=s1_na)
         + _bar(138, "2차-① · 슬래브 중앙 하부휨 (+M)", s2_pos_sub, res.get("stage2_pos_text", "-"), res.get("ratio_pos", 0.0), res.get("pos_ok", True), is_na=is_mat)
         + _bar(194, "2차-② · 슬래브 단부 상부휨 (-M)", s2_neg_sub, res.get("stage2_neg_text", "-"), res.get("ratio_neg", 0.0), res.get("neg_ok", True), is_na=is_mat)
         + _bar(250, s3_title, s3_sub, res["stage3_text"], res["stage3_ratio"], res["stage3_ok"], is_na=s3_na)

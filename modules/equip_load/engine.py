@@ -281,6 +281,9 @@ def _empty_equip_result(model: str, zone_name: str, outrigger_mode: str, is_unre
         "bearing_Pu": 0.0,
         "bearing_fck_req": 0.0,
         "bearing_ok": True,
+        "wheel_bearing_cap": 0.0,
+        "mat_wheel_cap": 0.0,
+        "mat_wheel_gov": "-",
         "final_status": "확인필요 (DB미등록)" if is_unregistered else "구역 미검토",
         "final_level": "warn" if is_unregistered else "muted",
         "A_eq": 0.0,
@@ -498,15 +501,28 @@ def evaluate_equipment_item(
     bearing_fck_req = round(bearing_pu / bearing_coeff, 2) if (bearing_pu > 0 and bearing_coeff > 0) else 0.0
     bearing_ok = True if bearing_pu <= 0 else (fck >= bearing_fck_req and fck >= fck_min)
 
+    # 바퀴 국부 지압강도 φPn,wheel (보수적 √(A2/A1)=1.0, 접지면 200x200mm -> 0.65*0.85*fck*40 = 22.1*fck kN)
+    wheel_bearing_cap = round(0.65 * 0.85 * max(fck, 0.0) * 200.0 * 200.0 / 1000.0, 1)
+    mat_wheel_cap = min(wheel_bearing_cap, phi_vc) if phi_vc > 0 else wheel_bearing_cap
+    mat_wheel_gov = "바퀴지압" if (phi_vc <= 0 or wheel_bearing_cap <= phi_vc) else "펀칭"
+
     if ztype == "기초(내수압포함)":
         if outrigger_mode == "검토" and p_out_kn > 0:
             s3_ok = bearing_ok
             s3_ratio = (bearing_fck_req / fck) if fck > 0 else 9.99
             s3_text = f"{'OK' if bearing_ok else 'NG'} (지압 {s3_ratio * 100:.0f}%)"
+        elif mat_wheel_cap <= 0:
+            s3_ok = False
+            s3_ratio = 9.99
+            s3_text = "구역미검토"
+        elif fck < fck_min:
+            s3_ok = False
+            s3_ratio = vu / mat_wheel_cap
+            s3_text = "NG(강도미달)"
         else:
-            s3_ok = True
-            s3_ratio = 0.0
-            s3_text = "지압검토(하단)"
+            s3_ratio = vu / mat_wheel_cap
+            s3_ok = vu <= mat_wheel_cap
+            s3_text = f"{'OK' if s3_ok else 'NG'} ({mat_wheel_gov} {s3_ratio * 100:.0f}%)"
     elif phi_vc <= 0:
         s3_ok = False
         s3_ratio = 9.99
@@ -521,7 +537,7 @@ def evaluate_equipment_item(
         s3_text = f"{'OK' if s3_ok else 'NG'} ({s3_ratio * 100:.0f}%)"
 
     # ------------------------------------------------------------------
-    # 최종 종합 판정 (하부휨 vs 상부휨 vs 펀칭 vs 기초지압 지배 원인까지 명확히 분리)
+    # 최종 종합 판정 (하부휨 vs 상부휨 vs 펀칭 vs 기초지압 vs 지내력 지배 원인 분리)
     # ------------------------------------------------------------------
     if fck < fck_min:
         final_status = "NG (강도미달)"
@@ -530,7 +546,10 @@ def evaluate_equipment_item(
         final_status = "NG (기초 지압초과)"
         final_level = "ng"
     elif not s3_ok:
-        final_status = "NG (펀칭전단 초과)"
+        if ztype == "기초(내수압포함)":
+            final_status = "NG (기초 바퀴지압 초과)" if mat_wheel_gov == "바퀴지압" else "NG (기초 펀칭전단 초과)"
+        else:
+            final_status = "NG (펀칭전단 초과)"
         final_level = "ng"
     elif not s2_ok:
         if (not pos_ok) and (not neg_ok):
@@ -541,7 +560,7 @@ def evaluate_equipment_item(
             final_status = "NG (슬래브 상부휨 초과)"
         final_level = "ng"
     elif not s1_ok:
-        final_status = "NG (보·기둥 초과)"
+        final_status = "NG (지내력 초과)" if ztype == "기초(내수압포함)" else "NG (보·기둥 초과)"
         final_level = "ng"
     elif outrigger_mode == "검토" and ztype != "기초(내수압포함)":
         final_status = "조건부OK (J/S필수)"
@@ -608,6 +627,9 @@ def evaluate_equipment_item(
         "bearing_Pu": bearing_pu,
         "bearing_fck_req": bearing_fck_req,
         "bearing_ok": bearing_ok,
+        "wheel_bearing_cap": wheel_bearing_cap,
+        "mat_wheel_cap": mat_wheel_cap,
+        "mat_wheel_gov": mat_wheel_gov,
         "final_status": final_status,
         "final_level": final_level,
         "A_eq": round(a_eq, 2),
@@ -624,6 +646,7 @@ def evaluate_mat_bearing(
     has_active_mat = len(active_mats) > 0
     mat_fck_by_name = {str(z["name"]).strip(): float(z["fck"]) for z in active_mats}
     default_fck_mat = min(mat_fck_by_name.values()) if mat_fck_by_name else 24.0
+    mat_qa_min = min((float(z.get("Lavail", 50.0) or 50.0) for z in active_mats), default=50.0)
     b_plate = float(common.get("outrigger_plate_mm", 600.0) or 600.0)
     fck_min = float(common.get("fck_min", 21.0))
     coeff = 0.65 * 0.85 * b_plate * b_plate / 1000.0
@@ -664,6 +687,7 @@ def evaluate_mat_bearing(
         "fck_req": fck_req,
         "fck_mat": fck_mat,
         "fck_min": fck_min,
+        "qa_mat": round(mat_qa_min, 1),
         "status": status,
         "level": level,
     }

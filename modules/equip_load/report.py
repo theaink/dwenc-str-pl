@@ -209,8 +209,10 @@ def _build_appendix_calc_html(
         s1_pct = float(res.get("stage1_ratio", 0.0)) * 100.0
         aeq_s = f"{float(res.get('A_eq', 0.0)):.2f}"
         weq_s = f"{float(res['weq']):.1f}"
-        r_s1_1 = _pair("A<sub>eq</sub>", aeq_s, "㎡,", "w<sub>eq</sub>", weq_s, "kN/㎡", "(= I<sub>m</sub>·P / A<sub>eq</sub>)")
-        r_s1_2 = _chk(s1_cls, "w<sub>eq</sub>", weq_s, "kN/㎡", s1_cmp, "L<sub>avail</sub>", f"{lavail:.1f}", "kN/㎡", f"{s1_res} ({s1_pct:.0f}%)")
+        s1_note_appx = "(= I<sub>m</sub>·P / A<sub>eq</sub>, 45° 하중분산)" if z_type == "기초(내수압포함)" else "(= I<sub>m</sub>·P / A<sub>eq</sub>)"
+        s1_lim_appx = "q<sub>a</sub>" if z_type == "기초(내수압포함)" else "L<sub>avail</sub>"
+        r_s1_1 = _pair("A<sub>eq</sub>", aeq_s, "㎡,", "w<sub>eq</sub>", weq_s, "kN/㎡", s1_note_appx)
+        r_s1_2 = _chk(s1_cls, "w<sub>eq</sub>", weq_s, "kN/㎡", s1_cmp, s1_lim_appx, f"{lavail:.1f}", "kN/㎡", f"{s1_res} ({s1_pct:.0f}%)")
         s1_html = f"<table class='appx-eng-tbl'>{r_s1_1}{r_s1_2}</table>"
     else:
         s1_html = f"<table class='appx-eng-tbl'><tr class='chk-muted'><td>판정 : {escape(str(res.get('stage1_text', '-')))}</td></tr></table>"
@@ -252,12 +254,29 @@ def _build_appendix_calc_html(
         s2_html = f"<table class='appx-eng-tbl'>{r_s2_1}{r_s2_2}{r_s2_3}{r_s2_4}{r_s2_5}</table>"
 
     # 3차 검토
-    if z_type == "기초(내수압포함)":
+    if z_type == "기초(내수압포함)" and out_mode == "검토" and p_out > 0:
         s3_html = (
             "<table class='appx-eng-tbl'><tr class='chk-muted'>"
-            "<td>기초(내수압포함) 지반 밀착 부재 : 2방향 바퀴 펀칭전단 생략 (하단 아웃리거 지압강도 검토 적용)</td>"
+            "<td>기초(내수압포함) 아웃리거 전개 : 하단 4차 아웃리거 지압강도 검토 적용</td>"
             "</tr></table>"
         )
+    elif z_type == "기초(내수압포함)":
+        s3_ok = bool(res.get("stage3_ok"))
+        s3_cls = "chk-ok" if s3_ok else "chk-ng"
+        s3_pct = float(res.get("stage3_ratio", 0.0)) * 100.0
+        s3_extra = " [양생강도 미달]" if res.get("stage3_text") == "NG(강도미달)" else ""
+        pw_s = f"{float(res.get('Pw', 0.0)):.1f}"
+        vu_s = f"{float(res.get('Vu', 0.0)):.1f}"
+        wb_s = f"{float(res.get('wheel_bearing_cap', 0.0)):.1f}"
+        pvc_s = f"{float(res.get('phi_Vc', 0.0)):,.1f}"
+        mw_s = f"{float(res.get('mat_wheel_cap', 0.0)):,.1f}"
+        mw_gov = escape(str(res.get("mat_wheel_gov", "바퀴지압")))
+        ax_desc_s = escape(str(res.get("axle_desc", "-")))
+        s3_tag = f"{'O.K.' if s3_ok else 'N.G.'} ({mw_gov} {s3_pct:.0f}%){s3_extra}"
+        r_s3_1 = _pair("P<sub>w</sub>", pw_s, "kN,", "V<sub>u</sub>", vu_s, "kN", f"({ax_desc_s}, 접지면 200×200mm)")
+        r_s3_2 = _pair("φP<sub>n,w</sub>", wb_s, "kN,", "φV<sub>c</sub>", pvc_s, "kN", "(지압 보수적 1.0 vs 펀칭)")
+        r_s3_3 = _chk(s3_cls, "V<sub>u</sub>", vu_s, "kN", "≤" if s3_ok else "&gt;", "φR<sub>n</sub>", mw_s, "kN", s3_tag)
+        s3_html = f"<table class='appx-eng-tbl'>{r_s3_1}{r_s3_2}{r_s3_3}</table>"
     elif res.get("stage3_text") in ("-", "구역미검토"):
         s3_html = f"<table class='appx-eng-tbl'><tr class='chk-muted'><td>판정 : {escape(str(res.get('stage3_text', '-')))}</td></tr></table>"
     else:
@@ -310,11 +329,11 @@ def _build_appendix_calc_html(
     box2 = (
         f"<fieldset class='appx-eng-fset'>"
         f"<legend class='appx-eng-legend'>▪ 2. KDS 단계별 구조안전성 상세 산정근거 ▪</legend>"
-        f"<div class='appx-eng-sub first'>1차 검토 : 보·기둥 등가 여유하중 (L<sub>avail</sub> = L + 0.75·D<sub>rem</sub>)</div>"
+        f"<div class='appx-eng-sub first'>{'1차 검토 : 기초 하부 지반 지내력 (45° 하중분산, 허용지내력 q<sub>a</sub>)' if z_type == '기초(내수압포함)' else '1차 검토 : 보·기둥 등가 여유하중 (L<sub>avail</sub> = L + 0.75·D<sub>rem</sub>)'}</div>"
         f"{s1_html}"
         f"<div class='appx-eng-sub'>2차 검토 : 슬래브 휨강도 (KDS 14 20 20, M<sub>u</sub> = 1.2·M<sub>D</sub> + 1.6·M<sub>eq</sub>)</div>"
         f"{s2_html}"
-        f"<div class='appx-eng-sub'>3차 검토 : 슬래브 바퀴 펀칭전단 (KDS 14 20 22, φV<sub>c</sub> = 0.75·0.33·λ<sub>s</sub>·√f<sub>ck</sub>·b<sub>0</sub>·d)</div>"
+        f"<div class='appx-eng-sub'>{'3차 검토 : 기초 바퀴 지압·펀칭 (KDS 14 20 20/22, 보수적 지압 22.1·f<sub>ck</sub> vs φV<sub>c</sub>)' if z_type == '기초(내수압포함)' else '3차 검토 : 슬래브 바퀴 펀칭전단 (KDS 14 20 22, φV<sub>c</sub> = 0.75·0.33·λ<sub>s</sub>·√f<sub>ck</sub>·b<sub>0</sub>·d)'}</div>"
         f"{s3_html}"
         f"{s4_block}"
         f"<div class='appx-eng-sub'>최종 종합 판정</div>"
@@ -426,17 +445,18 @@ def build_html_opinion_report(
             f"</tr>"
         )
 
+    qa_mat_disp = f"{float(mat_eval.get('qa_mat', 50.0)):g}"
     if not mat_eval["has_active_mat"]:
         mat_comment = "• 기초(내수압포함) 구역 해당 없음"
     elif mat_eval["P_max"] > 0:
         mat_comment = (
-            f"• 지반 상부 밀착 부재로 하부 지내력 50 kN/㎡ 이상 확보 조건. "
+            f"• 지반 상부 밀착 부재로 하부 허용지내력 {qa_mat_disp} kN/㎡ 이상 확보 조건 (1차 45° 하중분산 검토). "
             f"최대 아웃리거 계수하중 Pu = {mat_eval['Pu']:,.1f} kN (지압판 {mat_eval['B_mm']}×{mat_eval['B_mm']} mm) 기준 "
             f"요구 지압강도 fck ≥ {mat_eval['fck_req']:.2f} MPa (적용 fck={mat_eval['fck_mat']:.1f} MPa) → <b>{escape(mat_eval['status'])}</b>"
         )
     else:
         mat_comment = (
-            f"• 지반 상부 밀착 부재로 하부 지내력 50 kN/㎡ 이상 확보 조건. "
+            f"• 지반 상부 밀착 부재로 하부 허용지내력 {qa_mat_disp} kN/㎡ 이상 확보 조건 (1차 45° 하중분산 · 3차 바퀴 지압/펀칭 검토). "
             f"아웃리거 전개 없음 (콘크리트 양생강도 {common['fck_min']:.0f} MPa 이상 확보 조건)"
         )
 
@@ -855,7 +875,7 @@ def build_html_opinion_report(
           <th class="g-c2">총 하중(kN)<br>(차체+적재)</th>
           <th class="g-c2">아웃리거<br>(축력)</th>
           <th class="g-c2 g-end">1차 weq<br>(kN/㎡)</th>
-          <th class="g-c3">1차 (보)</th>
+          <th class="g-c3">1차<br>(보·지내력)</th>
           <th class="g-c3">2차 (휨 상·하부)</th>
           <th class="g-c3">3차 (펀칭)</th>
           <th class="g-c3">최종판정</th>
@@ -1281,7 +1301,7 @@ def build_excel_workbook_bytes(
         # 1차 보·기둥
         ("1차 분담면적\nAeq (㎡)", False),
         ("1차 등분포\nweq (kN/㎡)", False),
-        ("1차 판정\n(보·기둥)", False),
+        ("1차 판정\n(보·지내력)", False),
         # 2차 슬래브 휨 (중앙 하부 +M / 단부 상부 -M 중간과정 전체 공개!)
         ("유효스팬\nLeff (m)", False),
         ("중앙 고정휨\nMD+", False),
@@ -1475,15 +1495,24 @@ def build_excel_workbook_bytes(
         ws2.cell(r, 22, f'=IF(H{r}="","",ROUND(H{r}*{wf_ex},1))')
         # W(23): 계수 펀칭전단력 Vu = ROUND(1.6 * $A$6 * V, 1)
         ws2.cell(r, 23, f'=IF(V{r}="","",ROUND(1.6*$A$6*V{r},1))')
-        # X(24): 3차 바퀴 펀칭 판정 (Vu <= φVc, 기초+아웃리거 전개 시 지압강도 직접 판정)
+        # X(24): 3차 바퀴 펀칭/지압 판정 (기초+아웃리거=아웃리거지압, 기초 미전개=바퀴지압 22.1*fck vs φVc)
         b_coeff_ex = "(0.65*0.85*$F$6*$F$6/1000)"
         fck_req_ex = f"ROUND(ROUND(Z{r}*1.6,1)/{b_coeff_ex},2)"
+        wb_cap_ex = f"ROUND(0.65*0.85*MAX({zfck},0)*200*200/1000,1)"
+        mw_cap_ex = f"IF({zpvc}>0,MIN({wb_cap_ex},{zpvc}),{wb_cap_ex})"
+        mw_gov_ex = f'IF(OR({zpvc}<=0,{wb_cap_ex}<={zpvc}),"바퀴지압","펀칭")'
+        mat_wheel_ex = (
+            f'IF({mw_cap_ex}<=0,"구역미검토",'
+            f'IF({zfck}<$E$6,"NG(강도미달)",'
+            f'IF(W{r}<={mw_cap_ex},"OK ("&{mw_gov_ex}&" "&TEXT(W{r}/{mw_cap_ex},"0%")&")",'
+            f'"NG ("&{mw_gov_ex}&" "&TEXT(W{r}/{mw_cap_ex},"0%")&")")))'
+        )
         mat_s3_ex = (
             f'IF(AND(Y{r}="검토",Z{r}>0),'
             f'IF(AND({zfck}>={fck_req_ex},{zfck}>=$E$6),'
             f'"OK (지압 "&TEXT({fck_req_ex}/MAX({zfck},0.1),"0%")&")",'
             f'"NG (지압 "&TEXT({fck_req_ex}/MAX({zfck},0.1),"0%")&")"),'
-            f'"지압검토(하단)")'
+            f'{mat_wheel_ex})'
         )
         ws2.cell(
             r, 24,
@@ -1497,13 +1526,14 @@ def build_excel_workbook_bytes(
         ws2.cell(
             r, 27,
             f'=IF({empty_guard},"",IF(C{r}="미등록","확인필요 (DB미등록)",IF(L{r}="구역미검토","구역 미검토",IF({zfck}<$E$6,"NG (강도미달)",'
-            f'IF(AND({zt}="기초(내수압포함)",LEFT(X{r},2)="NG"),"NG (기초 지압초과)",'
+            f'IF(AND({zt}="기초(내수압포함)",Y{r}="검토",Z{r}>0,LEFT(X{r},2)="NG"),"NG (기초 지압초과)",'
+            f'IF(AND({zt}="기초(내수압포함)",LEFT(X{r},2)="NG"),IF(ISNUMBER(SEARCH("바퀴지압",X{r})),"NG (기초 바퀴지압 초과)","NG (기초 펀칭전단 초과)"),'
             f'IF(LEFT(X{r},2)="NG","NG (펀칭전단 초과)",'
             f'IF(AND(LEFT(Q{r},2)="NG",LEFT(U{r},2)="NG"),"NG (슬래브 상·하부휨 초과)",'
             f'IF(LEFT(Q{r},2)="NG","NG (슬래브 하부휨 초과)",'
             f'IF(LEFT(U{r},2)="NG","NG (슬래브 상부휨 초과)",'
-            f'IF(LEFT(L{r},2)="NG","NG (보·기둥 초과)",'
-            f'IF(AND(Y{r}="검토",{zt}<>"기초(내수압포함)"),"조건부OK (J/S필수)","OK (운행가능)")))))))))))',
+            f'IF(LEFT(L{r},2)="NG",IF({zt}="기초(내수압포함)","NG (지내력 초과)","NG (보·기둥 초과)"),'
+            f'IF(AND(Y{r}="검토",{zt}<>"기초(내수압포함)"),"조건부OK (J/S필수)","OK (운행가능)"))))))))))))',
         )
 
         # AF(32, 숨김 보조열): 다중 기초구역 아웃리거 지압 지배 케이스 선별 점수 (NG 우선 > fck_req/fck 비율 > Pout)
@@ -1714,7 +1744,7 @@ def build_excel_workbook_bytes(
 
     s1_e_hdrs = [
         "장비형식명", "종류", "규격", "검토 구역", "총중량 P\n(kN)", "1차 weq\n(kN/㎡)",
-        "1차 판정\n(보·기둥)", "2차-① 중앙하부\n(+Mu/φMn+)", "2차-② 단부상부\n(-Mu/φMn-)",
+        "1차 판정\n(보·지내력)", "2차-① 중앙하부\n(+Mu/φMn+)", "2차-② 단부상부\n(-Mu/φMn-)",
         "3차 바퀴펀칭\n(Vu/φVc)", "최종 종합 판정",
     ]
     for ci, htxt in enumerate(s1_e_hdrs, start=1):
@@ -1771,10 +1801,16 @@ def build_excel_workbook_bytes(
 
     ws1.merge_cells(f"A{r1}:B{r1}"); ws1.merge_cells(f"C{r1}:K{r1}")
     ws1.cell(r1, 1, "내수압 슬래브\n지압검토 의견").font = f_hdr; ws1.cell(r1, 1).fill = fill_hdr; ws1.cell(r1, 1).alignment = al_c
+    min_qa_terms = [
+        f'IF(AND({s2}!B{zr}="O",{s2}!C{zr}="기초(내수압포함)",{s2}!R{zr}>0),{s2}!R{zr},99999)'
+        for zr in range(z_start, z_end + 1)
+    ]
+    min_qa_ex = f"MIN({','.join(min_qa_terms)})"
+    qa_disp_ex = f'TEXT(IF({min_qa_ex}<99999,{min_qa_ex},50),"0.#")'
     ws1.cell(
         r1, 3,
         f'=IF(COUNTIFS({s2}!$C${z_start}:$C${z_end},"기초(내수압포함)",{s2}!$B${z_start}:$B${z_end},"O")=0,"• 내수압 슬래브 검토 제외",'
-        f'"• 지반 상부 밀착 부재(허용지내력 50 kN/㎡ 이상 확보 조건). "&IF({s2}!A{m_val_row}>0,'
+        f'"• 지반 상부 밀착 부재(허용지내력 "&{qa_disp_ex}&" kN/㎡ 이상 확보 조건). "&IF({s2}!A{m_val_row}>0,'
         f'"최대 아웃리거 계수하중 Pu="&TEXT({s2}!C{m_val_row},"#,##0.0")&" kN → 요구 지압강도 fck ≥ "&TEXT({s2}!G{m_val_row},"0.00")&" MPa → "&{s2}!K{m_val_row},'
         f'"아웃리거 전개 없음 (양생강도 "&TEXT({s2}!E6,"0")&" MPa 이상 확보 조건)"))',
     ).font = f_val
@@ -1850,8 +1886,8 @@ def build_excel_workbook_bytes(
         step_rows = [
             ("0. 하중 산정", "운행 총중량 P = 자체 W + 적재", f"={s2}!H{re_row}", "kN", "P = W_자체 + W_적재 (지게차 빈차 제원 시 정격적재 ton×10 자동 가산)", '="자체 "&TEXT(' + f"{s2}!F{re_row}" + ',"0.0")&"kN"'),
             ("0. 하중 산정", "동적 설계하중 Pd = Im × P", f"={s2}!I{re_row}", "kN", "Pd = Im × P (KDS 41 10 15 충격계수 Im 적용)", f'="Im = "&TEXT({s2}!$A$6,"0.00")'),
-            ("1차 (보·기둥)", "유효 분담면적 Aeq", f"={s2}!J{re_row}", "㎡", "무량판: Ls·Lg²/(2(Lg-Lw/2)) | RC라멘: MIN(A_girder, (Ls/0.75)·Lg/2) | 내수압: 45°분산", f"={zt_s3}"),
-            ("1차 (보·기둥)", "등가 등분포 weq vs 여유 Lavail", f"={s2}!K{re_row}", "kN/㎡", '="weq = Pd / Aeq ≤ Lavail ("&TEXT(' + zlav_s3 + ',"0.0")&" kN/㎡, L + 0.75·Drem)"', f"={s2}!L{re_row}"),
+            (f'=IF({zt_s3}="기초(내수압포함)","1차 (지반지내력)","1차 (보·기둥)")', "유효 분담면적 Aeq", f"={s2}!J{re_row}", "㎡", "무량판: Ls·Lg²/(2(Lg-Lw/2)) | RC라멘: MIN(A_girder, (Ls/0.75)·Lg/2) | 기초: (Lw+2h)(Bw+2h) 45°분산", f"={zt_s3}"),
+            (f'=IF({zt_s3}="기초(내수압포함)","1차 (지반지내력)","1차 (보·기둥)")', f'=IF({zt_s3}="기초(내수압포함)","접지압 weq vs 허용지내력 qa","등가 등분포 weq vs 여유 Lavail")', f"={s2}!K{re_row}", "kN/㎡", f'=IF({zt_s3}="기초(내수압포함)","weq = Pd / Aeq ≤ qa ("&TEXT({zlav_s3},"0.0")&" kN/㎡, 기초 45° 하중분산)","weq = Pd / Aeq ≤ Lavail ("&TEXT({zlav_s3},"0.0")&" kN/㎡, L + 0.75·Drem)")', f"={s2}!L{re_row}"),
             ("2차-① (중앙하부)", "유효스팬 Leff 및 고정휨 MD+", f"={s2}!N{re_row}", "kN·m/m", '="Leff = "&TEXT(' + f"{s2}!M{re_row}" + ',"0.00")&"m  |  RC라멘 MD+ = wD·Leff²/14, 무량판 주열대 MD+ = 0.041·wD·Leff²"', '="Leff="&TEXT(' + f"{s2}!M{re_row}" + ',"0.0")&"m"'),
             ("2차-① (중앙하부)", "장비 이동집중 정모멘트 Meq+", f"={s2}!O{re_row}", "kN·m/m", "RC라멘: 0.72·[f_ax·Pd·Leff/4 + (1-f_ax)·Pd·(Leff-Lw)/4] / (Bw+0.85Leff+0.4)", "연속판 정모멘트"),
             ("2차-① (중앙하부)", "중앙 계수휨 +Mu vs 하부 φMn+", f"={s2}!P{re_row}", "kN·m/m", '="+Mu = 1.2·MD+ + 1.6·Meq+  ≤  φMn+(중앙하부) = "&TEXT(' + zpm_p_s3 + ',"0.0")&" kN·m/m"', f"={s2}!Q{re_row}"),
