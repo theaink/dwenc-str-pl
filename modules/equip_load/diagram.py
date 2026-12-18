@@ -252,7 +252,7 @@ def render_equipment_svg(
     eq_w1_x = eq_cx - half_wheel
     eq_w2_x = eq_cx + half_wheel
     pd_val = res["total_weight_kN"] * im
-    ax_note = "전륜 90% 집중" if cat == "지게차" else "전·후륜 50% 분배"
+    ax_note = escape(str(res.get("axle_desc") or ("2축 전륜집중 (45%)" if cat == "지게차" else "윤하중 분배")))
 
     punch_cone_svg = (
         f'<line x1="{eq_w1_x - 6}" y1="{slab_y}" x2="{eq_w1_x - 20}" y2="{slab_y + slab_h}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>'
@@ -310,13 +310,25 @@ def render_equipment_svg(
 
     s2_pos_sub = "지반 지지 기초판 (하단 지압강도 검토)" if is_mat else f"+Mu = {res.get('Mu_pos', 0):.1f}  vs  φMn+(하부 {bot_rebar_txt}) = {res.get('phi_Mn_pos', 0):.1f} kN·m/m"
     s2_neg_sub = "지반 지지 기초판 (하단 지압강도 검토)" if is_mat else f"-Mu = {res.get('Mu_neg', 0):.1f}  vs  φMn-(상부 {top_rebar_txt}) = {res.get('phi_Mn_neg', 0):.1f} kN·m/m"
-    s3_sub = "지반 지지 기초판 (2방향 펀칭 해당 없음)" if is_mat else f"Vu = {res['Vu']:.1f} kN  vs  φVc = {res['phi_Vc']:,.1f} kN"
+    is_mat_out = is_mat and (res.get("outrigger") == "검토") and float(res.get("P_out_kN", 0.0) or 0.0) > 0
+    if is_mat_out:
+        s3_title = "3차 · 기초 아웃리거 지압강도"
+        s3_sub = f"요구 fck,req = {float(res.get('bearing_fck_req', 0.0)):.2f} MPa  vs  기초 fck = {fck:.1f} MPa"
+        s3_na = False
+    elif is_mat:
+        s3_title = "3차 · 바퀴 국부 펀칭전단"
+        s3_sub = "지반 지지 기초판 (아웃리거 미전개)"
+        s3_na = True
+    else:
+        s3_title = "3차 · 바퀴 국부 펀칭전단"
+        s3_sub = f"Vu = {res['Vu']:.1f} kN  vs  φVc = {res['phi_Vc']:,.1f} kN"
+        s3_na = False
 
     bars_svg = (
         _bar(82, "1차 · 보/기둥 여유하중", s1_sub, res["stage1_text"], res["stage1_ratio"], res["stage1_ok"], is_na=s1_na)
         + _bar(138, "2차-① · 슬래브 중앙 하부휨 (+M)", s2_pos_sub, res.get("stage2_pos_text", "-"), res.get("ratio_pos", 0.0), res.get("pos_ok", True), is_na=is_mat)
         + _bar(194, "2차-② · 슬래브 단부 상부휨 (-M)", s2_neg_sub, res.get("stage2_neg_text", "-"), res.get("ratio_neg", 0.0), res.get("neg_ok", True), is_na=is_mat)
-        + _bar(250, "3차 · 바퀴 국부 펀칭전단", s3_sub, res["stage3_text"], res["stage3_ratio"], res["stage3_ok"], is_na=is_mat)
+        + _bar(250, s3_title, s3_sub, res["stage3_text"], res["stage3_ratio"], res["stage3_ok"], is_na=s3_na)
     )
 
     raw_svg = f"""

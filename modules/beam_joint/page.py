@@ -1224,8 +1224,14 @@ def evaluate_beam_section(
     st_dia, st_legs, st_spacing,
     tension_zone, mu,
     calc_method, clear_span=8000.0, joint_x=2000.0, actual_vu=150.0,
-    top_layers=None, bot_layers=None, G_max=25.0,
+    top_layers=None, bot_layers=None, G_max=25.0, bot_dia=None
 ):
+    # M2-1: KDS 14 20 22 4.1.2(2) 및 4.6(5) : 전단/전단마찰 항복강도 500 MPa 제한
+    fy_eff = min(float(fy), 500.0)
+    fyt_eff = min(float(fyt), 500.0)
+    # M2-1: KDS 14 20 22 4.1.2(1) : 전단강도 기여분 fck 제한 (sqrt(fck) <= 8.4)
+    fck_v = min(float(fck), 70.56)
+
     bw = max(float(bw), 100.0)
     H = max(float(H), 150.0)
     cover = max(float(cover), 20.0)
@@ -1236,6 +1242,7 @@ def evaluate_beam_section(
     G_max = max(float(G_max), 0.0)
 
     As_unit = REBAR_AREA.get(main_dia, 286.5)
+    As_bot_unit = REBAR_AREA.get(bot_dia, As_unit) if bot_dia is not None else As_unit
     As_st_unit = REBAR_AREA.get(st_dia, 71.33)
 
     # 유효춤 d 산정
@@ -1252,7 +1259,7 @@ def evaluate_beam_section(
         return (W_usable - n_layer1 * float(main_dia)) / (n_layer1 - 1)
 
     resolved_top_lyrs = _resolve_beam_layers(bw, cover, main_dia, st_dia, top_bars, top_layers, G_max=G_max)
-    resolved_bot_lyrs = _resolve_beam_layers(bw, cover, main_dia, st_dia, bot_bars, bot_layers, G_max=G_max)
+    resolved_bot_lyrs = _resolve_beam_layers(bw, cover, bot_dia if bot_dia is not None else main_dia, st_dia, bot_bars, bot_layers, G_max=G_max)
     n1_top = resolved_top_lyrs[0]
     n1_bot = resolved_bot_lyrs[0]
     active_tension_layers = resolved_top_lyrs if "상부" in tension_zone else resolved_bot_lyrs
@@ -1263,27 +1270,28 @@ def evaluate_beam_section(
 
     # 보유 주근 단면적
     As_top = top_bars * As_unit
-    As_bot = bot_bars * As_unit
+    As_bot = bot_bars * As_bot_unit
     As_tension = As_top if "상부" in tension_zone else As_bot
     tension_bars = top_bars if "상부" in tension_zone else bot_bars
 
     # 2. 전단강도 (Shear Strength, KDS 14 20 22)
     phi_v = 0.75
     Asv = As_st_unit * st_legs
-    Vc = (1.0 / 6.0) * math.sqrt(fck) * bw * d / 1000.0  # kN
-    Vs = Asv * fyt * d / st_spacing / 1000.0  # kN
-    Vs_max = (2.0 / 3.0) * math.sqrt(fck) * bw * d / 1000.0  # kN
+    Vc = (1.0 / 6.0) * math.sqrt(fck_v) * bw * d / 1000.0  # kN
+    Vs = Asv * fyt_eff * d / st_spacing / 1000.0  # kN
+    Vs_max = (2.0 / 3.0) * math.sqrt(fck_v) * bw * d / 1000.0  # kN
     phiVn = phi_v * (Vc + min(Vs, Vs_max))
 
     # 전단철근 최소면적 및 최대간격 체크
-    Av_min = max(0.062 * math.sqrt(fck) * bw * st_spacing / fyt, 0.35 * bw * st_spacing / fyt)
-    s_max = min(d / 2.0, 600.0) if Vs <= (1.0 / 3.0) * math.sqrt(fck) * bw * d / 1000.0 else min(d / 4.0, 300.0)
+    Av_min = max(0.062 * math.sqrt(fck_v) * bw * st_spacing / fyt_eff, 0.35 * bw * st_spacing / fyt_eff)
+    s_max = min(d / 2.0, 600.0) if Vs <= (1.0 / 3.0) * math.sqrt(fck_v) * bw * d / 1000.0 else min(d / 4.0, 300.0)
     stirrup_detail_ok = (Asv >= Av_min * 0.98) and (st_spacing <= s_max + 1.0)
 
     # 3. 작용 전단력 Vu 산정
     half_span = max(float(clear_span) / 2.0, 1.0)
     if ("위치 기반" in calc_method) or ("2차 본사" in calc_method):
-        reduction_factor = max(0.0, min(1.0, (half_span - float(joint_x)) / half_span))
+        # M2-6: 하한선 0.20 보수적 적용
+        reduction_factor = max(0.20, min(1.0, (half_span - float(joint_x)) / half_span))
         Vu = phiVn * reduction_factor
     elif ("실데이터" in calc_method) or ("구조계산서 기반" in calc_method):
         reduction_factor = 1.0
@@ -1294,14 +1302,14 @@ def evaluate_beam_section(
 
     # 4. 수직이어치기 전단마찰 검토 (Shear Friction, KDS 14 20 22 - 4.5)
     phi_sf = 0.75
-    Avf = Vu * 1000.0 / (phi_sf * fy * mu)  # mm²
+    Avf = Vu * 1000.0 / (phi_sf * fy_eff * mu)  # mm²
     # 전단마찰 상한강도 (KDS 14 20 22: Vn <= min(0.2*fck*Ac, (3.3 + 0.08*fck)*Ac, 11*Ac))
     Ac = bw * H
     Vn_sf_max = phi_sf * min(0.2 * fck * Ac, (3.3 + 0.08 * fck) * Ac, 11.0 * Ac) / 1000.0  # kN
     sf_max_ok = (Vu <= Vn_sf_max + 1e-6)
 
     Ast = As_tension
-    Vu_cap = (Ast * phi_sf * fy * mu) / 1000.0  # 보유 인장주근의 전단마찰 내력 (kN)
+    Vu_cap = (Ast * phi_sf * fy_eff * mu) / 1000.0  # 보유 인장주근의 전단마찰 내력 (kN)
     if Vu_cap >= phiVn:
         x_safe = 0.0
     else:
@@ -2069,15 +2077,23 @@ def evaluate_horizontal_joint(
 
     # 1. 공칭전단강도 Vn (N) — KDS 14 20 22 (전단철근 강도 상한 500 MPa 적용)
     Vc_N = (1.0 / 6.0) * math.sqrt(fck) * bw * d
-    Vs_N = (Asv * fyt_eff * d) / st_spacing
+    Vs_N_raw = (Asv * fyt_eff * d) / st_spacing
+    # M2-3: Vs_max 상한 적용 (KDS 14 20 22 4.3.5)
+    Vs_max_N = (2.0 / 3.0) * math.sqrt(fck) * bw * d
+    Vs_N = min(Vs_N_raw, Vs_max_N)
     Vn_N = Vc_N + Vs_N
 
     # [A] 일반 검토 모드 (표준 보수적 검토 — 전단 흐름 최대치 기준, αq = 1.0, 보강근 강도 상한 500 MPa 적용)
-    Vnh_1m_std = Vn_N * (1000.0 / d)                       # N/m
+    Vnh_1m_std_raw = Vn_N * (1000.0 / d)                   # N/m
+    # M2-3: 전단마찰 콘크리트 파괴 상한강도 제한
+    Vnh_max_1m = min(0.2 * fck, 3.3 + 0.08 * fck, 11.0) * bw * 1000.0
+    Vnh_1m_std = min(Vnh_1m_std_raw, Vnh_max_1m)
+
     Avf_total_std = Vnh_1m_std / max(fy_vf_eff * mu, 1e-6) # mm²/m
     Asv_1m = Asv * (1000.0 / st_spacing)                   # mm²/m (기존 스터럽 보유량)
     Avf_P = (P_perm * 1000.0) / max(fy_vf_eff, 1e-6)       # mm²/m (영구 압축력 감소량)
-    Avf_req_std = max(0.0, Avf_total_std - Asv_1m - Avf_P) # mm²/m
+    # M2-3: 기존 스터럽 내력을 fy_vf_eff 기준으로 환산 차감
+    Avf_req_std = max(0.0, Avf_total_std - Asv_1m * (fyt_eff / max(fy_vf_eff, 1e-6)) - Avf_P) # mm²/m
 
     # [B] 정밀 검토 모드 (모멘트 방향별 압축대 위치 + 타설 높이 h_joint 반영 전단 흐름 Q/I 정밀 검토)
     # 1) 균열 단면 탄성 중립축 깊이 c = k·d 산정 (정모멘트 +M 상부압축 / 부모멘트 -M 하부압축 각각 산정)
@@ -2100,7 +2116,8 @@ def evaluate_horizontal_joint(
     # +M (정모멘트: 하부 인장 / 상부 압축 -> 압축연단 = 상단, y_comp = H - h_joint)
     k_pos, c_pos = _calc_cracked_c(bot_bars)
     y_top = max(0.0, min(H, H - h_joint))
-    alpha_q_pos, in_comp_pos = _calc_alpha_q(y_top, c_pos)
+    # M2-4: T형보 슬래브 하단 분리타설 시 전단흐름 100% 전달 (alpha_q = 1.0 강제 적용)
+    alpha_q_pos, in_comp_pos = 1.0, False
 
     # -M (부모멘트: 상부 인장 / 하부 압축 -> 압축연단 = 하단, y_comp = h_joint)
     k_neg, c_neg = _calc_cracked_c(top_bars)
@@ -2142,7 +2159,8 @@ def evaluate_horizontal_joint(
     Vnh_1m_prec_base = Vn_eff_N * (1000.0 / d)
     Vnh_1m_prec = alpha_q * Vnh_1m_prec_base
     Avf_total_prec = Vnh_1m_prec / max(fy_vf_eff * mu, 1e-6)
-    Avf_req_prec = max(0.0, Avf_total_prec - Asv_1m - Avf_P)
+    # M2-3: 기존 스터럽 내력을 fy_vf_eff 기준으로 환산 차감
+    Avf_req_prec = max(0.0, Avf_total_prec - Asv_1m * (fyt_eff / max(fy_vf_eff, 1e-6)) - Avf_P)
 
     # 절감 효과 (일반 검토 대비 정밀 검토)
     delta_Avf_total = max(0.0, Avf_total_std - Avf_total_prec)
@@ -3023,6 +3041,9 @@ def render() -> None:
                             f"📏 현재 경간비 **x / Ln = {span_ratio:.3f}** (`{span_ratio*100:.1f}%`) · "
                             f"전단력 감소계수 **(1 - 2x/Ln) = {red_disp:.3f}** (`{red_disp*100:.1f}%`)"
                         )
+                        # M2-5: 기둥면 1D 이내 (x < H) 배치 시 부적합 경고 표시
+                        if joint_x < beam_depth:
+                            st.warning("⚠️ **[주의] 단부 최대모멘트·전단위험 구간(1D 이내)** — 사전 계획 시 1D 이상 이격 권장 / 부득이한 기시공 단면은 표면 치핑(6mm 조면) 철저 및 보강근 정착 확인 필수")
                     elif is_vj_vu_mode:
                         actual_vu = st.number_input(
                             "실제 계수전단력 Vu (kN)",
@@ -3414,6 +3435,7 @@ def render() -> None:
                                 calc_method=c_meth, clear_span=8000.0, joint_x=j_x,
                                 top_layers=s_info.get("top_layers"),
                                 bot_layers=s_info.get("bot_layers"),
+                                bot_dia=s_info.get("bot_dia")
                             )
                             status_str = "✅ 안전 (OK)" if r_b["sf_ok"] else f"🚨 보강 (+{r_b['add_ea']}-D{m_dia})"
                             if filter_status == "🚨 보강 필요(NG)만 보기" and r_b["sf_ok"]:
@@ -4022,11 +4044,12 @@ def render() -> None:
 
                     with ac_sel3:
                         st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+                        min_cover_for_hook = 65 - int(hj_st_dia) if 'hj_st_dia' in locals() else 55
                         hj_anch_use_07 = st.checkbox(
                             "90° 갈고리 피복 보정계수 0.7 적용 (D35 이하)",
                             value=True,
                             key="hj_anch_use_07",
-                            help="측면 피복 ≥65mm 및 단부 피복 ≥50mm 확보 조건 시 0.7 저감 적용 (가용 깊이 h - max(c, 50))",
+                            help=f"측면 피복 ≥65mm (2열 외곽 배근 시 최소 보 순피복 {min_cover_for_hook}mm 이상 필요) 및 단부 피복 ≥50mm 확보 시 0.7 저감 적용",
                         )
                     with ac_sel4:
                         st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)

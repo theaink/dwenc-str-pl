@@ -24,6 +24,43 @@ STRUCT_TYPES = ["기초(내수압포함)", "RC라멘", "무량판"]
 JS_MODES = ["미보강", "보 중앙 J/S", "슬래브 직하부 J/S"]
 REBAR_DIAS = ["D10", "D13", "D16", "D19", "D22", "D25"]
 
+CRAWLER_TRACK_ZERO_CATS = {
+    "굴삭기",
+    "굴착기",
+    "불도저",
+    "천공기",
+    "항타 및 항발기",
+    "항타항발기",
+    "아스팔트 피니셔",
+    "아.피니셔",
+    "콘크리트 피니셔",
+    "노면파쇄기",
+    "쇄석기",
+}
+
+
+def classify_wheel_load_factor(
+    category: str,
+    sub_category: str,
+    total_p_kn: float,
+    track_mm: float,
+) -> tuple[float, str]:
+    """장비 제원(차종·세부구분·총중량·윤거) 기반 축 구성 및 최대 윤하중 분배율(Pw/P) 산정."""
+    cat = str(category or "").strip()
+    sub = str(sub_category or "").strip()
+    if cat == "지게차":
+        return 0.45, "2축 전륜집중 (45%)"
+    if cat == "고소작업대":
+        return 0.40, "소형2축 편심 (40%)"
+    is_crawler = ("크로울러" in sub) or ("크롤러" in sub) or (cat in CRAWLER_TRACK_ZERO_CATS and track_mm <= 0)
+    if is_crawler:
+        return 0.20, "무한궤도 분산 (20%)"
+    if total_p_kn > 300.0:
+        return 0.20, "4축+ 다축분산 (20%)"
+    if total_p_kn > 180.0:
+        return 0.25, "3축 탠덤분산 (25%)"
+    return 0.35, "2축 후륜집중 (35%)"
+
 
 def parse_rebar_dia_mm(dia_val: Any) -> float:
     s = str(dia_val or "").strip().upper().replace("D", "")
@@ -129,12 +166,15 @@ def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
     phi_mn_pos = calc_phi_mn(as_bot, h, fck, fy)
     phi_mn_neg = calc_phi_mn(as_top, h, fck, fy)
 
-    # 2방향 펀칭전단강도 φVc (kN), 타이어 접지면 200x200mm
+    # 2방향 펀칭전단강도 φVc (kN), 타이어 접지면 200x200mm (KDS 14 20 22:2022 크기효과계수 λs 및 √fck≤8.4MPa 반영)
     if h > 0:
         d_p = max(h - 30.0, 0.0)
         bo = 4.0 * (200.0 + d_p)
-        phi_vc = round(0.75 * 0.33 * math.sqrt(max(fck, 0.0)) * bo * d_p / 1000.0, 1)
+        lambda_s = min(1.0, math.sqrt(2.0 / (1.0 + 0.004 * d_p)))
+        sqrt_fck_v = min(math.sqrt(max(fck, 0.0)), 8.4)
+        phi_vc = round(0.75 * 0.33 * lambda_s * sqrt_fck_v * bo * d_p / 1000.0, 1)
     else:
+        lambda_s = 1.0
         phi_vc = 0.0
 
     # 최소철근비 검토 (하부근·상부근 중 하나라도 ρ < 0.0018 이면 배근간격 확인 경고)
@@ -176,6 +216,7 @@ def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
         "phi_Mn_pos": phi_mn_pos,
         "phi_Mn_neg": phi_mn_neg,
         "phi_Vc": phi_vc,
+        "lambda_s": round(lambda_s, 3),
         "status": status,
         "status_level": status_level,
     }
@@ -226,15 +267,20 @@ def _empty_equip_result(model: str, zone_name: str, outrigger_mode: str, is_unre
         "stage2_text": "-" if is_unregistered else "구역미검토",
         "stage2_ok": False,
         "stage2_ratio": 0.0,
-        # 3차 펀칭
+        # 3차 펀칭 / 지압
         "Vu": 0.0,
         "Pw": 0.0,
+        "wheel_factor": extra.get("wheel_factor", 0.25),
+        "axle_desc": extra.get("axle_desc", "-"),
         "phi_Vc": 0.0,
         "stage3_text": "-" if is_unregistered else "구역미검토",
         "stage3_ok": False,
         "stage3_ratio": 0.0,
         "outrigger": outrigger_mode,
         "P_out_kN": extra.get("P_out_kN", 0.0),
+        "bearing_Pu": 0.0,
+        "bearing_fck_req": 0.0,
+        "bearing_ok": True,
         "final_status": "확인필요 (DB미등록)" if is_unregistered else "구역 미검토",
         "final_level": "warn" if is_unregistered else "muted",
         "A_eq": 0.0,
@@ -265,6 +311,7 @@ def evaluate_equipment_item(
         return _empty_equip_result(model, zone_name, outrigger_mode, is_unregistered=True)
 
     category = str(db_row.get("category", "")).strip()
+    sub_category = str(db_row.get("sub_category", "")).strip()
     spec_val = float(db_row.get("spec", 0.0) or 0.0)
     unit_val = str(db_row.get("unit", "")).strip()
     spec_text = f"{spec_val:g}{unit_val}" if spec_val > 0 else "-"
@@ -298,6 +345,7 @@ def evaluate_equipment_item(
     w_m = round(wid_mm / 1000.0, 3)
 
     p_out_kn = round(total_p_kn * 0.7, 1) if outrigger_mode == "검토" else 0.0
+    wheel_factor, axle_desc = classify_wheel_load_factor(category, sub_category, total_p_kn, tr_mm)
 
     z = zones_eval.get(zone_name)
     if z is None or not z.get("is_active", False):
@@ -317,6 +365,8 @@ def evaluate_equipment_item(
             Bw_m=bw_m,
             W_m=w_m,
             P_out_kN=p_out_kn,
+            wheel_factor=wheel_factor,
+            axle_desc=axle_desc,
         )
 
     ztype = z["struct_type"]
@@ -349,11 +399,12 @@ def evaluate_equipment_item(
         s1_ok = True
         s1_text = "OK (J/S 하부전달)"
     else:
-        a_girder = (lg ** 3) / (2.0 * (lg - min(lw_m, lg) / 2.0))
+        a_girder_rc = (lg ** 3) / (2.0 * (lg - min(lw_m, lg) / 2.0))
         if ztype == "RC라멘" and ls > 0:
-            a_eq = min(a_girder, (ls / 0.75) * lg / 2.0)
+            a_eq = min(a_girder_rc, (ls / 0.75) * lg / 2.0)
         else:
-            a_eq = a_girder
+            b_trib_fp = ls if ls > 0 else lg
+            a_eq = (b_trib_fp * (lg ** 2)) / (2.0 * (lg - min(lw_m, lg) / 2.0))
         weq = round(pd / max(a_eq, 0.1), 1)
         weq_text = f"{weq:.1f}"
         s1_ratio = (weq / lavail) if lavail > 0 else 9.99
@@ -376,26 +427,33 @@ def evaluate_equipment_item(
         d_add = float(z.get("D_add", finish_load) or 0.0)
         w_d = 24.0 * h_mm / 1000.0 + d_add
         if ztype == "무량판":
-            # 무량판 주열대 정모멘트(+M) 및 기둥열 단부 부모멘트(-M, KDS 직접설계법 0.65M0 주열대 분담)
-            md_pos = 0.035 * w_d * (l_eff ** 2)
-            md_neg = 0.065 * w_d * (l_eff ** 2)
+            # 무량판 주열대(폭 0.5L) 정모멘트(+M: 0.35M0×60%) 및 기둥열 단부 부모멘트(-M: 0.65M0×75%, KDS 14 20 70 직접설계법)
+            md_pos = round(0.041 * w_d * (l_eff ** 2), 2)
+            md_neg = round(0.085 * w_d * (l_eff ** 2), 2)
             a_eff_fp = max((lw_m + 0.28 * l_eff) * (bw_m + 0.28 * l_eff), 0.1)
             q_eff = pd / a_eff_fp
-            meq_pos = 0.72 * q_eff * 0.0442 * (l_eff ** 2) * (1.0 if category == "지게차" else 0.9)
-            meq_neg = 0.65 * meq_pos
+            meq_pos_raw = 0.72 * q_eff * 0.0442 * (l_eff ** 2) * (1.0 if category == "지게차" else 0.9)
+            meq_pos = round(meq_pos_raw, 2)
+            meq_neg = round(1.35 * meq_pos_raw, 2)
         else:
             # RC라멘 1방향 연속슬래브:
-            # 중앙 정모멘트: MD+ = wD·L²/14, Meq+ = 0.72·M_simple / b_eff (≈ 0.180·P·L / b_eff)
-            # 단부 부모멘트: MD- = wD·L²/10, Meq- = 0.38·M_simple / b_eff (≈ 0.095·P·L / b_eff, 2경간 연속 영향선 √3/18=0.096PL)
-            md_pos = w_d * (l_eff ** 2) / 14.0
-            md_neg = w_d * (l_eff ** 2) / 10.0
+            # 중앙 정모멘트: MD+ = wD·L²/14, Meq+ = 0.72·M_simple / b_eff
+            # 단부 부모멘트: MD- = wD·L²/10, Meq- = max(단일스팬 0.385·M_simple, 내부지점 양측스팬 걸침 재하 영향선) / b_eff
+            md_pos = round(w_d * (l_eff ** 2) / 14.0, 2)
+            md_neg = round(w_d * (l_eff ** 2) / 10.0, 2)
             f_ax = 0.9 if category == "지게차" else 0.5
             m_front = f_ax * pd * l_eff / 4.0
             m_rear = (1.0 - f_ax) * pd * max(0.0, l_eff - lw_m) / 4.0
             b_eff = max(bw_m + 0.85 * l_eff + 0.4, 0.5)
             m_simple_unit = (m_front + m_rear) / b_eff
-            meq_pos = 0.72 * m_simple_unit
-            meq_neg = 0.38 * m_simple_unit
+            x_strad = max(0.0, l_eff - lw_m / 2.0)
+            m_strad_unit = (
+                (pd * x_strad * (l_eff ** 2 - x_strad ** 2) / (4.0 * (l_eff ** 2))) / b_eff
+                if l_eff > 0.0
+                else 0.0
+            )
+            meq_pos = round(0.72 * m_simple_unit, 2)
+            meq_neg = round(max(0.385 * m_simple_unit, m_strad_unit), 2)
 
         mu_pos = round(1.2 * md_pos + 1.6 * meq_pos, 1)
         mu_neg = round(1.2 * md_neg + 1.6 * meq_neg, 1)
@@ -430,14 +488,25 @@ def evaluate_equipment_item(
         gov_mu, gov_md, gov_meq, gov_phimn = mu_pos, md_pos, meq_pos, phi_mn_pos
 
     # ------------------------------------------------------------------
-    # 3차 검토: 슬래브 바퀴 펀칭전단 (Vu <= φVc)
+    # 3차 검토: 슬래브 바퀴 펀칭전단 (Vu <= φVc) 및 기초 아웃리거 지압강도 연동
     # ------------------------------------------------------------------
-    pw = total_p_kn * (0.45 if category == "지게차" else 0.25)
+    pw = round(total_p_kn * wheel_factor, 1)
     vu = round(1.6 * im * pw, 1)
+    b_plate = float(common.get("outrigger_plate_mm", 600.0) or 600.0)
+    bearing_coeff = 0.65 * 0.85 * b_plate * b_plate / 1000.0
+    bearing_pu = round(p_out_kn * 1.6, 1) if (ztype == "기초(내수압포함)" and outrigger_mode == "검토" and p_out_kn > 0) else 0.0
+    bearing_fck_req = round(bearing_pu / bearing_coeff, 2) if (bearing_pu > 0 and bearing_coeff > 0) else 0.0
+    bearing_ok = True if bearing_pu <= 0 else (fck >= bearing_fck_req and fck >= fck_min)
+
     if ztype == "기초(내수압포함)":
-        s3_ok = True
-        s3_ratio = 0.0
-        s3_text = "지압검토(하단)"
+        if outrigger_mode == "검토" and p_out_kn > 0:
+            s3_ok = bearing_ok
+            s3_ratio = (bearing_fck_req / fck) if fck > 0 else 9.99
+            s3_text = f"{'OK' if bearing_ok else 'NG'} (지압 {s3_ratio * 100:.0f}%)"
+        else:
+            s3_ok = True
+            s3_ratio = 0.0
+            s3_text = "지압검토(하단)"
     elif phi_vc <= 0:
         s3_ok = False
         s3_ratio = 9.99
@@ -452,10 +521,13 @@ def evaluate_equipment_item(
         s3_text = f"{'OK' if s3_ok else 'NG'} ({s3_ratio * 100:.0f}%)"
 
     # ------------------------------------------------------------------
-    # 최종 종합 판정 (하부휨 vs 상부휨 지배 원인까지 명확히 분리)
+    # 최종 종합 판정 (하부휨 vs 상부휨 vs 펀칭 vs 기초지압 지배 원인까지 명확히 분리)
     # ------------------------------------------------------------------
     if fck < fck_min:
         final_status = "NG (강도미달)"
+        final_level = "ng"
+    elif ztype == "기초(내수압포함)" and not bearing_ok:
+        final_status = "NG (기초 지압초과)"
         final_level = "ng"
     elif not s3_ok:
         final_status = "NG (펀칭전단 초과)"
@@ -522,15 +594,20 @@ def evaluate_equipment_item(
         "stage2_text": s2_text,
         "stage2_ok": s2_ok,
         "stage2_ratio": s2_ratio,
-        # 3차 펀칭
+        # 3차 펀칭 / 지압
         "Vu": vu,
         "Pw": round(pw, 1),
+        "wheel_factor": wheel_factor,
+        "axle_desc": axle_desc,
         "phi_Vc": phi_vc,
         "stage3_text": s3_text,
         "stage3_ok": s3_ok,
         "stage3_ratio": s3_ratio,
         "outrigger": outrigger_mode,
         "P_out_kN": p_out_kn,
+        "bearing_Pu": bearing_pu,
+        "bearing_fck_req": bearing_fck_req,
+        "bearing_ok": bearing_ok,
         "final_status": final_status,
         "final_level": final_level,
         "A_eq": round(a_eq, 2),
@@ -542,22 +619,31 @@ def evaluate_mat_bearing(
     zones_eval: List[Dict[str, Any]],
     common: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """내수압 슬래브(기초판) 아웃리거 지압강도 검토."""
+    """내수압 슬래브(기초판) 아웃리거 지압강도 검토 (다중 기초구역 개별 fck 지배 케이스 자동 매칭)."""
     active_mats = [z for z in zones_eval if z["is_active"] and z["struct_type"] == "기초(내수압포함)"]
     has_active_mat = len(active_mats) > 0
-    fck_mat = float(active_mats[0]["fck"]) if active_mats else 24.0
+    mat_fck_by_name = {str(z["name"]).strip(): float(z["fck"]) for z in active_mats}
+    default_fck_mat = min(mat_fck_by_name.values()) if mat_fck_by_name else 24.0
     b_plate = float(common.get("outrigger_plate_mm", 600.0) or 600.0)
     fck_min = float(common.get("fck_min", 21.0))
-
-    mat_out_loads = [
-        r["P_out_kN"]
-        for r in results
-        if r["struct_type"] == "기초(내수압포함)" and r["outrigger"] == "검토" and r["P_out_kN"] > 0
-    ]
-    p_max = max(mat_out_loads) if mat_out_loads else 0.0
-    pu = round(p_max * 1.6, 1)
     coeff = 0.65 * 0.85 * b_plate * b_plate / 1000.0
-    fck_req = round(pu / coeff, 2) if (pu > 0 and coeff > 0) else 0.0
+
+    mat_candidates = []
+    for r in results:
+        if r["struct_type"] == "기초(내수압포함)" and r["outrigger"] == "검토" and r["P_out_kN"] > 0:
+            z_fck = mat_fck_by_name.get(str(r.get("zone", "")).strip(), default_fck_mat)
+            p_out = float(r["P_out_kN"])
+            pu_i = round(p_out * 1.6, 1)
+            req_i = round(pu_i / coeff, 2) if coeff > 0 else 0.0
+            ratio_i = (req_i / z_fck) if z_fck > 0 else 999.0
+            ok_i = (z_fck >= req_i) and (z_fck >= fck_min)
+            mat_candidates.append((0 if not ok_i else 1, -ratio_i, -p_out, p_out, pu_i, req_i, z_fck))
+
+    if mat_candidates:
+        mat_candidates.sort()
+        _, _, _, p_max, pu, fck_req, fck_mat = mat_candidates[0]
+    else:
+        p_max, pu, fck_req, fck_mat = 0.0, 0.0, 0.0, default_fck_mat
 
     if p_max <= 0:
         status = "해당 없음 (아웃리거 미전개)"

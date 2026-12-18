@@ -331,11 +331,24 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
 
     # --- 3차 검토 ---
     if z_type == "기초(내수압포함)":
-        s3_html = (
-            '<table class="dw-eng-tbl"><tr class="chk-muted">'
-            '<td>기초(내수압포함) 구역 : 바퀴 펀칭전단 생략 (하단 아웃리거 지압강도 검토 적용)</td>'
-            '</tr></table>'
-        )
+        if sel_res.get("outrigger") == "검토" and float(sel_res.get("P_out_kN", 0.0) or 0.0) > 0:
+            b_ok = bool(sel_res.get("bearing_ok", True))
+            b_cls = "chk-ok" if b_ok else "chk-ng"
+            b_cmp = "≤" if b_ok else "&gt;"
+            b_req = float(sel_res.get("bearing_fck_req", 0.0))
+            b_pu = float(sel_res.get("bearing_Pu", 0.0))
+            s3_html = (
+                f'<table class="dw-eng-tbl">'
+                f'{_pair_row("P<sub>out</sub>", f"{sel_res["P_out_kN"]:.1f}", "kN,", "P<sub>u</sub>", f"{b_pu:.1f}", "kN", "(= 1.6 × P<sub>out</sub>, 아웃리거 지압)")}'
+                f'{_chk_row(b_cls, "f<sub>ck,req</sub>", f"{b_req:.2f}", "MPa", b_cmp, "f<sub>ck</sub>", f"{fck:.1f}", "MPa", f"{"O.K." if b_ok else "N.G."} ({sel_res["stage3_text"]})")}'
+                f'</table>'
+            )
+        else:
+            s3_html = (
+                '<table class="dw-eng-tbl"><tr class="chk-muted">'
+                '<td>기초(내수압포함) 구역 : 바퀴 펀칭전단 생략 (아웃리거 미전개 · 하단 지압강도 검토 참조)</td>'
+                '</tr></table>'
+            )
     elif sel_res["stage3_text"] in ("-", "구역미검토"):
         s3_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {sel_res["stage3_text"]}</td></tr></table>'
     else:
@@ -345,9 +358,12 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
         s3_res = "O.K." if s3_ok else "N.G."
         s3_pct = float(sel_res["stage3_ratio"]) * 100.0
         s3_extra = " [양생강도 미달]" if sel_res["stage3_text"] == "NG(강도미달)" else ""
+        ax_desc_note = sel_res.get("axle_desc", "-")
+        lam_s_v = float(sel_zone.get("lambda_s", 1.0)) if sel_zone else 1.0
+        lam_note = f", λ<sub>s</sub>={lam_s_v:.3f}" if lam_s_v < 0.999 else ""
         s3_html = (
             f'<table class="dw-eng-tbl">'
-            f'{_pair_row("P<sub>w</sub>", f"{sel_res.get("Pw", 0.0):.1f}", "kN,", "V<sub>u</sub>", f"{sel_res["Vu"]:.1f}", "kN", "(= 1.6 × I<sub>m</sub> × P<sub>w</sub>)")}'
+            f'{_pair_row("P<sub>w</sub>", f"{sel_res.get("Pw", 0.0):.1f}", "kN,", "V<sub>u</sub>", f"{sel_res["Vu"]:.1f}", "kN", f"({ax_desc_note}, = 1.6·I<sub>m</sub>·P<sub>w</sub>{lam_note})")}'
             f'{_chk_row(s3_cls, "V<sub>u</sub>", f"{sel_res["Vu"]:.1f}", "kN", s3_cmp, "φV<sub>c</sub>", f"{sel_res["phi_Vc"]:,.1f}", "kN", f"{s3_res} ({s3_pct:.0f}%){s3_extra}")}'
             f'</table>'
         )
@@ -894,7 +910,16 @@ def render() -> None:
                             rem_c = [c for i, c in enumerate(st.session_state.eq_cases_live) if i not in set(sel_case_idxs)]
                             _commit_cases(rem_c, reset_widget=True)
                     with cb_info:
-                        st.caption("💡 **흰색 셀** = 직접 입력·수정 (헤더 마우스 오버 시 설명 확인)  |  **음영·색상 셀(`No·종류·총 하중·검토결과`)** = 자동 조회·판정 결과 (수정 불가)")
+                        has_zero_payload_non_fork = any(
+                            r["db_payload_kN"] <= 0 and r["applied_payload_kN"] <= 0 and r["category"] != "지게차"
+                            for r in results
+                        )
+                        extra_payload_tip = (
+                            "  |  ⚠️ 기중기·굴착기 등 DB 기본적재가 0 kN(자체중량 기준)인 장비는 인양물·적재물 운행 시 **적재하중 조정** 열에 입력"
+                            if has_zero_payload_non_fork
+                            else ""
+                        )
+                        st.caption(f"💡 **흰색 셀** = 직접 입력·수정 (헤더 마우스 오버 시 설명 확인)  |  **음영·색상 셀(`No·종류·총 하중·검토결과`)** = 자동 조회·판정 결과{extra_payload_tip}")
                 else:
                     st.info("현재 등록된 검토 장비가 없습니다. 상단 **[➕ 장비 추가]** 버튼으로 검토할 장비를 추가해 주세요.")
 
@@ -1353,27 +1378,27 @@ def render() -> None:
                 },
                 {
                     "검토 단계 / 항목": "1차 판정 (보·기둥 여유)",
-                    "적용 산정식": "무량판: Lg³/(2(Lg-Lw/2)) | RC라멘: MIN(A_girder, (Ls/0.75)·Lg/2) | J/S 보강 시: 하부전달 OK",
+                    "적용 산정식": "무량판: Ls·Lg²/(2(Lg-Lw/2)) | RC라멘: MIN(A_girder, (Ls/0.75)·Lg/2) | J/S 보강 시: 하부전달 OK",
                     "설계기준 / 출처": "KDS 41 12 00 [3.4절]",
-                    "구조역학적 근거": "큰보 휨 등가면적 및 RC라멘 작은보 횡분배(75%)를 반영해 작은보 단독 과하중까지 동시 검증.",
+                    "구조역학적 근거": "주열대(Ls)/큰보(Lg) 휨 등가면적 및 RC라멘 작은보 횡분배(75%)를 반영해 작은보 단독 과하중까지 동시 검증.",
                 },
                 {
                     "검토 단계 / 항목": "2차 판정 (슬래브 상·하부 휨강도)",
-                    "적용 산정식": "중앙 하부(+M): +Mu ≤ φMn+ (MD+=wL²/14, Meq+=0.72M0) | 단부 상부(-M): -Mu ≤ φMn- (MD-=wL²/10, Meq-=0.38M0)",
-                    "설계기준 / 출처": "KDS 14 20 20 · 연속판 영향선 엄밀해",
-                    "구조역학적 근거": "경간 중앙 하부근(+Mu)과 지점 단부 상부근(-Mu)을 동시 검토하여 불리한 단면으로 판정 (무량판 MD-=0.065wL², Meq-=0.65Meq+).",
+                    "적용 산정식": "중앙 하부(+M): +Mu ≤ φMn+ (MD+=wL²/14, Meq+=0.72M0) | 단부 상부(-M): -Mu ≤ φMn- (MD-=wL²/10, Meq-=MAX(0.385M0, 양스팬걸침))",
+                    "설계기준 / 출처": "KDS 14 20 20 · 14 20 70 · 연속판 영향선",
+                    "구조역학적 근거": "중앙 하부근(+Mu)과 내부지점 양 스팬 걸침을 포함한 단부 상부근(-Mu) 동시 검토 (무량판 주열대 MD+=0.041wL², MD-=0.085wL², Meq-=1.35Meq+).",
                 },
                 {
                     "검토 단계 / 항목": "3차 판정 (슬래브 바퀴 펀칭)",
-                    "적용 산정식": "Vu = 1.6 × Im × Pw ≤ φVc = 0.75×0.33√fck·bo·d (지게차 Pw=0.45P, 일반 0.25P)",
-                    "설계기준 / 출처": "KDS 14 20 22 (2방향 펀칭전단)",
-                    "구조역학적 근거": "지게차 적재 시 앞바퀴 집중하중(바퀴당 45%)과 접지면 200×200mm 기준 국부 펀칭파괴 차단.",
+                    "적용 산정식": "Vu = 1.6 × Im × Pw ≤ φVc = 0.75×0.33·λs·√fck·bo·d (축구성별 Pw = 0.20~0.45P, λs=√(2/(1+0.004d))≤1)",
+                    "설계기준 / 출처": "KDS 14 20 22:2022 (2방향 펀칭·크기효과)",
+                    "구조역학적 근거": "제원 기반 축 구성별 최대 윤하중(지게차 45%·소형고소대 40%·2축 35%·3축 25%·4축+/궤도 20%) 및 후판 크기효과계수(λs) 반영.",
                 },
                 {
                     "검토 단계 / 항목": "아웃리거 · 내수압 지압강도",
-                    "적용 산정식": "P_out = 0.7·P | φPn = 0.65×0.85·fck·B² ≥ 1.6·P_out",
+                    "적용 산정식": "P_out = 0.7·P | φPn = 0.65×0.85·fck·B² ≥ 1.6·P_out (기초 지압 NG 시 장비 최종판정 즉시 연동)",
                     "설계기준 / 출처": "KSH-GUIDANCE [B-M-9-2025] · KDS 14 20 20",
-                    "구조역학적 근거": "내수압 슬래브 지압강도 검증, 중간층·지붕층 아웃리거 전개 시 하부 J/S 기초까지 설치 필수 조건화.",
+                    "구조역학적 근거": "기초 구역별 콘크리트 지압강도 개별 검증 및 공중 슬래브 아웃리거 전개 시 하부 J/S 기초까지 설치 필수 조건화.",
                 },
             ]
             st.dataframe(pd.DataFrame(guide_rows), use_container_width=True, hide_index=True)
