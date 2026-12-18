@@ -1241,32 +1241,37 @@ def evaluate_beam_section(
     bot_bars = max(int(bot_bars), 1)
     G_max = max(float(G_max), 0.0)
 
+    bot_dia_eff = int(bot_dia) if bot_dia is not None else int(main_dia)
+    is_top_tens = ("상부" in tension_zone)
+    active_dia = int(main_dia) if is_top_tens else bot_dia_eff
+
     As_unit = REBAR_AREA.get(main_dia, 286.5)
-    As_bot_unit = REBAR_AREA.get(bot_dia, As_unit) if bot_dia is not None else As_unit
+    As_bot_unit = REBAR_AREA.get(bot_dia_eff, As_unit)
+    As_active_unit = As_unit if is_top_tens else As_bot_unit
     As_st_unit = REBAR_AREA.get(st_dia, 71.33)
 
-    # 유효춤 d 산정
-    d = max(H - cover - st_dia - main_dia / 2.0, 50.0)
+    # 유효춤 d 산정 (인장측 주근 직경 기준)
+    d = max(H - cover - st_dia - active_dia / 2.0, 50.0)
 
     # 1. 주근 순간격 기준 및 실제 1열 순간격 기초 산정 (KDS 14 20 50 4.3.2)
     W_usable = bw - 2.0 * cover - 2.0 * float(st_dia)
-    s_min = max(25.0, float(main_dia), (4.0 / 3.0) * G_max)
-    max_bars_single_layer = max(int((max(W_usable, 0.0) + s_min) // (float(main_dia) + s_min)), 1)
+    s_min = max(25.0, float(active_dia), (4.0 / 3.0) * G_max)
+    max_bars_single_layer = max(int((max(W_usable, 0.0) + s_min) // (float(active_dia) + s_min)), 1)
 
-    def calc_clear_spacing(n_layer1):
+    def calc_clear_spacing(n_layer1, bar_d):
         if n_layer1 <= 1:
             return W_usable
-        return (W_usable - n_layer1 * float(main_dia)) / (n_layer1 - 1)
+        return (W_usable - n_layer1 * float(bar_d)) / (n_layer1 - 1)
 
     resolved_top_lyrs = _resolve_beam_layers(bw, cover, main_dia, st_dia, top_bars, top_layers, G_max=G_max)
-    resolved_bot_lyrs = _resolve_beam_layers(bw, cover, bot_dia if bot_dia is not None else main_dia, st_dia, bot_bars, bot_layers, G_max=G_max)
+    resolved_bot_lyrs = _resolve_beam_layers(bw, cover, bot_dia_eff, st_dia, bot_bars, bot_layers, G_max=G_max)
     n1_top = resolved_top_lyrs[0]
     n1_bot = resolved_bot_lyrs[0]
-    active_tension_layers = resolved_top_lyrs if "상부" in tension_zone else resolved_bot_lyrs
+    active_tension_layers = resolved_top_lyrs if is_top_tens else resolved_bot_lyrs
     n1_tension = active_tension_layers[0]
-    clear_top = calc_clear_spacing(n1_top)
-    clear_bot = calc_clear_spacing(n1_bot)
-    s_curr = calc_clear_spacing(n1_tension)
+    clear_top = calc_clear_spacing(n1_top, main_dia)
+    clear_bot = calc_clear_spacing(n1_bot, bot_dia_eff)
+    s_curr = clear_top if is_top_tens else clear_bot
 
     # 보유 주근 단면적
     As_top = top_bars * As_unit
@@ -1312,6 +1317,9 @@ def evaluate_beam_section(
     Vu_cap = (Ast * phi_sf * fy_eff * mu) / 1000.0  # 보유 인장주근의 전단마찰 내력 (kN)
     if Vu_cap >= phiVn:
         x_safe = 0.0
+    elif Vu_cap < 0.20 * phiVn - 1e-6:
+        # M2-6: 전단 선형감소 하한 0.20 기준 전 구간 보강 필요
+        x_safe = half_span
     else:
         x_safe = half_span * (1.0 - Vu_cap / max(phiVn, 1e-6))
 
@@ -1319,7 +1327,7 @@ def evaluate_beam_section(
     if need_area > 0:
         sf_ok = False
         add_area = need_area
-        add_ea = math.ceil(add_area / As_unit)
+        add_ea = math.ceil(add_area / As_active_unit)
     else:
         sf_ok = True
         add_area = 0.0
@@ -1333,11 +1341,11 @@ def evaluate_beam_section(
     elif n1_tension >= 2:
         # 기존 1열 주근 간격(s_curr)을 고정한 채 (n1-1)개 빈 공간에 add_ea를 균등 삽입 시 최대 삽입 개수
         m_max_per_gap = math.ceil(add_ea / (n1_tension - 1))
-        s_after = (s_curr - m_max_per_gap * float(main_dia)) / (m_max_per_gap + 1)
+        s_after = (s_curr - m_max_per_gap * float(active_dia)) / (m_max_per_gap + 1)
     else:
         # 기존 1열 주근 1가닥(중앙 고정) 시 좌우 공간 배치 기준 순간격
         m_max_per_gap = add_ea
-        s_after = (W_usable - n_total_layer1 * float(main_dia)) / max(add_ea, 1)
+        s_after = (W_usable - n_total_layer1 * float(active_dia)) / max(add_ea, 1)
 
     curr_spacing_ok = (s_curr >= s_min - 1e-6)
     after_spacing_ok = (s_after >= s_min - 1e-6)
@@ -1345,7 +1353,7 @@ def evaluate_beam_section(
 
     # 보강근 통합 배근 계획 (1열→2열→... 기존 열 여유 공간 우선 삽입 + 초과분만 안쪽 새 열 배치)
     add_on_exist_rows, add_new_rows, l1_open_cap = _plan_add_bars(
-        active_tension_layers, W_usable, main_dia, s_min, add_ea
+        active_tension_layers, W_usable, active_dia, s_min, add_ea
     )
     l1_add_cnt = add_on_exist_rows[0] if add_on_exist_rows else 0
 
@@ -1364,9 +1372,9 @@ def evaluate_beam_section(
         elif l1_add_cnt > 0:
             if n1_tension >= 2:
                 m_l1_fit = math.ceil(l1_add_cnt / (n1_tension - 1))
-                s_l1_fit = (s_curr - m_l1_fit * float(main_dia)) / (m_l1_fit + 1)
+                s_l1_fit = (s_curr - m_l1_fit * float(active_dia)) / (m_l1_fit + 1)
             else:
-                s_l1_fit = (W_usable - (n1_tension + l1_add_cnt) * float(main_dia)) / max(l1_add_cnt, 1)
+                s_l1_fit = (W_usable - (n1_tension + l1_add_cnt) * float(active_dia)) / max(l1_add_cnt, 1)
             rem_after_l1 = add_ea - l1_add_cnt
             spacing_summary_txt = (
                 f"보강근(+{add_ea} EA) 중 1열 최대 {l1_add_cnt}EA 삽입 가능·순간격 {s_l1_fit:.1f} mm ≥ {s_min:.1f} mm "
@@ -1409,7 +1417,9 @@ def evaluate_beam_section(
 
     return {
         "bw": bw, "H": H, "d": d, "cover": cover,
-        "As_unit": As_unit, "As_st_unit": As_st_unit,
+        "fy_eff": fy_eff, "fyt_eff": fyt_eff, "fck_v": fck_v,
+        "active_dia": active_dia, "bot_dia": bot_dia_eff,
+        "As_unit": As_unit, "As_bot_unit": As_bot_unit, "As_active_unit": As_active_unit, "As_st_unit": As_st_unit,
         "As_top": As_top, "As_bot": As_bot, "Ast": Ast,
         "tension_bars": tension_bars,
         "Asv": Asv, "Av_min": Av_min, "Vc": Vc, "Vs": Vs, "Vs_max": Vs_max, "phiVn": phiVn,
@@ -1515,8 +1525,13 @@ def render_beam_svg(
     bw, H, cover, main_dia, top_bars, bot_bars,
     st_dia, st_legs, st_spacing, tension_zone,
     add_ea=0, top_layers=None, bot_layers=None, can_fit_layer1=False,
+    bot_dia=None,
 ):
     """고해상도 엔지니어링 스타일 보 단면도 SVG 생성 (DXF 원본 1열/2열 다단 배근 개수 1:1 동기화)"""
+    bot_dia_eff = int(bot_dia) if bot_dia is not None else int(main_dia)
+    is_top_tension = "상부" in tension_zone
+    active_dia = int(main_dia) if is_top_tension else bot_dia_eff
+
     svg_w, svg_h = 460, 440
     pad_x, pad_y = 75, 55
     draw_w = svg_w - 2 * pad_x
@@ -1534,14 +1549,13 @@ def render_beam_svg(
     st_w = max(rect_w - 2 * cov_px, 40)
     st_h = max(rect_h - 2 * cov_px, 40)
 
-    # KDS 14 20 50 4.3.2 최소 순간격(s_min) 기준 1열 최대 배근수 (상·하부 및 단면 검토 공통 기준)
+    # KDS 14 20 50 4.3.2 최소 순간격(s_min) 기준 1열 최대 배근수 (인장측 주근 직경 기준)
     W_usable_kds = float(bw) - 2.0 * float(cover) - 2.0 * float(st_dia)
-    s_min_kds = max(25.0, float(main_dia), (4.0 / 3.0) * 25.0)
-    max_single = max(int((max(W_usable_kds, 0.0) + s_min_kds) // (float(main_dia) + s_min_kds)), 2)
+    s_min_kds = max(25.0, float(active_dia), (4.0 / 3.0) * 25.0)
+    max_single = max(int((max(W_usable_kds, 0.0) + s_min_kds) // (float(active_dia) + s_min_kds)), 2)
 
     resolved_top_layers = _resolve_beam_layers(bw, cover, main_dia, st_dia, top_bars, top_layers)
-    resolved_bot_layers = _resolve_beam_layers(bw, cover, main_dia, st_dia, bot_bars, bot_layers)
-    is_top_tension = "상부" in tension_zone
+    resolved_bot_layers = _resolve_beam_layers(bw, cover, bot_dia_eff, st_dia, bot_bars, bot_layers)
     add_ea = max(int(add_ea), 0)
     active_layers = resolved_top_layers if is_top_tension else resolved_bot_layers
     opp_layers = resolved_bot_layers if is_top_tension else resolved_top_layers
@@ -1603,7 +1617,7 @@ def render_beam_svg(
         opp_inner_y = y_base_opp + (len(opp_layers) - 1) * y_step_opp
 
         add_on_exist, add_new_rows, _ = _plan_add_bars(
-            active_layers, W_usable_kds, main_dia, s_min_kds, add_ea
+            active_layers, W_usable_kds, active_dia, s_min_kds, add_ea
         )
 
         # Step A: 기존 열(1열→2열→...) 여유 공간에 기존 주근 이동 없이 대칭 삽입
@@ -1740,7 +1754,7 @@ def render_beam_svg(
         f'<line x1="{x0-31:.1f}" y1="{y0+rect_h:.1f}" x2="{x0-17:.1f}" y2="{y0+rect_h:.1f}" stroke="#e2e8f0" stroke-width="1.5"/>'
         f'<text x="{x0-36:.1f}" y="{svg_h/2:.1f}" fill="#f8fafc" font-size="13" font-family="sans-serif" font-weight="bold" text-anchor="middle" transform="rotate(-90, {x0-36:.1f}, {svg_h/2:.1f})">H = {H:.0f} mm</text>'
         f'<text x="{svg_w/2:.1f}" y="{y0-14:.1f}" fill="#fca5a5" font-size="12.0" font-family="sans-serif" font-weight="bold" text-anchor="middle">TOP: {top_bars}-D{main_dia}{top_lyr_txt} {"(인장측)" if is_top_tension else "(압축측)"}</text>'
-        f'<text x="{svg_w/2:.1f}" y="{y0+rect_h-8:.1f}" fill="#93c5fd" font-size="11.5" font-family="sans-serif" font-weight="bold" text-anchor="middle">BOT: {bot_bars}-D{main_dia}{bot_lyr_txt} {"(인장측)" if not is_top_tension else "(압축측)"}</text>'
+        f'<text x="{svg_w/2:.1f}" y="{y0+rect_h-8:.1f}" fill="#93c5fd" font-size="11.5" font-family="sans-serif" font-weight="bold" text-anchor="middle">BOT: {bot_bars}-D{bot_dia_eff}{bot_lyr_txt} {"(인장측)" if not is_top_tension else "(압축측)"}</text>'
         f'<text x="{svg_w-14}" y="22" fill="#38bdf8" font-size="11.5" font-family="sans-serif" font-weight="bold" text-anchor="end">Stirrup: {st_legs}-D{st_dia}@{st_spacing:.0f}</text>'
         f'</svg></div>'
     )
@@ -1898,9 +1912,20 @@ def render_vertical_joint_elevation_svg(
     y_cap = y_v(v_cap_visual)
     y_vu = y_v(min(Vu_v, v_max_plot))
 
+    # M2-6: 전단 선형감소 하한 0.20 반영 (0.40Ln ~ 0.60Ln 수평 구간)
+    x_fl_l = x_px(0.40 * Ln)
+    x_fl_r = x_px(0.60 * Ln)
+    y_vfloor = y_v(0.20 * phiVn_v)
+
     # SFD 폴리곤: 좌/우 위험(보강 필요) 날개 + 중앙 무보강 가능 구간 분리 음영
     sfd_polys = []
-    if xs > 1e-6:
+    if xs >= half_L - 1e-6:
+        # 전 구간 보강 필요 (Vcap < 0.20 * ΦVn)
+        sfd_polys.append(
+            f'<polygon points="{x_s0:.1f},{y_v0:.1f} {x_s0:.1f},{y_phivn:.1f} {x_fl_l:.1f},{y_vfloor:.1f} {x_fl_r:.1f},{y_vfloor:.1f} {x_s1:.1f},{y_phivn:.1f} {x_s1:.1f},{y_v0:.1f}" '
+            f'fill="rgba(239, 68, 68, 0.18)" stroke="none"/>'
+        )
+    elif xs > 1e-6:
         # 좌측 보강 필요 구간 (0 ~ x_safe)
         sfd_polys.append(
             f'<polygon points="{x_s0:.1f},{y_v0:.1f} {x_s0:.1f},{y_phivn:.1f} {x_safe_l:.1f},{y_cap:.1f} {x_safe_l:.1f},{y_v0:.1f}" '
@@ -1911,21 +1936,21 @@ def render_vertical_joint_elevation_svg(
             f'<polygon points="{x_safe_r:.1f},{y_v0:.1f} {x_safe_r:.1f},{y_cap:.1f} {x_s1:.1f},{y_phivn:.1f} {x_s1:.1f},{y_v0:.1f}" '
             f'fill="rgba(239, 68, 68, 0.18)" stroke="none"/>'
         )
-        # 중앙 무보강 가능 구간 (x_safe ~ Ln/2 ~ Ln - x_safe)
+        # 중앙 무보강 가능 구간 (x_safe ~ 0.40Ln ~ 0.60Ln ~ Ln - x_safe)
         sfd_polys.append(
-            f'<polygon points="{x_safe_l:.1f},{y_v0:.1f} {x_safe_l:.1f},{y_cap:.1f} {x_mid:.1f},{y_v0:.1f} {x_safe_r:.1f},{y_cap:.1f} {x_safe_r:.1f},{y_v0:.1f}" '
+            f'<polygon points="{x_safe_l:.1f},{y_v0:.1f} {x_safe_l:.1f},{y_cap:.1f} {x_fl_l:.1f},{y_vfloor:.1f} {x_fl_r:.1f},{y_vfloor:.1f} {x_safe_r:.1f},{y_cap:.1f} {x_safe_r:.1f},{y_v0:.1f}" '
             f'fill="rgba(56, 189, 248, 0.20)" stroke="none"/>'
         )
     else:
         # 전 구간 무보강 가능 (x_safe = 0)
         sfd_polys.append(
-            f'<polygon points="{x_s0:.1f},{y_v0:.1f} {x_s0:.1f},{y_phivn:.1f} {x_mid:.1f},{y_v0:.1f} {x_s1:.1f},{y_phivn:.1f} {x_s1:.1f},{y_v0:.1f}" '
+            f'<polygon points="{x_s0:.1f},{y_v0:.1f} {x_s0:.1f},{y_phivn:.1f} {x_fl_l:.1f},{y_vfloor:.1f} {x_fl_r:.1f},{y_vfloor:.1f} {x_s1:.1f},{y_phivn:.1f} {x_s1:.1f},{y_v0:.1f}" '
             f'fill="rgba(34, 197, 94, 0.20)" stroke="none"/>'
         )
 
-    # SFD 대칭 선형 분포선 (ΦVn -> 0 -> ΦVn)
+    # SFD 대칭 선형 분포선 (ΦVn -> 0.20ΦVn 하한 -> ΦVn)
     sfd_outline = (
-        f'<polyline points="{x_s0:.1f},{y_phivn:.1f} {x_mid:.1f},{y_v0:.1f} {x_s1:.1f},{y_phivn:.1f}" '
+        f'<polyline points="{x_s0:.1f},{y_phivn:.1f} {x_fl_l:.1f},{y_vfloor:.1f} {x_fl_r:.1f},{y_vfloor:.1f} {x_s1:.1f},{y_phivn:.1f}" '
         f'fill="none" stroke="#38bdf8" stroke-width="2.4"/>'
     )
 
@@ -2014,7 +2039,7 @@ def render_vertical_joint_elevation_svg(
         f'<line x1="{x_s0-18:.1f}" y1="{y_b1-11:.1f}" x2="{x_s1+18:.1f}" y2="{y_b1-11:.1f}" stroke="{bot_bar_col}" stroke-width="2.8"/>'
         # 패널 구분선 & 하단 SFD 헤더
         f'<line x1="20" y1="210" x2="{svg_w-20}" y2="210" stroke="#334155" stroke-width="1" stroke-dasharray="4,4"/>'
-        f'<text x="20" y="232" fill="#38bdf8" font-size="12.0" font-weight="800">● 하단: 전단력 분포도 SFD (|V(x)| = ΦVn · |1 - 2x/Ln|)</text>'
+        f'<text x="20" y="232" fill="#38bdf8" font-size="12.0" font-weight="800">● 하단: 전단력 분포도 SFD (|V(x)| = ΦVn · max(0.20, |1 - 2x/Ln|))</text>'
         # SFD 축 & 단부 ΦVn 라벨
         f'<line x1="{x_s0:.1f}" y1="{y_vtop-6:.1f}" x2="{x_s0:.1f}" y2="{y_v0:.1f}" stroke="#64748b" stroke-width="1.3"/>'
         f'<line x1="{x_s0:.1f}" y1="{y_v0:.1f}" x2="{x_s1:.1f}" y2="{y_v0:.1f}" stroke="#94a3b8" stroke-width="1.5"/>'
@@ -2044,6 +2069,7 @@ def evaluate_horizontal_joint(
     use_actual_vu=False,
     actual_vu_kN=0.0,
     moment_mode=None,
+    bot_dia=None,
 ):
     """KDS 기준 RC 보 수평 이어치기 전단마찰 검토 엔진
     - 일반 검토 모드: 최대 공칭전단강도 기반 균일 전단흐름 보수적 산정
@@ -2070,38 +2096,43 @@ def evaluate_horizontal_joint(
     fyt_capped = fyt_raw > HJ_MAX_FY
     fy_vf_capped = fy_raw > HJ_MAX_FY
 
+    fck_v = min(float(fck), 70.56)
+    bot_dia_eff = int(bot_dia) if bot_dia is not None else int(main_dia)
+    active_dia = int(main_dia) if ("상부" in str(tension_zone)) else bot_dia_eff
     As_unit = REBAR_AREA.get(main_dia, 286.5)
+    As_bot_unit = REBAR_AREA.get(bot_dia_eff, As_unit)
     As_st_unit = REBAR_AREA.get(st_dia, 71.33)
-    d = max(H - cover - st_dia - main_dia / 2.0, 50.0)
+    d = max(H - cover - st_dia - active_dia / 2.0, 50.0)
     Asv = As_st_unit * st_legs
 
-    # 1. 공칭전단강도 Vn (N) — KDS 14 20 22 (전단철근 강도 상한 500 MPa 적용)
-    Vc_N = (1.0 / 6.0) * math.sqrt(fck) * bw * d
+    # 1. 공칭전단강도 Vn (N) — KDS 14 20 22 (전단철근 500 MPa 및 √fck ≤ 8.4 MPa 상한 적용)
+    Vc_N = (1.0 / 6.0) * math.sqrt(fck_v) * bw * d
     Vs_N_raw = (Asv * fyt_eff * d) / st_spacing
     # M2-3: Vs_max 상한 적용 (KDS 14 20 22 4.3.5)
-    Vs_max_N = (2.0 / 3.0) * math.sqrt(fck) * bw * d
+    Vs_max_N = (2.0 / 3.0) * math.sqrt(fck_v) * bw * d
     Vs_N = min(Vs_N_raw, Vs_max_N)
     Vn_N = Vc_N + Vs_N
 
     # [A] 일반 검토 모드 (표준 보수적 검토 — 전단 흐름 최대치 기준, αq = 1.0, 보강근 강도 상한 500 MPa 적용)
-    Vnh_1m_std_raw = Vn_N * (1000.0 / d)                   # N/m
-    # M2-3: 전단마찰 콘크리트 파괴 상한강도 제한
+    Vnh_1m_std = Vn_N * (1000.0 / d)                       # N/m (요구 전단력은 절삭하지 않고 원본 유지)
+    # M2-3: 전단마찰 콘크리트 압괴 상한강도 (초과 시 NG 판정용)
     Vnh_max_1m = min(0.2 * fck, 3.3 + 0.08 * fck, 11.0) * bw * 1000.0
-    Vnh_1m_std = min(Vnh_1m_std_raw, Vnh_max_1m)
 
     Avf_total_std = Vnh_1m_std / max(fy_vf_eff * mu, 1e-6) # mm²/m
     Asv_1m = Asv * (1000.0 / st_spacing)                   # mm²/m (기존 스터럽 보유량)
+    st_strength_ratio = fyt_eff / max(fy_vf_eff, 1e-6)
+    Asv_1m_eq = Asv_1m * st_strength_ratio                 # mm²/m (fy_vf_eff 기준 환산 스터럽 보유량)
     Avf_P = (P_perm * 1000.0) / max(fy_vf_eff, 1e-6)       # mm²/m (영구 압축력 감소량)
     # M2-3: 기존 스터럽 내력을 fy_vf_eff 기준으로 환산 차감
-    Avf_req_std = max(0.0, Avf_total_std - Asv_1m * (fyt_eff / max(fy_vf_eff, 1e-6)) - Avf_P) # mm²/m
+    Avf_req_std = max(0.0, Avf_total_std - Asv_1m_eq - Avf_P) # mm²/m
 
     # [B] 정밀 검토 모드 (모멘트 방향별 압축대 위치 + 타설 높이 h_joint 반영 전단 흐름 Q/I 정밀 검토)
     # 1) 균열 단면 탄성 중립축 깊이 c = k·d 산정 (정모멘트 +M 상부압축 / 부모멘트 -M 하부압축 각각 산정)
     Ec = 8500.0 * ((fck + 4.0) ** (1.0 / 3.0))
     n_mod = 200000.0 / max(Ec, 1.0)
 
-    def _calc_cracked_c(n_tens_bars):
-        as_t = max(int(n_tens_bars), 1) * As_unit
+    def _calc_cracked_c(n_tens_bars, bar_area=None):
+        as_t = max(int(n_tens_bars), 1) * (As_unit if bar_area is None else bar_area)
         rho_t = as_t / max(bw * d, 1.0)
         k_t = math.sqrt((rho_t * n_mod) ** 2 + 2.0 * rho_t * n_mod) - rho_t * n_mod
         c_t = min(max(k_t * d, 0.20 * d), 0.55 * d)
@@ -2114,13 +2145,13 @@ def evaluate_horizontal_joint(
         return aq, True
 
     # +M (정모멘트: 하부 인장 / 상부 압축 -> 압축연단 = 상단, y_comp = H - h_joint)
-    k_pos, c_pos = _calc_cracked_c(bot_bars)
+    k_pos, c_pos = _calc_cracked_c(bot_bars, As_bot_unit)
     y_top = max(0.0, min(H, H - h_joint))
     # M2-4: T형보 슬래브 하단 분리타설 시 전단흐름 100% 전달 (alpha_q = 1.0 강제 적용)
     alpha_q_pos, in_comp_pos = 1.0, False
 
     # -M (부모멘트: 상부 인장 / 하부 압축 -> 압축연단 = 하단, y_comp = h_joint)
-    k_neg, c_neg = _calc_cracked_c(top_bars)
+    k_neg, c_neg = _calc_cracked_c(top_bars, As_unit)
     y_bot = max(0.0, min(H, h_joint))
     alpha_q_neg, in_comp_neg = _calc_alpha_q(y_bot, c_neg)
 
@@ -2160,7 +2191,7 @@ def evaluate_horizontal_joint(
     Vnh_1m_prec = alpha_q * Vnh_1m_prec_base
     Avf_total_prec = Vnh_1m_prec / max(fy_vf_eff * mu, 1e-6)
     # M2-3: 기존 스터럽 내력을 fy_vf_eff 기준으로 환산 차감
-    Avf_req_prec = max(0.0, Avf_total_prec - Asv_1m * (fyt_eff / max(fy_vf_eff, 1e-6)) - Avf_P)
+    Avf_req_prec = max(0.0, Avf_total_prec - Asv_1m_eq - Avf_P)
 
     # 절감 효과 (일반 검토 대비 정밀 검토)
     delta_Avf_total = max(0.0, Avf_total_std - Avf_total_prec)
@@ -2168,19 +2199,20 @@ def evaluate_horizontal_joint(
     delta_Avf_req = max(0.0, Avf_req_std - Avf_req_prec)
     saving_pct_req = (delta_Avf_req / Avf_req_std * 100.0) if Avf_req_std > 1e-6 else (100.0 if (Avf_req_std == 0 and Avf_req_prec == 0) else 0.0)
 
-    # 현재 활성 모드 결과 선택
+    # 현재 활성 모드 결과 선택 및 콘크리트 압괴 상한강도 판정
     Vnh_1m = Vnh_1m_prec if precision_mode else Vnh_1m_std
     Avf_total = Avf_total_prec if precision_mode else Avf_total_std
     Avf_req = Avf_req_prec if precision_mode else Avf_req_std
     alpha_q_active = alpha_q if precision_mode else 1.0
     h_joint_active = h_joint if precision_mode else (H * 0.5)
     y_top_active = H - h_joint_active
-    hj_ok = (Avf_req <= 1e-6)
-    dc_hj = Avf_total / max(Asv_1m + Avf_P, 1.0)
+    hj_max_ok = (Vnh_1m <= Vnh_max_1m + 1e-6)
+    hj_ok = (Avf_req <= 1e-6) and hj_max_ok
+    dc_hj = Avf_total / max(Asv_1m_eq + Avf_P, 1.0)
 
-    # 현장 조치 가이드: 스터럽 간격 축소안(s_req) & 추가 다우얼바(D10~D25) 배근표
+    # 현장 조치 가이드: 스터럽 간격 축소안(s_req, 강도비 환산 반영) & 추가 다우얼바(D10~D25) 배근표
     Avf_need_for_st = max(0.0, Avf_total - Avf_P)
-    s_req = (Asv * 1000.0) / Avf_need_for_st if Avf_need_for_st > 1e-6 else st_spacing
+    s_req = (Asv * st_strength_ratio * 1000.0) / Avf_need_for_st if Avf_need_for_st > 1e-6 else st_spacing
     s_req_practical = max(int(math.floor(s_req / 10.0) * 10), 10) if Avf_need_for_st > 1e-6 else int(st_spacing)
 
     dowel_options = []
@@ -2201,9 +2233,11 @@ def evaluate_horizontal_joint(
 
     return {
         "bw": bw, "H": H, "d": d, "cover": cover,
+        "fck_v": fck_v,
         "fyt_eff": fyt_eff, "fy_vf_eff": fy_vf_eff,
         "fyt_capped": fyt_capped, "fy_vf_capped": fy_vf_capped,
-        "Asv": Asv, "Asv_1m": Asv_1m, "Avf_P": Avf_P,
+        "Asv": Asv, "Asv_1m": Asv_1m, "Asv_1m_eq": Asv_1m_eq, "st_strength_ratio": st_strength_ratio, "Avf_P": Avf_P,
+        "Vnh_max_1m_kN": Vnh_max_1m / 1000.0, "hj_max_ok": hj_max_ok,
         "Vc_kN": Vc_N / 1000.0, "Vs_kN": Vs_N / 1000.0, "Vn_kN": Vn_N / 1000.0,
         "Vn_eff_kN": (Vn_eff_N if precision_mode else Vn_N) / 1000.0,
         "shear_basis_str": shear_basis_str if precision_mode else f"최대 공칭전단강도 Vn ({Vn_N/1000.0:.1f} kN)",
@@ -2506,7 +2540,7 @@ def evaluate_horizontal_joint_anchorage(
 def render_horizontal_joint_svg(
     bw, H, cover, main_dia, top_bars, bot_bars,
     st_dia, st_legs, st_spacing, tension_zone,
-    hj_res, top_layers=None, bot_layers=None
+    hj_res, top_layers=None, bot_layers=None, bot_dia=None
 ):
     """수평 이어치기 단면도 + 우측 전단흐름(Q/I) 분포도"""
     svg_w, svg_h = 560, 440
@@ -2526,8 +2560,9 @@ def render_horizontal_joint_svg(
     st_w = max(rect_w - 2 * cov_px, 40.0)
     st_h = max(rect_h - 2 * cov_px, 40.0)
 
+    bot_dia_eff = int(bot_dia) if bot_dia is not None else int(main_dia)
     resolved_top = _resolve_beam_layers(bw, cover, main_dia, st_dia, top_bars, top_layers)
-    resolved_bot = _resolve_beam_layers(bw, cover, main_dia, st_dia, bot_bars, bot_layers)
+    resolved_bot = _resolve_beam_layers(bw, cover, bot_dia_eff, st_dia, bot_bars, bot_layers)
     max_in_row = max([1] + resolved_top + resolved_bot)
     r_px_base = max(min(main_dia * scale * 0.42, 10.0), 4.8)
     r_px = min(r_px_base, max(2.6, (st_w - 14.0) / max(2.55 * max_in_row, 1.0)))
@@ -2587,13 +2622,8 @@ def render_horizontal_joint_svg(
     comp_zone_svg = ""
     if is_prec:
         if comp_face == "TOP":
-            y_na = y0 + c_pos_px
             comp_zone_svg = (
-                f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{rect_w:.1f}" height="{c_pos_px:.1f}" '
-                f'fill="rgba(56, 189, 248, 0.20)" stroke="none"/>'
-                f'<line x1="{x0-8:.1f}" y1="{y_na:.1f}" x2="{x0+rect_w+8:.1f}" y2="{y_na:.1f}" '
-                f'stroke="#38bdf8" stroke-width="1.3" stroke-dasharray="4,3"/>'
-                f'<text x="{x0+rect_w-6:.1f}" y="{y_na-5:.1f}" fill="#7dd3fc" font-size="9.2" font-weight="700" text-anchor="end">상부 압축대 c={c_pos:.0f}mm (+M)</text>'
+                f'<text x="{x0+rect_w-6:.1f}" y="{y0+14:.1f}" fill="#7dd3fc" font-size="9.0" font-weight="700" text-anchor="end">T형보 상부플랜지 (+M, αq=1.00)</text>'
             )
         elif comp_face == "BOTTOM":
             y_na = y0 + rect_h - c_neg_px
@@ -2645,7 +2675,7 @@ def render_horizontal_joint_svg(
             yy = y0 + frac_h * rect_h
             y_from_top_mm = frac_h * H
             y_from_bot_mm = H - y_from_top_mm
-            aq_p = 1.0 if y_from_top_mm >= c_pos else max(0.0, min(1.0, 1.0 - (1.0 - y_from_top_mm / max(c_pos, 1e-6)) ** 2))
+            aq_p = 1.0  # M2-4: T형보 상부 플랜지 전단흐름 100% 전달
             aq_n = 1.0 if y_from_bot_mm >= c_neg else max(0.0, min(1.0, 1.0 - (1.0 - y_from_bot_mm / max(c_neg, 1e-6)) ** 2))
             if comp_face == "TOP":
                 aq_s = aq_p
@@ -2661,7 +2691,7 @@ def render_horizontal_joint_svg(
         )
         qx_j = qx0 + alpha_q * qw
         y_ref_txt = (
-            f"상단 y={y_comp:.0f}mm (+M)" if comp_face == "TOP"
+            "T형보 플랜지 (+M)" if comp_face == "TOP"
             else (f"하단 y={y_comp:.0f}mm (-M)" if comp_face == "BOTTOM" else "포락 max(+M,-M)")
         )
         q_panel_svg.append(
@@ -2739,6 +2769,8 @@ def render() -> None:
         st.session_state.selected_beam_label = "직접 입력"
     if "precision_unlocked" not in st.session_state:
         st.session_state.precision_unlocked = False
+    if "bot_bar" not in st.session_state:
+        st.session_state.bot_bar = st.session_state.get("main_bar", 19)
 
     # 기존 세션의 구 명칭('상부 (단부)'/'하부 (중앙부)') 자동 마이그레이션
     if st.session_state.get("tension_zone") == "상부 (단부)":
@@ -2880,6 +2912,8 @@ def render() -> None:
                     st.session_state.beam_depth = min(max(float(s_dict["depth"]), 200.0), 5000.0)
                     if m_dia in BAR_LIST:
                         st.session_state.main_bar = m_dia
+                    b_dia = int(s_dict.get("bot_dia", m_dia))
+                    st.session_state.bot_bar = b_dia if b_dia in BAR_LIST else st.session_state.main_bar
                     st.session_state.top_bars = min(max(int(s_dict["top_count"]), 1), 120)
                     st.session_state.bot_bars = min(max(int(s_dict["bot_count"]), 1), 120)
                     st.session_state.top_layers = s_dict.get("top_layers", [int(s_dict["top_count"])])
@@ -2894,7 +2928,7 @@ def render() -> None:
                     st.session_state.st_legs = min(max(int(s_dict["st_legs"]), 1), 24)
                     st.session_state.selected_beam_label = f"{b_label} ({s_label})"
                     st.session_state.last_synced_beam_sec = (b_label, s_label)
-                    for _sk in ("bw", "beam_depth", "tension_zone", "main_bar", "top_bars", "bot_bars", "st_dia", "st_legs", "st_spacing"):
+                    for _sk in ("bw", "beam_depth", "tension_zone", "main_bar", "bot_bar", "top_bars", "bot_bars", "st_dia", "st_legs", "st_spacing"):
                         st.session_state[f"hj_{_sk}"] = st.session_state[_sk]
 
                 # 부재 또는 단면 드롭다운 변경 시 자동 동기화 (또는 이전 30가닥 제한/단수 미반영 시 즉시 복구)
@@ -2941,7 +2975,7 @@ def render() -> None:
         # =====================================================
         # 6. 메인 탭 구성 (1단계: 수직 vs 수평 이어치기 기능 전환)
         # =====================================================
-        _BEAM_SYNC_KEYS = ("bw", "beam_depth", "tension_zone", "main_bar", "top_bars", "bot_bars", "st_dia", "st_legs", "st_spacing")
+        _BEAM_SYNC_KEYS = ("bw", "beam_depth", "tension_zone", "main_bar", "bot_bar", "top_bars", "bot_bars", "st_dia", "st_legs", "st_spacing")
         for _sk in _BEAM_SYNC_KEYS:
             if f"hj_{_sk}" not in st.session_state:
                 st.session_state[f"hj_{_sk}"] = st.session_state[_sk]
@@ -2985,7 +3019,11 @@ def render() -> None:
                         beam_depth = st.number_input("보 춤 H (mm)", min_value=200.0, max_value=5000.0, step=10.0, key="beam_depth", on_change=_sync_vj_to_hj, args=("beam_depth",))
                         tension_zone = st.selectbox("인장부 위치 (검토 기준)", ["상부 인장 (부모멘트 -M)", "하부 인장 (정모멘트 +M)"], key="tension_zone", on_change=_sync_vj_to_hj, args=("tension_zone",))
                     with ic2:
-                        main_bar = st.selectbox("주근 직경 (mm)", BAR_LIST, key="main_bar", on_change=_sync_vj_to_hj, args=("main_bar",))
+                        ic2_a, ic2_b = st.columns(2)
+                        with ic2_a:
+                            main_bar = st.selectbox("상부 직경 (mm)", BAR_LIST, key="main_bar", on_change=_sync_vj_to_hj, args=("main_bar",))
+                        with ic2_b:
+                            bot_bar = st.selectbox("하부 직경 (mm)", BAR_LIST, key="bot_bar", on_change=_sync_vj_to_hj, args=("bot_bar",))
                         top_bars = st.number_input("상부 주근수 (TOP)", min_value=1, max_value=120, step=1, key="top_bars", on_change=_sync_vj_to_hj, args=("top_bars",))
                         bot_bars = st.number_input("하부 주근수 (BOT)", min_value=1, max_value=120, step=1, key="bot_bars", on_change=_sync_vj_to_hj, args=("bot_bars",))
                     with ic3:
@@ -3010,6 +3048,11 @@ def render() -> None:
                         ],
                         key="vj_calc_method_radio",
                     )
+
+                    if float(fy) > 500.0 or float(stirrup_fy) > 500.0:
+                        st.warning("⚠️ **KDS 14 20 22 강도 상한 적용:** 수직 이어치기 전단철근 및 전단마찰 설계항복강도는 최대 **500 MPa**로 제한적용")
+                    if float(fck) > 70.56:
+                        st.warning("⚠️ **KDS 14 20 22 4.1.2(1) 상한 적용:** 전단강도(Vc, Vs,max) 산정 시 √fck는 최대 **8.4 MPa**로 제한적용")
 
                     is_vj_pos_mode = ("위치 기반" in calc_method) or ("2차 본사" in calc_method)
                     is_vj_vu_mode = ("실데이터" in calc_method) or ("구조계산서 기반" in calc_method)
@@ -3036,10 +3079,10 @@ def render() -> None:
                             help="0(단부면) ~ Ln/2(보 중앙) 범위에서 수직 이어치기 위치를 조절하면 아래 보 종단면과 전단력 분포도(SFD)가 실시간 연동됩니다.",
                         )
                         span_ratio = joint_x / max(clear_span, 1.0)
-                        red_disp = max(0.0, min(1.0, 1.0 - 2.0 * span_ratio))
+                        red_disp = max(0.20, min(1.0, 1.0 - 2.0 * span_ratio))
                         st.caption(
                             f"📏 현재 경간비 **x / Ln = {span_ratio:.3f}** (`{span_ratio*100:.1f}%`) · "
-                            f"전단력 감소계수 **(1 - 2x/Ln) = {red_disp:.3f}** (`{red_disp*100:.1f}%`)"
+                            f"전단력 감소계수 **max(0.20, 1 - 2x/Ln) = {red_disp:.3f}** (`{red_disp*100:.1f}%`)"
                         )
                         # M2-5: 기둥면 1D 이내 (x < H) 배치 시 부적합 경고 표시
                         if joint_x < beam_depth:
@@ -3061,7 +3104,9 @@ def render() -> None:
                     actual_vu=actual_vu,
                     top_layers=st.session_state.get("top_layers"),
                     bot_layers=st.session_state.get("bot_layers"),
+                    bot_dia=bot_bar,
                 )
+                active_bar = res["active_dia"]
 
                 with col_vis:
                     cur_svg_mode = st.session_state.get("vj_svg_view_mode", "원설계 배근 (미배근)")
@@ -3070,7 +3115,7 @@ def render() -> None:
                     elif cur_svg_mode == "보강근 반영 (배근 후)":
                         vis_pill_html = (
                             f'<span class="dw-pill-blue" style="background:#dcfce7; color:#15803d; border-color:#86efac;">'
-                            f'보강근 반영 (+{res["add_ea"]}-D{main_bar})</span>'
+                            f'보강근 반영 (+{res["add_ea"]}-D{active_bar})</span>'
                         )
                     else:
                         vis_pill_html = (
@@ -3103,6 +3148,7 @@ def render() -> None:
                         top_layers=st.session_state.get("top_layers"),
                         bot_layers=st.session_state.get("bot_layers"),
                         can_fit_layer1=res["after_spacing_ok"],
+                        bot_dia=bot_bar,
                     )
                     st.markdown(svg_html, unsafe_allow_html=True)
                     spacing_cap_tail = (
@@ -3115,7 +3161,7 @@ def render() -> None:
                     elif not show_add_in_svg:
                         add_legend_txt = (
                             f"⚪ 원설계(미배근) 표시 중 — 상단에서 '보강근 반영(배근 후)' 선택 시 "
-                            f"+{res['add_ea']}-D{main_bar} 표시"
+                            f"+{res['add_ea']}-D{active_bar} 표시"
                         )
                     else:
                         add_legend_txt = f"🟢 초록색: 전단마찰 추가 보강근 {res['add_ea']}EA {res['add_placement_desc']}"
@@ -3124,7 +3170,7 @@ def render() -> None:
                     if split_idx != -1:
                         spacing_cap_line = f"{spacing_cap_line[:split_idx]}  \n{spacing_cap_line[split_idx + 1:]}"
                     st.caption(
-                        f"🔴 빨간색: 인장측 주근({res['tension_bars']}-D{main_bar}) | "
+                        f"🔴 빨간색: 인장측 주근({res['tension_bars']}-D{active_bar}) | "
                         f"🔵 파란색: 압축측 주근  \n"
                         f"{add_legend_txt}  \n"
                         f"📏 {spacing_cap_line} · {spacing_cap_tail}"
@@ -3145,7 +3191,7 @@ def render() -> None:
                         clear_span=clear_span, joint_x=joint_x,
                         phiVn=res["phiVn"], Vu=res["Vu"], Vu_cap=res["Vu_cap"],
                         x_safe=res["x_safe"], reduction_factor=res["reduction_factor"],
-                        sf_ok=res["sf_ok"], add_ea=res["add_ea"], main_dia=main_bar,
+                        sf_ok=res["sf_ok"], add_ea=res["add_ea"], main_dia=active_bar,
                         tension_zone=tension_zone, bw=bw, H=beam_depth,
                     )
                     st.markdown(elev_svg_html, unsafe_allow_html=True)
@@ -3210,7 +3256,7 @@ def render() -> None:
 
                 diff_area = res["Ast"] - res["Avf"]
                 sf_foot_col = "#16a34a" if res["sf_ok"] else "#dc2626"
-                sf_val_str = "보강 불필요" if res["sf_ok"] else f"+{res['add_ea']} EA (D{main_bar})"
+                sf_val_str = "보강 불필요" if res["sf_ok"] else f"+{res['add_ea']} EA (D{active_bar})"
                 sf_delta_str = "전단마찰 안전 (OK)" if res["sf_ok"] else f"부족 철근량 {res['add_area']:.0f} mm²"
 
                 k1, k2, k3, k4 = st.columns(4)
@@ -3266,7 +3312,7 @@ def render() -> None:
                         f'<div>'
                         f'<div style="font-size:0.78rem; font-weight:800; color:#1e40af; letter-spacing:0.02em;">검토결과</div>'
                         f'<div style="font-size:0.95rem; font-weight:800; color:#1e3a8a; margin-top:4px;">'
-                        f'현재 인장측 주근({res["tension_bars"]}-D{main_bar}, Ast={res["Ast"]:.0f} mm²)만으로 요구 전단마찰 철근량(Avf={res["Avf"]:.0f} mm²)을 만족하여 추가 보강근이 필요하지 않습니다.'
+                        f'현재 인장측 주근({res["tension_bars"]}-D{active_bar}, Ast={res["Ast"]:.0f} mm²)만으로 요구 전단마찰 철근량(Avf={res["Avf"]:.0f} mm²)을 만족하여 추가 보강근이 필요하지 않습니다.'
                         f'</div></div>'
                         f'<div class="dw-decision-pill-ok">보강 불필요 (OK)</div>'
                         f'</div>',
@@ -3279,9 +3325,9 @@ def render() -> None:
                         f'<div style="font-size:0.78rem; font-weight:800; color:#991b1b; letter-spacing:0.02em;">검토결과</div>'
                         f'<div style="font-size:0.95rem; font-weight:800; color:#b91c1c; margin-top:4px;">'
                         f'요구 전단마찰 철근량(Avf={res["Avf"]:.0f} mm²) 대비 보유 주근량(Ast={res["Ast"]:.0f} mm²)이 {res["add_area"]:.0f} mm² 부족합니다. '
-                        f'이어치기면에 D{main_bar} 철근 최소 {res["add_ea"]}EA를 추가 배근하거나 구조 담당에게 문의하세요.'
+                        f'이어치기면에 D{active_bar} 철근 최소 {res["add_ea"]}EA를 추가 배근하거나 구조 담당에게 문의하세요.'
                         f'</div></div>'
-                        f'<div class="dw-decision-pill-ng">+{res["add_ea"]}-D{main_bar} 보강 필요</div>'
+                        f'<div class="dw-decision-pill-ng">+{res["add_ea"]}-D{active_bar} 보강 필요</div>'
                         f'</div>',
                         unsafe_allow_html=True,
                     )
@@ -3311,24 +3357,25 @@ def render() -> None:
                 with rc2:
                     sf_card_ok = res["sf_ok"] and res["sf_max_ok"]
                     sf_badge_cls = "badge-ok" if sf_card_ok else "badge-ng"
-                    sf_badge_txt = "OK (안전)" if sf_card_ok else ("상한강도 초과" if not res["sf_max_ok"] else f"+{res['add_ea']}-D{main_bar} 보강")
+                    sf_badge_txt = "OK (안전)" if sf_card_ok else ("상한강도 초과" if not res["sf_max_ok"] else f"+{res['add_ea']}-D{active_bar} 보강")
                     sf_max_txt = "만족 (OK)" if res["sf_max_ok"] else "초과 (NG — 단면 검토 필요)"
-                    x_safe_txt = (
-                        f"x_safe = 0 mm (전 구간 무보강 가능, 보유 내력 Vcap={res['Vu_cap']:.1f} kN ≥ ΦVn)"
-                        if res["x_safe"] <= 1e-6
-                        else f"단부로부터 x ≥ <b>{res['x_safe']:.0f} mm</b> ({res['x_safe']/1000:.2f} m, Ln={clear_span:.0f}mm 기준, Vcap={res['Vu_cap']:.1f} kN)"
-                    )
+                    if res["x_safe"] <= 1e-6:
+                        x_safe_txt = f"x_safe = 0 mm (전 구간 무보강 가능, 보유 내력 Vcap={res['Vu_cap']:.1f} kN ≥ ΦVn)"
+                    elif res["x_safe"] >= clear_span / 2.0 - 1e-6:
+                        x_safe_txt = f"전 구간 보강 필요 (보유 내력 Vcap={res['Vu_cap']:.1f} kN < 하한 0.20·ΦVn={0.20*res['phiVn']:.1f} kN)"
+                    else:
+                        x_safe_txt = f"단부로부터 x ≥ <b>{res['x_safe']:.0f} mm</b> ({res['x_safe']/1000:.2f} m, Ln={clear_span:.0f}mm 기준, Vcap={res['Vu_cap']:.1f} kN)"
                     add_req_li_txt = (
                         f"추가 보강 불필요 (여유 {diff_area:+.0f} mm²)"
                         if res["sf_ok"]
-                        else f"<b>+{res['add_ea']}-D{main_bar}</b> (부족 {res['add_area']:.0f} mm²)"
+                        else f"<b>+{res['add_ea']}-D{active_bar}</b> (부족 {res['add_area']:.0f} mm²)"
                     )
                     st.markdown(
                         f'<div class="status-card">'
                         f'<h4><span><span class="dw-accent-bar" style="height:15px; margin-right:8px; vertical-align:middle;"></span>수직이어치기 전단마찰 및 무보강 위치 검토</span><span class="{sf_badge_cls}">{sf_badge_txt}</span></h4>'
                         f'<ul>'
                         f'<li><b>적용 전단력 (Vu):</b> <b>{res["Vu"]:.1f} kN</b> (감소계수 {res["reduction_factor"]:.2f}) | <b>마찰계수 μ = {mu}</b></li>'
-                        f'<li><b>요구 vs 보유 철근량:</b> 요구 Avf = <b>{res["Avf"]:.0f} mm²</b> vs 보유 Ast = <b>{res["Ast"]:.0f} mm²</b> ({res["tension_bars"]}-D{main_bar}, D/C {res["dc_sf"]:.2f})</li>'
+                        f'<li><b>요구 vs 보유 철근량:</b> 요구 Avf = <b>{res["Avf"]:.0f} mm²</b> vs 보유 Ast = <b>{res["Ast"]:.0f} mm²</b> ({res["tension_bars"]}-D{active_bar}, D/C {res["dc_sf"]:.2f})</li>'
                         f'<li><b>전단마찰 상한강도 검토 (Vu ≤ ΦVn,sf,max):</b> {res["Vu"]:.1f} kN ≤ {res["Vn_sf_max"]:.1f} kN (<b>{sf_max_txt}</b>)</li>'
                         f'<li><b>무보강 가능 최소 거리 (x_safe):</b> {x_safe_txt}</li>'
                         f'<li><b>추가 보강 소요량:</b> {add_req_li_txt}</li>'
@@ -3342,17 +3389,23 @@ def render() -> None:
                     half_L = max(clear_span / 2.0, 1000.0)
                     x_safe = res["x_safe"]
 
-                    st.info(
-                        f"💡 **수직이어치기 위치 가이드:** 단부로부터 **$x \\ge {x_safe:.0f}\\text{{ mm}}$ ({x_safe/1000:.2f} m)** 이상 떨어진 지점에서 "
-                        f"수직이어치기 시공시 추가 보강근 없이 기존 주근({res['tension_bars']}-D{main_bar})만으로 전단마찰 안전성 확보가능"
-                    )
+                    if x_safe >= half_L - 1e-6:
+                        st.warning(
+                            f"⚠️ **수직이어치기 위치 가이드:** 전단 선형감소 하한(0.20·ΦVn = {0.20*res['phiVn']:.1f} kN) 대비 "
+                            f"보유 주근 내력(Vcap = {res['Vu_cap']:.1f} kN)이 부족하여 **전 구간 추가 보강근이 필요**합니다."
+                        )
+                    else:
+                        st.info(
+                            f"💡 **수직이어치기 위치 가이드:** 단부로부터 **$x \\ge {x_safe:.0f}\\text{{ mm}}$ ({x_safe/1000:.2f} m)** 이상 떨어진 지점에서 "
+                            f"수직이어치기 시공시 추가 보강근 없이 기존 주근({res['tension_bars']}-D{active_bar})만으로 전단마찰 안전성 확보가능"
+                        )
                     for ratio in [0.0, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5]:
                         x_pos = clear_span * ratio
-                        red = max(0.0, (half_L - x_pos) / half_L)
+                        red = max(0.20, (half_L - x_pos) / half_L)
                         vu_x = res["phiVn"] * red
-                        avf_x = vu_x * 1000.0 / (0.75 * fy * mu)
+                        avf_x = vu_x * 1000.0 / (0.75 * res["fy_eff"] * mu)
                         need_x = max(0.0, avf_x - res["Ast"])
-                        ea_x = math.ceil(need_x / res["As_unit"]) if need_x > 0 else 0
+                        ea_x = math.ceil(need_x / res["As_active_unit"]) if need_x > 0 else 0
                         sim_rows.append({
                             "단부 거리 x (mm)": int(x_pos),
                             "경간비 (x/Ln)": f"{ratio:.2f}",
@@ -3361,7 +3414,7 @@ def render() -> None:
                             "요구철근량 Avf [mm²]": round(avf_x, 0),
                             "보유철근량 Ast [mm²]": round(res["Ast"], 0),
                             "추가 보강근 (EA)": ea_x,
-                            "판정": "✅ 무보강 OK" if ea_x == 0 else f"🚨 +{ea_x}-D{main_bar} 보강",
+                            "판정": "✅ 무보강 OK" if ea_x == 0 else f"🚨 +{ea_x}-D{active_bar} 보강",
                         })
                     sim_df = pd.DataFrame(sim_rows)
                     st.dataframe(sim_df, use_container_width=True, hide_index=True)
@@ -3437,7 +3490,7 @@ def render() -> None:
                                 bot_layers=s_info.get("bot_layers"),
                                 bot_dia=s_info.get("bot_dia")
                             )
-                            status_str = "✅ 안전 (OK)" if r_b["sf_ok"] else f"🚨 보강 (+{r_b['add_ea']}-D{m_dia})"
+                            status_str = "✅ 안전 (OK)" if r_b["sf_ok"] else f"🚨 보강 (+{r_b['add_ea']}-D{r_b['active_dia']})"
                             if filter_status == "🚨 보강 필요(NG)만 보기" and r_b["sf_ok"]:
                                 continue
                             if filter_status == "✅ 안전(OK)만 보기" and not r_b["sf_ok"]:
@@ -3449,7 +3502,7 @@ def render() -> None:
                                 "전체 부재명(층+부호)": b_name,
                                 "단면 위치": s_name,
                                 "단면 (bw×H)": f"{s_info['bw']:.0f}×{s_info['depth']:.0f}",
-                                "주근 직경": f"D{m_dia}",
+                                "주근 직경": f"D{m_dia}" if m_dia == r_b["bot_dia"] else f"상D{m_dia}/하D{r_b['bot_dia']}",
                                 "상부근(TOP)": s_info["top_count"],
                                 "하부근(BOT)": s_info["bot_count"],
                                 "스터럽": f"{s_info['st_legs']}-D{s_info['st_dia']}@{s_info['st_spacing']:.0f}",
@@ -3513,12 +3566,14 @@ def render() -> None:
                     unsafe_allow_html=True,
                 )
                 cmp_sym = r"\ge" if res["sf_ok"] else "<"
-                judge_md_str = "✅ 안전 (보강 불필요)" if res["sf_ok"] else f"🚨 보강 필요 (D{main_bar} 철근 {res['add_ea']}EA 추가 배근)"
-                judge_html_str = "안전 (무보강 OK)" if res["sf_ok"] else f"보강 필요 (+{res['add_ea']}-D{main_bar})"
+                judge_md_str = "✅ 안전 (보강 불필요)" if res["sf_ok"] else f"🚨 보강 필요 (D{active_bar} 철근 {res['add_ea']}EA 추가 배근)"
+                judge_html_str = "안전 (무보강 OK)" if res["sf_ok"] else f"보강 필요 (+{res['add_ea']}-D{active_bar})"
                 sf_max_html_str = "OK" if res["sf_max_ok"] else "NG (상한 초과)"
                 method_short = calc_method.split("(")[0].strip()
+                vj_fck_note = " ($\\sqrt{f_{ck}}$ 상한 8.4 MPa 적용)" if fck > 70.56 else ""
+                vj_fy_note = f" (KDS 상한 $f_y={res['fy_eff']:.0f}$, $f_{{yt}}={res['fyt_eff']:.0f}$ MPa 적용)" if (fy > 500 or stirrup_fy > 500) else ""
                 pos_detail_md = (
-                    f"\n- **이어치기 위치 조건 (2차 본사 검토):** 순경간 $L_n = {clear_span:.0f}\\text{{ mm}}$, 단부 거리 $x = {joint_x:.0f}\\text{{ mm}}$ (`x/Ln = {joint_x/max(clear_span,1):.3f}`), 감소계수 $\\mathbf{{{res['reduction_factor']:.3f}}}$"
+                    f"\n- **이어치기 위치 조건 (2차 본사 검토):** 순경간 $L_n = {clear_span:.0f}\\text{{ mm}}$, 단부 거리 $x = {joint_x:.0f}\\text{{ mm}}$ (`x/Ln = {joint_x/max(clear_span,1):.3f}`), 감소계수 $\\mathbf{{{res['reduction_factor']:.3f}}}$ (하한 0.20 적용)"
                     if is_vj_pos_mode
                     else ""
                 )
@@ -3536,15 +3591,15 @@ def render() -> None:
         | 구분 | 항목 | 적용값 | 비고 |
         |:---:|:---|:---:|:---|
         | **단면 치수** | 보 폭 ($b_w$) × 보 춤 ($H$) | **{bw:.0f} × {beam_depth:.0f} mm** | 유효춤 $d = {res['d']:.1f}\\text{{ mm}}$ (피복 {cover:.0f} mm) |
-        | **재료 강도** | 콘크리트 ($f_{{ck}}$) / 주근 ($f_y$) / 스터럽 ($f_{{yt}}$) | **{fck} / {fy} / {stirrup_fy} MPa** | 전단강도 감소계수 $\\phi = 0.75$ |
-        | **주근 배근** | 상부근 (TOP) / 하부근 (BOT) | **{top_bars}-D{main_bar} / {bot_bars}-D{main_bar}** | 단면적 1본당 $A_b = {res['As_unit']:.2f}\\text{{ mm}}^2$ |
+        | **재료 강도** | 콘크리트 ($f_{{ck}}$) / 주근 ($f_y$) / 스터럽 ($f_{{yt}}$) | **{fck} / {fy} / {stirrup_fy} MPa** | 전단강도 감소계수 $\\phi = 0.75${vj_fy_note} |
+        | **주근 배근** | 상부근 (TOP) / 하부근 (BOT) | **{top_bars}-D{main_bar} / {bot_bars}-D{bot_bar}** | 인장측 1본당 $A_b = {res['As_active_unit']:.2f}\\text{{ mm}}^2$ |
         | **전단철근** | 스터럽 배근 (Stirrup) | **{stirrup_legs}-D{stirrup_bar} @ {stirrup_spacing:.0f}** | $A_{{sv}} = {res['Asv']:.2f}\\text{{ mm}}^2$ |
 
         ---
 
         #### 2. 전단강도 검토 (KDS 14 20 22)
-        - **콘크리트 전단강도 ($V_c$):** $\\frac{{1}}{{6}}\\sqrt{{f_{{ck}}}} b_w d = \\frac{{1}}{{6}}\\sqrt{{{fck}}} \\times {bw:.0f} \\times {res['d']:.1f} \\div 1000 = \\mathbf{{{res['Vc']:.1f}\\text{{ kN}}}}$
-        - **전단철근 전단강도 ($V_s$):** $\\frac{{A_{{sv}} f_{{yt}} d}}{{s}} = \\frac{{{res['Asv']:.1f} \\times {stirrup_fy} \\times {res['d']:.1f}}}{{{stirrup_spacing:.0f}}} \\div 1000 = \\mathbf{{{res['Vs']:.1f}\\text{{ kN}}}}$
+        - **콘크리트 전단강도 ($V_c$):** $\\frac{{1}}{{6}}\\sqrt{{f_{{ck}}}} b_w d = \\frac{{1}}{{6}}\\sqrt{{{res['fck_v']:g}}} \\times {bw:.0f} \\times {res['d']:.1f} \\div 1000 = \\mathbf{{{res['Vc']:.1f}\\text{{ kN}}}}${vj_fck_note}
+        - **전단철근 전단강도 ($V_s$):** $\\frac{{A_{{sv}} f_{{yt}} d}}{{s}} = \\frac{{{res['Asv']:.1f} \\times {res['fyt_eff']:.0f} \\times {res['d']:.1f}}}{{{stirrup_spacing:.0f}}} \\div 1000 = \\mathbf{{{res['Vs']:.1f}\\text{{ kN}}}}$
         - **설계 전단강도 ($\\phi V_n$):** $0.75 \\times ({res['Vc']:.1f} + {min(res['Vs'], res['Vs_max']):.1f}) = \\mathbf{{{res['phiVn']:.1f}\\text{{ kN}}}}$
         - **스터럽 상세 검토:** $A_{{sv}} = {res['Asv']:.1f}\\text{{ mm}}^2$ vs $A_{{v,\\min}} = {res['Av_min']:.1f}\\text{{ mm}}^2$, 간격 $s = {stirrup_spacing:.0f}\\text{{ mm}}$ vs $s_{{\\max}} = {res['s_max']:.0f}\\text{{ mm}}$
 
@@ -3555,8 +3610,8 @@ def render() -> None:
         - **이어치기면 마찰계수 ($\\mu$):** $\\mathbf{{{mu}}}$ *({surface_cond})*
         - **전단마찰 상한강도 검토:** $V_u ({res['Vu']:.1f}\\text{{ kN}}) \\le \\phi V_{{n,\\text{{sf,max}}}} ({res['Vn_sf_max']:.1f}\\text{{ kN}})$ → **{sf_max_html_str}**
         - **요구 전단마찰 철근량 ($A_{{vf}}$):**
-          $$A_{{vf}} = \\frac{{V_u}}{{\\phi f_y \\mu}} \\times 1000 = \\frac{{{res['Vu']:.1f}}}{{0.75 \\times {fy} \\times {mu}}} \\times 1000 = \\mathbf{{{res['Avf']:.1f}\\text{{ mm}}^2}}$$
-        - **보유 인장철근량 ($A_{{st}}$):** {res['tension_bars']} EA × {res['As_unit']:.2f} mm² = $\\mathbf{{{res['Ast']:.1f}\\text{{ mm}}^2}}$ *(전단마찰 내력 $V_{{\\text{{cap}}}} = {res['Vu_cap']:.1f}\\text{{ kN}}$, 무보강 최소 거리 $x_{{\\text{{safe}}}} = {res['x_safe']:.0f}\\text{{ mm}}$)*
+          $$A_{{vf}} = \\frac{{V_u}}{{\\phi f_y \\mu}} \\times 1000 = \\frac{{{res['Vu']:.1f}}}{{0.75 \\times {res['fy_eff']:.0f} \\times {mu}}} \\times 1000 = \\mathbf{{{res['Avf']:.1f}\\text{{ mm}}^2}}$$
+        - **보유 인장철근량 ($A_{{st}}$):** {res['tension_bars']} EA × {res['As_active_unit']:.2f} mm² = $\\mathbf{{{res['Ast']:.1f}\\text{{ mm}}^2}}$ *(전단마찰 내력 $V_{{\\text{{cap}}}} = {res['Vu_cap']:.1f}\\text{{ kN}}$, 무보강 최소 거리 $x_{{\\text{{safe}}}} = {res['x_safe']:.0f}\\text{{ mm}}$)*
         - **검토 결과:** $A_{{st}} ({res['Ast']:.1f}\\text{{ mm}}^2) {cmp_sym} A_{{vf}} ({res['Avf']:.1f}\\text{{ mm}}^2)$ → **{judge_md_str}**
         """
                 st.markdown(report_md)
@@ -3641,7 +3696,11 @@ def render() -> None:
                         hj_H = st.number_input("보 춤 H (mm)", min_value=200.0, max_value=5000.0, step=10.0, key="hj_beam_depth", on_change=_sync_hj_to_vj, args=("beam_depth",))
                         hj_tension_zone = st.selectbox("인장부 위치 (검토 기준)", ["상부 인장 (부모멘트 -M)", "하부 인장 (정모멘트 +M)"], key="hj_tension_zone", on_change=_sync_hj_to_vj, args=("tension_zone",))
                     with hic2:
-                        hj_main_dia = st.selectbox("주근 직경 (mm)", BAR_LIST, key="hj_main_bar", on_change=_sync_hj_to_vj, args=("main_bar",))
+                        hic2_a, hic2_b = st.columns(2)
+                        with hic2_a:
+                            hj_main_dia = st.selectbox("상부 직경 (mm)", BAR_LIST, key="hj_main_bar", on_change=_sync_hj_to_vj, args=("main_bar",))
+                        with hic2_b:
+                            hj_bot_dia = st.selectbox("하부 직경 (mm)", BAR_LIST, key="hj_bot_bar", on_change=_sync_hj_to_vj, args=("bot_bar",))
                         hj_top_bars = st.number_input("상부 주근수 (TOP)", min_value=1, max_value=120, step=1, key="hj_top_bars", on_change=_sync_hj_to_vj, args=("top_bars",))
                         hj_bot_bars = st.number_input("하부 주근수 (BOT)", min_value=1, max_value=120, step=1, key="hj_bot_bars", on_change=_sync_hj_to_vj, args=("bot_bars",))
                     with hic3:
@@ -3675,6 +3734,10 @@ def render() -> None:
                     if float(fy) > 500.0 or float(stirrup_fy) > 500.0:
                         st.warning(
                             "⚠️ **KDS 14 20 강도 상한 적용:** 수평 이어치기 검토에서 전단철근 및 전단마찰 보강근 설계강도 최대 **500 MPa**로 제한적용"
+                        )
+                    if float(fck) > 70.56:
+                        st.warning(
+                            "⚠️ **KDS 14 20 22 4.1.2(1) 상한 적용:** 전단강도(Vc, Vs,max) 산정 시 √fck는 최대 **8.4 MPa**로 제한적용"
                         )
 
                     hj_p_perm = 0.0
@@ -3798,6 +3861,7 @@ def render() -> None:
                         use_actual_vu=hj_use_actual_vu,
                         actual_vu_kN=hj_actual_vu_val,
                         moment_mode=hj_moment_mode,
+                        bot_dia=hj_bot_dia,
                     )
 
                     with hj_col_vis:
@@ -3816,6 +3880,7 @@ def render() -> None:
                             tension_zone=hj_tension_zone, hj_res=hj_res,
                             top_layers=st.session_state.get("top_layers"),
                             bot_layers=st.session_state.get("bot_layers"),
+                            bot_dia=hj_bot_dia,
                         )
                         st.markdown(hj_svg_html, unsafe_allow_html=True)
                         if is_hj_precision_selected:
@@ -3825,11 +3890,16 @@ def render() -> None:
                                 )
                                 st.caption(
                                     f"🔷 **{hj_res['moment_mode_label']}** | "
-                                    f"c(+M)={hj_res['c_pos']:.0f}mm / c(-M)={hj_res['c_neg']:.0f}mm | "
+                                    f"T형보(+M) αq=1.00 / c(-M)={hj_res['c_neg']:.0f}mm | "
                                     f"**{zone_txt}** → **αq = {hj_res['alpha_q']:.3f}**"
                                 )
+                            elif hj_res["comp_face"] == "TOP":
+                                st.caption(
+                                    f"🔷 **정모멘트 +M (T형보 슬래브 플랜지 거동)** | "
+                                    f"슬래브 하단 분리타설 시 압축력 전량 전달 → **저감 불가 (αq = 1.000)**"
+                                )
                             else:
-                                comp_lbl = "상부 압축대 (+M)" if hj_res["comp_face"] == "TOP" else "하부 압축대 (-M)"
+                                comp_lbl = "하부 압축대 (-M)"
                                 zone_txt = f"{comp_lbl} 내부 (포물선 저감 적용)" if hj_res["in_comp_zone"] else "인장 균열구간 (저감 불가 αq=1.00)"
                                 st.caption(
                                     f"🔷 **{comp_lbl} 중립축 c = {hj_res['c_depth']:.1f} mm** (k={hj_res['k_cr']:.3f}, y_comp={hj_res['y_comp']:.0f} mm) | "
@@ -3851,8 +3921,15 @@ def render() -> None:
                     )
 
                     hj_status_col = "#16a34a" if hj_res["hj_ok"] else "#dc2626"
-                    hj_judge_label = "보강 불필요 (OK)" if hj_res["hj_ok"] else f"+{hj_res['Avf_req']:.0f} mm²/m"
-                    hj_judge_sub = "기존 스터럽으로 수평전단 안전" if hj_res["hj_ok"] else f"추가 보강 필요 (D/C {hj_res['dc_hj']:.2f})"
+                    if not hj_res["hj_max_ok"]:
+                        hj_judge_label = "압괴상한 초과 (NG)"
+                        hj_judge_sub = f"Vnh,1m({hj_res['Vnh_1m_kN']:.0f}) > Vnh,max({hj_res['Vnh_max_1m_kN']:.0f} kN/m)"
+                    elif hj_res["hj_ok"]:
+                        hj_judge_label = "보강 불필요 (OK)"
+                        hj_judge_sub = "기존 스터럽으로 수평전단 안전"
+                    else:
+                        hj_judge_label = f"+{hj_res['Avf_req']:.0f} mm²/m"
+                        hj_judge_sub = f"추가 보강 필요 (D/C {hj_res['dc_hj']:.2f})"
 
                     hk1, hk2, hk3, hk4 = st.columns(4)
                     with hk1:
@@ -3872,11 +3949,12 @@ def render() -> None:
                             unsafe_allow_html=True,
                         )
                     with hk3:
+                        hk3_eq_note = f"환산 {hj_res['Asv_1m_eq']:.0f} · " if abs(hj_res["fyt_eff"] - hj_res["fy_vf_eff"]) > 1e-6 else ""
                         st.markdown(
                             f'<div class="dw-kpi-card"><div class="dw-kpi-top">'
                             f'<div class="dw-kpi-label">기존 스터럽 보유 vs 총 필요량</div>'
-                            f'<div class="dw-kpi-val">{hj_res["Asv_1m"]:.0f} <span style="font-size:1.05rem; font-weight:700; color:#94a3b8;">/ {hj_res["Avf_total"]:.0f} mm²/m</span></div>'
-                            f'</div><div class="dw-kpi-foot" style="color:{hj_status_col};"><span>영구압축 감소 Avf,P = {hj_res["Avf_P"]:.0f} mm²/m</span></div></div>',
+                            f'<div class="dw-kpi-val">{hj_res["Asv_1m_eq"]:.0f} <span style="font-size:1.05rem; font-weight:700; color:#94a3b8;">/ {hj_res["Avf_total"]:.0f} mm²/m</span></div>'
+                            f'</div><div class="dw-kpi-foot" style="color:{hj_status_col};"><span>{hk3_eq_note}영구압축 감소 Avf,P = {hj_res["Avf_P"]:.0f} mm²/m</span></div></div>',
                             unsafe_allow_html=True,
                         )
                     with hk4:
@@ -3918,15 +3996,25 @@ def render() -> None:
                             unsafe_allow_html=True,
                         )
                     else:
+                        if not hj_res["hj_max_ok"]:
+                            hj_ng_msg = (
+                                f'1m당 작용 수평전단력(Vnh,1m={hj_res["Vnh_1m_kN"]:.1f} kN/m)이 KDS 14 20 22 콘크리트 압괴 상한강도'
+                                f'(Vnh,max={hj_res["Vnh_max_1m_kN"]:.1f} kN/m)를 초과합니다. 단면 확대, 콘크리트 강도 상향 또는 전단력 저감 검토가 필요합니다.'
+                                + (f' (추가 보강 소요량: +{hj_res["Avf_req"]:.0f} mm²/m)' if hj_res["Avf_req"] > 1e-6 else '')
+                            )
+                            hj_ng_pill = "압괴상한 초과 (NG)"
+                        else:
+                            hj_ng_msg = (
+                                f'기존 스터럽 환산보유량({hj_res["Asv_1m_eq"]:.0f} mm²/m) 대비 1m당 <b>{hj_res["Avf_req"]:.0f} mm²/m</b>가 부족합니다. '
+                                f'아래 가이드에 따라 스터럽 간격을 축소하거나 추가 다우얼바를 수평 이어치기면에 수직 정착하세요.'
+                            )
+                            hj_ng_pill = f'+{hj_res["Avf_req"]:.0f} mm²/m 보강 필요'
                         st.markdown(
                             f'<div class="dw-conclusion-ng">'
                             f'<div>'
                             f'<div style="font-size:0.78rem; font-weight:800; color:#991b1b; letter-spacing:0.02em;">검토결과</div>'
-                            f'<div style="font-size:0.95rem; font-weight:800; color:#b91c1c; margin-top:4px;">'
-                            f'기존 스터럽 보유량({hj_res["Asv_1m"]:.0f} mm²/m) 대비 1m당 <b>{hj_res["Avf_req"]:.0f} mm²/m</b>가 부족합니다. '
-                            f'아래 가이드에 따라 스터럽 간격을 축소하거나 추가 다우얼바를 수평 이어치기면에 수직 정착하세요.'
-                            f'</div></div>'
-                            f'<div class="dw-decision-pill-ng">+{hj_res["Avf_req"]:.0f} mm²/m 보강 필요</div>'
+                            f'<div style="font-size:0.95rem; font-weight:800; color:#b91c1c; margin-top:4px;">{hj_ng_msg}</div></div>'
+                            f'<div class="dw-decision-pill-ng">{hj_ng_pill}</div>'
                             f'</div>',
                             unsafe_allow_html=True,
                         )
@@ -3946,7 +4034,7 @@ def render() -> None:
                             else ""
                         )
                         cur_anch_dia = int(st.session_state.get("hj_anch_bar_dia", 13))
-                        dowel_trs = ""
+                        dowel_trs = "" if hj_res["dowel_options"] else '<tr><td colspan="6" style="padding:10px; text-align:center; color:#b91c1c; font-weight:700;">철근 추가 소요 없음 — 콘크리트 압괴 상한 초과(단면 확대 또는 강도 상향 필요)</td></tr>'
                         for opt in hj_res["dowel_options"]:
                             is_sel_row = (opt["보강근 규격"] == f"D{cur_anch_dia}")
                             row_bg = "background:#eff6ff;" if is_sel_row else ""
@@ -4070,7 +4158,7 @@ def render() -> None:
                         anch_basis_lbl = f"추가 다웰근 D{hj_anch_dia} 기준 (소요 {anch_Avf_req:.0f} / 시공 {anch_Avf_prov:.0f} mm²/m, {anch_n_prov}EA/m · @{anch_s_prov:.0f})"
                     else:
                         anch_Avf_req = max(0.0, hj_res["Avf_total"] - hj_res["Avf_P"])
-                        anch_Avf_prov = max(hj_res["Asv_1m"], 1.0)
+                        anch_Avf_prov = max(hj_res["Asv_1m_eq"], 1.0)
                         anch_s_prov = float(hj_st_spacing)
                         anch_n_prov = max(int(round(hj_st_legs * (1000.0 / max(hj_st_spacing, 1.0)))), 1)
                         anch_basis_lbl = f"기존 스터럽 기준 (소요 {anch_Avf_req:.0f} / 보유 {anch_Avf_prov:.0f} mm²/m, @{anch_s_prov:.0f})"
@@ -4358,6 +4446,7 @@ def render() -> None:
                                     precision_mode=is_hj_precision_selected,
                                     h_joint=h_j_b,
                                     moment_mode=mm_b,
+                                    bot_dia=s_info.get("bot_dia"),
                                 )
                                 if hj_batch_filter == "🚨 보강 필요(NG)만 보기" and r_hb["hj_ok"]:
                                     continue
@@ -4365,7 +4454,12 @@ def render() -> None:
                                     continue
 
                                 d13_ea = math.ceil(r_hb["Avf_req"] / REBAR_AREA[13]) if r_hb["Avf_req"] > 1e-6 else 0
-                                hj_status_str = "✅ 안전 (OK)" if r_hb["hj_ok"] else f"🚨 보강 (+{r_hb['Avf_req']:.0f} mm²/m, D13 {d13_ea}EA/m)"
+                                if not r_hb["hj_max_ok"]:
+                                    hj_status_str = f"🚨 압괴상한 초과 (Vnh>{r_hb['Vnh_max_1m_kN']:.0f})"
+                                elif r_hb["hj_ok"]:
+                                    hj_status_str = "✅ 안전 (OK)"
+                                else:
+                                    hj_status_str = f"🚨 보강 (+{r_hb['Avf_req']:.0f} mm²/m, D13 {d13_ea}EA/m)"
                                 row_dict = {
                                     "층 표기": fl_lbl,
                                     "보 부호": pure_mk,
@@ -4452,20 +4546,23 @@ def render() -> None:
                         if anch_res["sqrt_fck_capped"]
                         else ""
                     )
+                    hj_fck_cap_md = " ($\\sqrt{f_{ck}}$ 상한 8.4 MPa 적용)" if fck > 70.56 else ""
+                    hj_max_md = "OK" if hj_res["hj_max_ok"] else "NG (콘크리트 압괴 상한 초과 — 단면 검토 필요)"
+                    hj_eq_md = f" *(강도비 환산 $A_{{sv,1\\text{{m}},\\text{{eq}}}} = {hj_res['Asv_1m']:.1f} \\times {hj_res['fyt_eff']:.0f}/{hj_res['fy_vf_eff']:.0f} = \\mathbf{{{hj_res['Asv_1m_eq']:.1f}\\text{{ mm}}^2/\\text{{m}}}}$)*" if abs(hj_res["fyt_eff"] - hj_res["fy_vf_eff"]) > 1e-6 else ""
                     hj_formula_md = f"""
-        > **KDS 14 20 22 설계강도 상한 적용:** 전단철근 $f_{{ys}} = \\min({stirrup_fy},\\,500) = \\mathbf{{{hj_res['fyt_eff']:.0f}\\text{{ MPa}}}}$, 전단마찰 보강근 $f_{{y,\\text{{vf}}}} = \\min({fy},\\,500) = \\mathbf{{{hj_res['fy_vf_eff']:.0f}\\text{{ MPa}}}}${hj_prec_note}
+        > **KDS 14 20 22 설계강도 상한 적용:** 전단철근 $f_{{ys}} = \\min({stirrup_fy},\\,500) = \\mathbf{{{hj_res['fyt_eff']:.0f}\\text{{ MPa}}}}$, 전단마찰 보강근 $f_{{y,\\text{{vf}}}} = \\min({fy},\\,500) = \\mathbf{{{hj_res['fy_vf_eff']:.0f}\\text{{ MPa}}}}${hj_fck_cap_md}{hj_prec_note}
 
         1. **공칭전단강도 ($V_n$):**
-           $$V_n = \\frac{{1}}{{6}}\\sqrt{{{fck}}}\\cdot {hj_bw:.0f}\\cdot {hj_res['d']:.1f} + \\frac{{{hj_res['Asv']:.1f}\\cdot {hj_res['fyt_eff']:.0f}\\cdot {hj_res['d']:.1f}}}{{{hj_st_spacing:.0f}}} = \\mathbf{{{hj_res['Vn_kN']:.1f}\\text{{ kN}}}}$$
+           $$V_n = \\frac{{1}}{{6}}\\sqrt{{{hj_res['fck_v']:g}}}\\cdot {hj_bw:.0f}\\cdot {hj_res['d']:.1f} + \\min\\left(\\frac{{{hj_res['Asv']:.1f}\\cdot {hj_res['fyt_eff']:.0f}\\cdot {hj_res['d']:.1f}}}{{{hj_st_spacing:.0f}}},\\; V_{{s,\\max}}\\right) = \\mathbf{{{hj_res['Vn_kN']:.1f}\\text{{ kN}}}}$$
            *(적용 전단력 기준: {hj_res['shear_basis_str']})*
-        2. **1m당 작용 수평전단력 ($V_{{nh,1\\text{{m}}}}$):**
-           $$V_{{nh,1\\text{{m}}}} = \\alpha_q \\times V_{{n,\\text{{eff}}}} \\times \\frac{{1000}}{{d}} = {hj_res['alpha_q']:.3f} \\times {hj_res['Vn_eff_kN']:.1f} \\times \\frac{{1000}}{{{hj_res['d']:.1f}}} = \\mathbf{{{hj_res['Vnh_1m_kN']:.1f}\\text{{ kN/m}}}}$$
+        2. **1m당 작용 수평전단력 ($V_{{nh,1\\text{{m}}}}$) 및 콘크리트 압괴 상한 ($V_{{nh,\\max}}$):**
+           $$V_{{nh,1\\text{{m}}}} = \\alpha_q \\times V_{{n,\\text{{eff}}}} \\times \\frac{{1000}}{{d}} = {hj_res['alpha_q']:.3f} \\times {hj_res['Vn_eff_kN']:.1f} \\times \\frac{{1000}}{{{hj_res['d']:.1f}}} = \\mathbf{{{hj_res['Vnh_1m_kN']:.1f}\\text{{ kN/m}}}} \\quad (V_{{nh,\\max}} = {hj_res['Vnh_max_1m_kN']:.1f}\\text{{ kN/m}} \\rightarrow \\mathbf{{{hj_max_md}}})$$
         3. **1m당 총 필요 전단마찰철근량 ($A_{{vf,\\text{{total}}}}$):**
            $$A_{{vf,\\text{{total}}}} = \\frac{{V_{{nh,1\\text{{m}}}} \\times 1000}}{{f_{{y,\\text{{vf}}}} \\times \\mu}} = \\frac{{{hj_res['Vnh_1m_kN']*1000:.0f}}}{{{hj_res['fy_vf_eff']:.0f} \\times {mu}}} = \\mathbf{{{hj_res['Avf_total']:.1f}\\text{{ mm}}^2/\\text{{m}}}}$$
         4. **기존 스터럽 보유량 ($A_{{sv,1\\text{{m}}}}$) 및 영구 압축력 감소량 ($A_{{vf,P}}$):**
-           $$A_{{sv,1\\text{{m}}}} = {hj_res['Asv']:.1f} \\times \\frac{{1000}}{{{hj_st_spacing:.0f}}} = \\mathbf{{{hj_res['Asv_1m']:.1f}\\text{{ mm}}^2/\\text{{m}}}}, \\quad A_{{vf,P}} = \\frac{{{hj_p_perm:.1f} \\times 1000}}{{{hj_res['fy_vf_eff']:.0f}}} = \\mathbf{{{hj_res['Avf_P']:.1f}\\text{{ mm}}^2/\\text{{m}}}}$$
+           $$A_{{sv,1\\text{{m}}}} = {hj_res['Asv']:.1f} \\times \\frac{{1000}}{{{hj_st_spacing:.0f}}} = \\mathbf{{{hj_res['Asv_1m']:.1f}\\text{{ mm}}^2/\\text{{m}}}}, \\quad A_{{vf,P}} = \\frac{{{hj_p_perm:.1f} \\times 1000}}{{{hj_res['fy_vf_eff']:.0f}}} = \\mathbf{{{hj_res['Avf_P']:.1f}\\text{{ mm}}^2/\\text{{m}}}}$${hj_eq_md}
         5. **최종 추가 보강근 소요량 ($A_{{vf,\\text{{req}}}}$):**
-           $$A_{{vf,\\text{{req}}}} = \\max\\left(0,\\; {hj_res['Avf_total']:.1f} - {hj_res['Asv_1m']:.1f} - {hj_res['Avf_P']:.1f}\\right) = \\mathbf{{{hj_res['Avf_req']:.1f}\\text{{ mm}}^2/\\text{{m}}}}$$
+           $$A_{{vf,\\text{{req}}}} = \\max\\left(0,\\; {hj_res['Avf_total']:.1f} - {hj_res['Asv_1m_eq']:.1f} - {hj_res['Avf_P']:.1f}\\right) = \\mathbf{{{hj_res['Avf_req']:.1f}\\text{{ mm}}^2/\\text{{m}}}}$$
         6. **전단마찰보강근 정착길이 산정 (KDS 14 20 52, D{anch_res['bar_dia']}, $d_b={anch_res['db']:.2f}$ mm, $\\sqrt{{f_{{ck}}}}={anch_res['sqrt_fck']:.2f}$ MPa{anch_sqrt_note}, $\\psi_{{\\text{{excess}}}}={anch_res['excess_factor']:.3f}$):**
            - **일자(직선) 인장정착길이 ($l_d$, 표 4.1-1 '기타의 경우', $\\alpha=1.0$, {'D19 이하 0.72' if anch_res['bar_dia'] <= 19 else 'D22 이상 0.90'}):**
              $$l_d = \\max\\left(\\frac{{{anch_res['ld_coeff']:.2f} \\times {anch_res['fy_eff']:.0f}}}{{{anch_res['sqrt_fck']:.2f}}} \\times {anch_res['db']:.2f} \\times {anch_res['excess_factor']:.3f},\\; 300\\right) = \\mathbf{{{anch_res['ld']:.1f}\\text{{ mm}}}} \\quad (l_d+c = \\mathbf{{{anch_res['req_h_straight']:.1f}\\text{{ mm}}}})$$
@@ -4483,9 +4580,13 @@ def render() -> None:
                     ) if hj_res["dowel_options"] else "<tr><td colspan='4'>기존 스터럽으로 안전 (추가 보강 불필요)</td></tr>"
 
                     hj_judge_html_str = (
-                        "OK - 보강 불필요"
-                        if hj_res["hj_ok"]
-                        else f"NG - 보강 필요, s_req={hj_res['s_req_practical']}mm"
+                        "NG - 콘크리트 압괴 상한 초과 (단면 검토 필요)"
+                        if not hj_res["hj_max_ok"]
+                        else (
+                            "OK - 보강 불필요"
+                            if hj_res["hj_ok"]
+                            else f"NG - 보강 필요, s_req={hj_res['s_req_practical']}mm"
+                        )
                     )
                     hj_mat_html_str = (
                         f"fck={fck} / 보강근 fy={hj_res['fy_vf_eff']:.0f} MPa"
@@ -4526,9 +4627,9 @@ def render() -> None:
         <tr><td>기존 스터럽 배근</td><td>Asv,1m = Asv × 1000 / s</td><td>{hj_st_legs}-D{hj_st_dia} @ {hj_st_spacing:.0f} ({hj_res['Asv_1m']:.1f} mm²/m)</td></tr>
         <tr><td>공칭전단강도 (Vn)</td><td>{hj_res['shear_basis_str']}</td><td>{hj_res['Vn_eff_kN']:.1f} kN (Vc={hj_res['Vc_kN']:.1f} + Vs={hj_res['Vs_kN']:.1f})</td></tr>
         <tr><td>타설 높이 & 저감계수</td><td>{hj_res['moment_mode_label']} | h_joint={hj_res['h_joint']:.0f}mm (y_comp={hj_res['y_comp']:.0f}mm, c={hj_res['c_depth']:.1f}mm)</td><td>αq = {hj_res['alpha_q']:.3f}</td></tr>
-        <tr><td>1m당 작용 수평전단력</td><td>Vnh,1m = αq × Vn × 1000 / d</td><td>{hj_res['Vnh_1m_kN']:.1f} kN/m</td></tr>
+        <tr><td>1m당 작용 수평전단력 / 상한</td><td>Vnh,1m ≤ Vnh,max (KDS 14 20 22 압괴상한)</td><td>{hj_res['Vnh_1m_kN']:.1f} / {hj_res['Vnh_max_1m_kN']:.1f} kN/m ({"OK" if hj_res["hj_max_ok"] else "NG - 상한 초과"})</td></tr>
         <tr><td>총 필요 전단마찰철근량</td><td>Avf,total = Vnh,1m / (fy × μ)</td><td>{hj_res['Avf_total']:.1f} mm²/m</td></tr>
-        <tr><td><b>최종 추가 보강 소요량</b></td><td><b>Avf,req = max(0, Avf,total - Asv,1m - Avf,P)</b></td><td><b>{hj_res['Avf_req']:.1f} mm²/m ({hj_judge_html_str})</b></td></tr>
+        <tr><td><b>최종 추가 보강 소요량</b></td><td><b>Avf,req = max(0, Avf,total - Asv,1m,eq - Avf,P)</b></td><td><b>{hj_res['Avf_req']:.1f} mm²/m ({hj_judge_html_str})</b></td></tr>
         </table>
         <h3>현장 보강 대안 (추가 다우얼바 배근표)</h3>
         <table>
