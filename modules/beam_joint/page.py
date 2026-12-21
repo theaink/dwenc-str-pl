@@ -1,6 +1,7 @@
 """[모듈 1] RC 보 이어치기 보강 검토 — 좌측 2열 입력패널 분리 버전."""
 
 import streamlit as st
+import streamlit.components.v1 as components
 import math
 import tempfile
 import os
@@ -8,8 +9,14 @@ import ezdxf
 import pandas as pd
 import re
 from datetime import datetime
-from core.auth import ADMIN_SECURITY_CODE as ADMIN_PRECISION_CODE
+from core.auth import ADMIN_SECURITY_CODE as ADMIN_PRECISION_CODE, verify_admin_security_code
 from core.theme import render_input_panel_header
+from modules.beam_joint.report import (
+    build_horizontal_joint_opinion_report,
+    build_vertical_joint_opinion_report,
+    default_horizontal_notes_text,
+    default_vertical_notes_text,
+)
 
 # =====================================================
 # 1. DXF 캐드 도면 분석 엔진 (요청하신 함수 원형 유지)
@@ -1329,7 +1336,7 @@ def evaluate_beam_section(
         add_area = need_area
         add_ea = math.ceil(add_area / As_active_unit)
     else:
-        sf_ok = True
+        sf_ok = sf_max_ok
         add_area = 0.0
         add_ea = 0
 
@@ -1975,7 +1982,7 @@ def render_vertical_joint_elevation_svg(
         )
 
     # 현재 이어치기 위치(joint_x) 수직 연결선 + 상단/하단 콜아웃 배지 (좌우 잘림 방지 클램핑)
-    status_pill_txt = "OK 무보강" if sf_ok else f"NG +{add_ea}-D{main_dia}"
+    status_pill_txt = "OK 무보강" if sf_ok else (f"NG +{add_ea}-D{main_dia}" if add_ea > 0 else "NG 상한초과")
     top_pill_w = 248.0
     top_pill_x = max(x_s0, min(x_s1 - top_pill_w, x_j - top_pill_w / 2.0))
     vu_pill_w = 198.0
@@ -2652,12 +2659,20 @@ def render_horizontal_joint_svg(
             )
         else:
             # 양방향 포락 (+M 상부압축 / -M 하부압축 동시 표시)
-            y_na_top = y0 + c_pos_px
             y_na_bot = y0 + rect_h - c_neg_px
+            if is_rect:
+                y_na_top = y0 + c_pos_px
+                top_env_svg = (
+                    f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{rect_w:.1f}" height="{c_pos_px:.1f}" fill="rgba(56, 189, 248, 0.12)" stroke="none"/>'
+                    f'<line x1="{x0-6:.1f}" y1="{y_na_top:.1f}" x2="{x0+rect_w+6:.1f}" y2="{y_na_top:.1f}" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="3,3"/>'
+                    f'<text x="{x0+rect_w-6:.1f}" y="{y_na_top-4:.1f}" fill="#7dd3fc" font-size="8.6" font-weight="700" text-anchor="end">+M c={c_pos:.0f}</text>'
+                )
+            else:
+                top_env_svg = (
+                    f'<text x="{x0+rect_w-6:.1f}" y="{y0+14:.1f}" fill="#7dd3fc" font-size="8.6" font-weight="700" text-anchor="end">T형보 상부플랜지 (+M, αq=1.00)</text>'
+                )
             comp_zone_svg = (
-                f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{rect_w:.1f}" height="{c_pos_px:.1f}" fill="rgba(56, 189, 248, 0.12)" stroke="none"/>'
-                f'<line x1="{x0-6:.1f}" y1="{y_na_top:.1f}" x2="{x0+rect_w+6:.1f}" y2="{y_na_top:.1f}" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="3,3"/>'
-                f'<text x="{x0+rect_w-6:.1f}" y="{y_na_top-4:.1f}" fill="#7dd3fc" font-size="8.6" font-weight="700" text-anchor="end">+M c={c_pos:.0f}</text>'
+                f'{top_env_svg}'
                 f'<rect x="{x0:.1f}" y="{y_na_bot:.1f}" width="{rect_w:.1f}" height="{c_neg_px:.1f}" fill="rgba(56, 189, 248, 0.12)" stroke="none"/>'
                 f'<line x1="{x0-6:.1f}" y1="{y_na_bot:.1f}" x2="{x0+rect_w+6:.1f}" y2="{y_na_bot:.1f}" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="3,3"/>'
                 f'<text x="{x0+rect_w-6:.1f}" y="{y_na_bot+12:.1f}" fill="#7dd3fc" font-size="8.6" font-weight="700" text-anchor="end">-M c={c_neg:.0f}</text>'
@@ -3011,7 +3026,7 @@ def render() -> None:
             tab_detail, tab_schedule, tab_report = st.tabs([
                 "부재별 검토",
                 "전체 보 일괄 구조검토표",
-                "구조검토 근거",
+                "검토의견서 · 관리자 모드",
             ])
 
             # -----------------------------------------------------
@@ -3125,7 +3140,7 @@ def render() -> None:
                 active_bar = res["active_dia"]
 
                 with col_vis:
-                    cur_svg_mode = st.session_state.get("vj_svg_view_mode", "원설계 배근 (미배근)")
+                    cur_svg_mode = st.session_state.get("vj_svg_view_mode", "보강근 반영 (배근 후)")
                     if res["add_ea"] == 0:
                         vis_pill_html = '<span class="dw-pill-blue">원설계 단면 (보강 불필요)</span>'
                     elif cur_svg_mode == "보강근 반영 (배근 후)":
@@ -3149,7 +3164,7 @@ def render() -> None:
                     svg_view_mode = st.radio(
                         "단면도 표시 모드",
                         ["원설계 배근 (미배근)", "보강근 반영 (배근 후)"],
-                        index=0,
+                        index=1,
                         horizontal=True,
                         label_visibility="collapsed",
                         key="vj_svg_view_mode",
@@ -3272,8 +3287,15 @@ def render() -> None:
 
                 diff_area = res["Ast"] - res["Avf"]
                 sf_foot_col = "#16a34a" if res["sf_ok"] else "#dc2626"
-                sf_val_str = "보강 불필요" if res["sf_ok"] else f"+{res['add_ea']} EA (D{active_bar})"
-                sf_delta_str = "전단마찰 안전 (OK)" if res["sf_ok"] else f"부족 철근량 {res['add_area']:.0f} mm²"
+                if not res["sf_max_ok"]:
+                    sf_val_str = "상한강도 초과 (NG)"
+                    sf_delta_str = f"Vu({res['Vu']:.0f}) > ΦVn,sf,max({res['Vn_sf_max']:.0f} kN)"
+                elif res["sf_ok"]:
+                    sf_val_str = "보강 불필요"
+                    sf_delta_str = "전단마찰 안전 (OK)"
+                else:
+                    sf_val_str = f"+{res['add_ea']} EA (D{active_bar})"
+                    sf_delta_str = f"부족 철근량 {res['add_area']:.0f} mm²"
 
                 k1, k2, k3, k4 = st.columns(4)
                 with k1:
@@ -3334,6 +3356,24 @@ def render() -> None:
                         f'</div>',
                         unsafe_allow_html=True,
                     )
+                elif not res["sf_max_ok"]:
+                    sf_max_add_tail = (
+                        f' (추가 보강 소요량: +{res["add_ea"]}-D{active_bar}, 부족 {res["add_area"]:.0f} mm²)'
+                        if res["add_ea"] > 0
+                        else ' (철근량 충족 여부와 무관하게 콘크리트 압괴 상한 초과)'
+                    )
+                    st.markdown(
+                        f'<div class="dw-conclusion-ng">'
+                        f'<div>'
+                        f'<div style="font-size:0.78rem; font-weight:800; color:#991b1b; letter-spacing:0.02em;">검토결과</div>'
+                        f'<div style="font-size:0.95rem; font-weight:800; color:#b91c1c; margin-top:4px;">'
+                        f'적용 전단력(Vu={res["Vu"]:.1f} kN)이 KDS 14 20 22 전단마찰 상한강도(ΦVn,sf,max={res["Vn_sf_max"]:.1f} kN)를 초과합니다. '
+                        f'단면 확대, 콘크리트 강도 상향 또는 이어치기 위치 조정이 필요합니다.{sf_max_add_tail}'
+                        f'</div></div>'
+                        f'<div class="dw-decision-pill-ng">상한강도 초과 (NG)</div>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
                 else:
                     st.markdown(
                         f'<div class="dw-conclusion-ng">'
@@ -3383,8 +3423,12 @@ def render() -> None:
                         x_safe_txt = f"단부로부터 x ≥ <b>{res['x_safe']:.0f} mm</b> ({res['x_safe']/1000:.2f} m, Ln={clear_span:.0f}mm 기준, Vcap={res['Vu_cap']:.1f} kN)"
                     add_req_li_txt = (
                         f"추가 보강 불필요 (여유 {diff_area:+.0f} mm²)"
-                        if res["sf_ok"]
-                        else f"<b>+{res['add_ea']}-D{active_bar}</b> (부족 {res['add_area']:.0f} mm²)"
+                        if (res["add_ea"] == 0 and res["sf_max_ok"])
+                        else (
+                            f"철근 추가 소요 없음 — <b>상한강도 초과(단면·강도 검토 필요)</b>"
+                            if res["add_ea"] == 0
+                            else f"<b>+{res['add_ea']}-D{active_bar}</b> (부족 {res['add_area']:.0f} mm²)"
+                        )
                     )
                     st.markdown(
                         f'<div class="status-card">'
@@ -3506,7 +3550,12 @@ def render() -> None:
                                 bot_layers=s_info.get("bot_layers"),
                                 bot_dia=s_info.get("bot_dia")
                             )
-                            status_str = "✅ 안전 (OK)" if r_b["sf_ok"] else f"🚨 보강 (+{r_b['add_ea']}-D{r_b['active_dia']})"
+                            if not r_b["sf_max_ok"]:
+                                status_str = f"🚨 상한강도 초과 (Vu>{r_b['Vn_sf_max']:.0f})"
+                            elif r_b["sf_ok"]:
+                                status_str = "✅ 안전 (OK)"
+                            else:
+                                status_str = f"🚨 보강 (+{r_b['add_ea']}-D{r_b['active_dia']})"
                             if filter_status == "🚨 보강 필요(NG)만 보기" and r_b["sf_ok"]:
                                 continue
                             if filter_status == "✅ 안전(OK)만 보기" and not r_b["sf_ok"]:
@@ -3571,19 +3620,502 @@ def render() -> None:
                     )
 
             # -----------------------------------------------------
-            # [탭 3] 본사/감리 제출용 구조검토 보고서 출력
+            # [탭 3] 본사/감리 제출용 A4 구조검토의견서 (갑지 + 별첨) & 관리자 모드
             # -----------------------------------------------------
             with tab_report:
                 st.markdown(
-                    '<div class="dw-section-card" style="margin-bottom:0.75rem;">'
+                    '<div class="dw-section-card" style="margin-bottom:0.65rem;">'
                     '<div class="dw-section-header">'
-                    '<div class="dw-section-title"><span class="dw-accent-bar"></span>구조검토 계산 근거</div>'
+                    '<div class="dw-section-title"><span class="dw-accent-bar"></span>구조검토의견서(갑지 · 별첨) 출력 및 관리자 모드</div>'
+                    '<span class="dw-pill-blue">A4 공식 의견서 · 실시간 미리보기</span>'
                     '</div></div>',
                     unsafe_allow_html=True,
                 )
-                cmp_sym = r"\ge" if res["sf_ok"] else "<"
-                judge_md_str = "✅ 안전 (보강 불필요)" if res["sf_ok"] else f"🚨 보강 필요 (D{active_bar} 철근 {res['add_ea']}EA 추가 배근)"
-                judge_html_str = "안전 (무보강 OK)" if res["sf_ok"] else f"보강 필요 (+{res['add_ea']}-D{active_bar})"
+
+                # 장비하중 모듈과 현장/작성자/검토자 문서정보 공유
+                if "eq_project" not in st.session_state:
+                    st.session_state.eq_project = {
+                        "site_name": "(현장명 입력)",
+                        "author": "㈜대우건설 건축기술팀",
+                        "reviewer": "㈜대우건설 건축기술팀",
+                        "contact": "T : 02-2288-2788",
+                        "doc_title": "지하주차장 골조 건설장비 운행 구조안전성 검토",
+                        "review_date": datetime.now().strftime("%Y-%m-%d"),
+                    }
+                proj_shared = st.session_state.eq_project
+                with st.expander("📋 의견서 문서정보 입력 (사업명 · 작성자 · 검토자 · 연락처)", expanded=False):
+                    vp1, vp2, vp3, vp4 = st.columns([1.6, 1.1, 1.1, 1.0], gap="small")
+                    with vp1:
+                        proj_shared["site_name"] = st.text_input("사업명 (현장명)", value=proj_shared.get("site_name", "(현장명 입력)"), key="vj_proj_site")
+                    with vp2:
+                        proj_shared["author"] = st.text_input("작성자", value=proj_shared.get("author", "㈜대우건설 건축기술팀"), key="vj_proj_author")
+                    with vp3:
+                        proj_shared["reviewer"] = st.text_input("검토자", value=proj_shared.get("reviewer", "㈜대우건설 건축기술팀"), key="vj_proj_reviewer")
+                    with vp4:
+                        proj_shared["contact"] = st.text_input("연락처", value=proj_shared.get("contact", "T : 02-2288-2788"), key="vj_proj_contact")
+
+                is_vj_admin = bool(
+                    st.session_state.get("precision_unlocked", False)
+                    or st.session_state.get("excel_export_unlocked", False)
+                )
+                vj_default_notes = default_vertical_notes_text(surface_cond, mu, is_pos_mode=is_vj_pos_mode)
+                if "vj_report_notes" not in st.session_state:
+                    st.session_state.vj_report_notes = vj_default_notes
+                if "vj_report_opinion" not in st.session_state:
+                    st.session_state.vj_report_opinion = ""
+                if "vj_notes_ver" not in st.session_state:
+                    st.session_state.vj_notes_ver = 0
+
+                vj_action_slot = st.container()
+
+                # 의견서 수록 보 부재 검색·다중 선택 패널 (DXF: 즉시 검색 멀티선택 / 직접입력: 부재 장바구니)
+                with st.container(border=True):
+                    if st.session_state.extracted_beams:
+                        vj_dxf_catalog = {}
+                        for _bn, _secs in st.session_state.extracted_beams.items():
+                            _fl, _ = split_floor_and_beam(_bn)
+                            for _sn, _si in _secs.items():
+                                vj_dxf_catalog[f"{_bn} ({_sn})"] = (_bn, _sn, _si, _fl)
+                        vj_all_labels = list(vj_dxf_catalog.keys())
+                        vj_floor_opts = ["전체 층"] + list(dict.fromkeys(v[3] for v in vj_dxf_catalog.values()))
+                        cur_vj_lbl = st.session_state.selected_beam_label
+                        dxf_sig_now = (st.session_state.dxf_filename, len(vj_all_labels))
+                        if (
+                            st.session_state.get("vj_rep_dxf_sig") != dxf_sig_now
+                            or "vj_rep_selected" not in st.session_state
+                        ):
+                            st.session_state.vj_rep_dxf_sig = dxf_sig_now
+                            st.session_state.vj_rep_selected = (
+                                [cur_vj_lbl] if cur_vj_lbl in vj_dxf_catalog else (vj_all_labels[:1])
+                            )
+                            st.session_state.vj_rep_ms_ver = st.session_state.get("vj_rep_ms_ver", 0) + 1
+                        if "vj_rep_ms_ver" not in st.session_state:
+                            st.session_state.vj_rep_ms_ver = 0
+
+                        st.session_state.vj_rep_selected = [
+                            x for x in st.session_state.vj_rep_selected if x in vj_dxf_catalog
+                        ]
+
+                        vr_c1, vr_b1, vr_b2, vr_b3, vr_b4 = st.columns([1.25, 1.0, 1.15, 1.15, 0.9], gap="small")
+                        with vr_c1:
+                            vj_rep_floor = st.selectbox(
+                                "층(Floor) 필터",
+                                vj_floor_opts,
+                                key="vj_rep_floor_filter",
+                                label_visibility="collapsed",
+                            )
+                        vj_floor_labels = [
+                            lbl for lbl, meta in vj_dxf_catalog.items()
+                            if vj_rep_floor == "전체 층" or meta[3] == vj_rep_floor
+                        ]
+                        with vr_b1:
+                            if st.button("⭐ 현재 부재만", use_container_width=True, key="vj_rep_btn_cur"):
+                                st.session_state.vj_rep_selected = [cur_vj_lbl] if cur_vj_lbl in vj_dxf_catalog else []
+                                st.session_state.vj_rep_ms_ver += 1
+                                st.rerun()
+                        with vr_b2:
+                            if st.button("🚨 NG 전체 선택", use_container_width=True, key="vj_rep_btn_ng"):
+                                ng_picked = []
+                                for _lbl, (_bn, _sn, _si, _) in vj_dxf_catalog.items():
+                                    if _lbl == cur_vj_lbl:
+                                        if not res["sf_ok"]:
+                                            ng_picked.append(_lbl)
+                                    else:
+                                        _md = BAR_LIST[_si["main_bar_idx"]]
+                                        _tz = "하부 인장 (정모멘트 +M)" if (any(k in _sn.upper() for k in ("CENTER", "CEN", "MID")) or ("중앙" in _sn)) else "상부 인장 (부모멘트 -M)"
+                                        _rb = evaluate_beam_section(
+                                            bw=_si["bw"], H=_si["depth"], cover=cover,
+                                            fck=fck, fy=fy, fyt=stirrup_fy,
+                                            main_dia=_md, top_bars=_si["top_count"], bot_bars=_si["bot_count"],
+                                            st_dia=_si["st_dia"], st_legs=_si["st_legs"], st_spacing=_si["st_spacing"],
+                                            tension_zone=_tz, mu=mu,
+                                            calc_method=calc_method, clear_span=clear_span, joint_x=joint_x,
+                                            actual_vu=actual_vu,
+                                            top_layers=_si.get("top_layers"), bot_layers=_si.get("bot_layers"),
+                                            bot_dia=_si.get("bot_dia"),
+                                        )
+                                        if not _rb["sf_ok"]:
+                                            ng_picked.append(_lbl)
+                                st.session_state.vj_rep_selected = ng_picked
+                                st.session_state.vj_rep_ms_ver += 1
+                                if not ng_picked:
+                                    st.toast("현재 조건에서 보강 필요(NG) 부재가 없습니다.", icon="✅")
+                                st.rerun()
+                        with vr_b3:
+                            if st.button("📋 표시 층 전체", use_container_width=True, key="vj_rep_btn_fl"):
+                                st.session_state.vj_rep_selected = list(dict.fromkeys(
+                                    st.session_state.vj_rep_selected + vj_floor_labels
+                                ))
+                                st.session_state.vj_rep_ms_ver += 1
+                                st.rerun()
+                        with vr_b4:
+                            if st.button("🗑️ 초기화", use_container_width=True, key="vj_rep_btn_clr"):
+                                st.session_state.vj_rep_selected = []
+                                st.session_state.vj_rep_ms_ver += 1
+                                st.rerun()
+
+                        vj_ms_opts = list(dict.fromkeys(st.session_state.vj_rep_selected + vj_floor_labels))
+                        vj_picked_labels = st.multiselect(
+                            f"🔍 의견서 수록 보 부재 검색·다중 선택 (총 {len(vj_all_labels)}개 단면 — 부호·층·END/CENTER 바로 검색)",
+                            options=vj_ms_opts,
+                            default=st.session_state.vj_rep_selected,
+                            placeholder="예: FG1, G2, B11, END, CENTER 입력해 바로 검색·선택",
+                            key=f"vj_rep_ms_{st.session_state.vj_rep_ms_ver}",
+                        )
+                        st.session_state.vj_rep_selected = vj_picked_labels
+                    else:
+                        if "vj_manual_basket" not in st.session_state:
+                            st.session_state.vj_manual_basket = []
+                        if "vj_manual_ver" not in st.session_state:
+                            st.session_state.vj_manual_ver = 0
+                        vm1, vm2, vm3 = st.columns([2.2, 1.3, 0.9], gap="small")
+                        with vm1:
+                            vj_add_name = st.text_input(
+                                "의견서에 추가할 부재명 (직접 입력 모드)",
+                                value=f"보 부재 #{len(st.session_state.vj_manual_basket) + 1}",
+                                key=f"vj_man_name_{st.session_state.vj_manual_ver}",
+                            )
+                        with vm2:
+                            st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+                            if st.button("➕ 현재 부재 의견서에 담기", use_container_width=True, key="vj_man_add_btn"):
+                                _nm = vj_add_name.strip() or f"보 부재 #{len(st.session_state.vj_manual_basket) + 1}"
+                                _can_mv_m = (
+                                    (not res["sf_ok"])
+                                    and (0.0 < res["x_safe"] < clear_span / 2.0 - 1e-6)
+                                    and (res["Vu_cap"] <= res["Vn_sf_max"] + 1e-6)
+                                )
+                                _elev_m = (
+                                    elev_svg_html
+                                    if is_vj_pos_mode
+                                    else (
+                                        render_vertical_joint_elevation_svg(
+                                            clear_span=clear_span, joint_x=0.0,
+                                            phiVn=res["phiVn"], Vu=res["phiVn"], Vu_cap=res["Vu_cap"],
+                                            x_safe=res["x_safe"], reduction_factor=1.0,
+                                            sf_ok=False, add_ea=res["add_ea"], main_dia=res["active_dia"],
+                                            tension_zone=tension_zone, bw=bw, H=beam_depth,
+                                        )
+                                        if _can_mv_m
+                                        else ""
+                                    )
+                                )
+                                st.session_state.vj_manual_basket.append({
+                                    "label": _nm,
+                                    "bw": bw, "H": beam_depth, "cover": cover,
+                                    "fck": fck, "fy": fy, "fyt": stirrup_fy,
+                                    "main_dia": main_bar, "bot_dia": bot_bar,
+                                    "top_bars": top_bars, "bot_bars": bot_bars,
+                                    "st_dia": stirrup_bar, "st_legs": stirrup_legs, "st_spacing": stirrup_spacing,
+                                    "tension_zone": tension_zone, "surface_cond": surface_cond, "mu": mu,
+                                    "calc_method": calc_method, "is_pos_mode": is_vj_pos_mode,
+                                    "clear_span": clear_span, "joint_x": joint_x,
+                                    "res": dict(res),
+                                    "vj_rec": get_vertical_joint_recommendation(H=beam_depth, clear_span=clear_span, x_safe=res["x_safe"], joint_x=joint_x),
+                                    "can_move_safe": _can_mv_m,
+                                    "svg_html": svg_html,
+                                    "elev_svg_html": _elev_m,
+                                })
+                                st.session_state.vj_manual_ver += 1
+                                st.toast(f"'{_nm}' 부재를 의견서 목록에 담았습니다.", icon="📌")
+                                st.rerun()
+                        with vm3:
+                            st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+                            if st.button("🗑️ 목록 비우기", use_container_width=True, key="vj_man_clr_btn"):
+                                st.session_state.vj_manual_basket = []
+                                st.session_state.vj_manual_ver += 1
+                                st.rerun()
+                        if st.session_state.vj_manual_basket:
+                            _m_lbls = [f"{i+1}. {it['label']}" for i, it in enumerate(st.session_state.vj_manual_basket)]
+                            vj_picked_manual = st.multiselect(
+                                f"📌 의견서 수록 대상 ({len(_m_lbls)}건 담김 — 제외할 항목은 X 클릭)",
+                                options=_m_lbls,
+                                default=_m_lbls,
+                                key=f"vj_man_ms_{st.session_state.vj_manual_ver}",
+                            )
+                        else:
+                            vj_picked_manual = []
+                            st.caption("💡 부재를 담지 않으면 현재 검토 중인 단일 부재 1건으로 의견서가 자동 생성됩니다.")
+
+                    va_c1, va_c2 = st.columns([2.6, 1.4], gap="small")
+                    with va_c1:
+                        vj_appx_mode = st.radio(
+                            "별첨 상세 검토서 수록 범위",
+                            ["선택 부재 전체 별첨", "NG 부재만 별첨", "별첨 생략 (갑지만)"],
+                            index=0,
+                            horizontal=True,
+                            key="vj_rep_appx_mode",
+                        )
+
+                if is_vj_admin:
+                    with st.expander("✏️ 보고서 문구 직접 편집 (관리자 모드 — 유의사항 · 종합의견)", expanded=True):
+                        vec1, vec2 = st.columns([1.45, 1.0], gap="medium")
+                        with vec1:
+                            st.session_state.vj_report_notes = st.text_area(
+                                "시공 및 수직이어치기 관리 필수 유의사항 (한 줄당 1개 항목 · ':' 앞은 굵게 자동 서식)",
+                                value=st.session_state.vj_report_notes,
+                                height=140,
+                                key=f"vj_notes_editor_{st.session_state.vj_notes_ver}",
+                            )
+                        with vec2:
+                            st.session_state.vj_report_opinion = st.text_area(
+                                "구조검토 의견 직접 수정 (비워두면 판정 결과에 따라 자동 생성)",
+                                value=st.session_state.vj_report_opinion,
+                                height=140,
+                                placeholder="비워두면 기본 자동 의견 문구가 적용됩니다.",
+                                key=f"vj_op_editor_{st.session_state.vj_notes_ver}",
+                            )
+                        ver1, ver2 = st.columns([1.4, 4.6])
+                        with ver1:
+                            if st.button("↩️ 기본 문구로 되돌리기", use_container_width=True, key="vj_notes_reset_btn"):
+                                st.session_state.vj_report_notes = vj_default_notes
+                                st.session_state.vj_report_opinion = ""
+                                st.session_state.vj_notes_ver += 1
+                                st.rerun()
+                        with ver2:
+                            st.caption("💡 수정한 문구는 아래 **실시간 미리보기**와 상단 **HTML 의견서 다운로드**에 즉시 반영됩니다.")
+
+                # 선택된 다중 부재 계산 및 별첨 SVG 조립
+                vj_rec_cur = get_vertical_joint_recommendation(
+                    H=beam_depth, clear_span=clear_span, x_safe=res["x_safe"], joint_x=joint_x,
+                )
+                vj_cur_can_move = (
+                    (not res["sf_ok"])
+                    and (0.0 < res["x_safe"] < clear_span / 2.0 - 1e-6)
+                    and (res["Vu_cap"] <= res["Vn_sf_max"] + 1e-6)
+                )
+                vj_cur_elev_svg = (
+                    elev_svg_html
+                    if is_vj_pos_mode
+                    else (
+                        render_vertical_joint_elevation_svg(
+                            clear_span=clear_span, joint_x=0.0,
+                            phiVn=res["phiVn"], Vu=res["phiVn"], Vu_cap=res["Vu_cap"],
+                            x_safe=res["x_safe"], reduction_factor=1.0,
+                            sf_ok=False, add_ea=res["add_ea"], main_dia=res["active_dia"],
+                            tension_zone=tension_zone, bw=bw, H=beam_depth,
+                        )
+                        if vj_cur_can_move
+                        else ""
+                    )
+                )
+                vj_cur_item = {
+                    "label": st.session_state.selected_beam_label,
+                    "bw": bw, "H": beam_depth, "cover": cover,
+                    "fck": fck, "fy": fy, "fyt": stirrup_fy,
+                    "main_dia": main_bar, "bot_dia": bot_bar,
+                    "top_bars": top_bars, "bot_bars": bot_bars,
+                    "st_dia": stirrup_bar, "st_legs": stirrup_legs, "st_spacing": stirrup_spacing,
+                    "tension_zone": tension_zone, "surface_cond": surface_cond, "mu": mu,
+                    "calc_method": calc_method, "is_pos_mode": is_vj_pos_mode,
+                    "clear_span": clear_span, "joint_x": joint_x,
+                    "res": res, "vj_rec": vj_rec_cur,
+                    "can_move_safe": vj_cur_can_move,
+                    "svg_html": svg_html,
+                    "elev_svg_html": vj_cur_elev_svg,
+                }
+
+                vj_report_items = []
+                if st.session_state.extracted_beams:
+                    target_vj_labels = vj_picked_labels if vj_picked_labels else [st.session_state.selected_beam_label]
+                    for _lbl in target_vj_labels:
+                        if _lbl == st.session_state.selected_beam_label:
+                            _it = dict(vj_cur_item)
+                            _inc = (
+                                True if vj_appx_mode == "선택 부재 전체 별첨"
+                                else ((not _it["res"]["sf_ok"]) if vj_appx_mode == "NG 부재만 별첨" else False)
+                            )
+                            _it["include_appx"] = _inc
+                            vj_report_items.append(_it)
+                        elif _lbl in vj_dxf_catalog:
+                            _bn, _sn, _si, _ = vj_dxf_catalog[_lbl]
+                            _md = BAR_LIST[_si["main_bar_idx"]]
+                            _bd = int(_si.get("bot_dia", _md))
+                            _tz = "하부 인장 (정모멘트 +M)" if (any(k in _sn.upper() for k in ("CENTER", "CEN", "MID")) or ("중앙" in _sn)) else "상부 인장 (부모멘트 -M)"
+                            _rb = evaluate_beam_section(
+                                bw=_si["bw"], H=_si["depth"], cover=cover,
+                                fck=fck, fy=fy, fyt=stirrup_fy,
+                                main_dia=_md, top_bars=_si["top_count"], bot_bars=_si["bot_count"],
+                                st_dia=_si["st_dia"], st_legs=_si["st_legs"], st_spacing=_si["st_spacing"],
+                                tension_zone=_tz, mu=mu,
+                                calc_method=calc_method, clear_span=clear_span, joint_x=joint_x,
+                                actual_vu=actual_vu,
+                                top_layers=_si.get("top_layers"), bot_layers=_si.get("bot_layers"),
+                                bot_dia=_bd,
+                            )
+                            _rec_i = get_vertical_joint_recommendation(
+                                H=_si["depth"], clear_span=clear_span, x_safe=_rb["x_safe"], joint_x=joint_x,
+                            )
+                            _can_mv_i = (
+                                (not _rb["sf_ok"])
+                                and (0.0 < _rb["x_safe"] < clear_span / 2.0 - 1e-6)
+                                and (_rb["Vu_cap"] <= _rb["Vn_sf_max"] + 1e-6)
+                            )
+                            _inc = (
+                                True if vj_appx_mode == "선택 부재 전체 별첨"
+                                else ((not _rb["sf_ok"]) if vj_appx_mode == "NG 부재만 별첨" else False)
+                            )
+                            _svg_i = ""
+                            _elev_i = ""
+                            if _inc:
+                                _svg_i = render_beam_svg(
+                                    bw=_si["bw"], H=_si["depth"], cover=cover, main_dia=_md,
+                                    top_bars=_si["top_count"], bot_bars=_si["bot_count"],
+                                    st_dia=_si["st_dia"], st_legs=_si["st_legs"], st_spacing=_si["st_spacing"],
+                                    tension_zone=_tz, add_ea=_rb["add_ea"],
+                                    top_layers=_si.get("top_layers"), bot_layers=_si.get("bot_layers"),
+                                    can_fit_layer1=_rb["after_spacing_ok"], bot_dia=_bd,
+                                )
+                                if is_vj_pos_mode:
+                                    _elev_i = render_vertical_joint_elevation_svg(
+                                        clear_span=clear_span, joint_x=joint_x,
+                                        phiVn=_rb["phiVn"], Vu=_rb["Vu"], Vu_cap=_rb["Vu_cap"],
+                                        x_safe=_rb["x_safe"], reduction_factor=_rb["reduction_factor"],
+                                        sf_ok=_rb["sf_ok"], add_ea=_rb["add_ea"], main_dia=_rb["active_dia"],
+                                        tension_zone=_tz, bw=_si["bw"], H=_si["depth"],
+                                    )
+                                elif _can_mv_i:
+                                    _elev_i = render_vertical_joint_elevation_svg(
+                                        clear_span=clear_span, joint_x=0.0,
+                                        phiVn=_rb["phiVn"], Vu=_rb["phiVn"], Vu_cap=_rb["Vu_cap"],
+                                        x_safe=_rb["x_safe"], reduction_factor=1.0,
+                                        sf_ok=False, add_ea=_rb["add_ea"], main_dia=_rb["active_dia"],
+                                        tension_zone=_tz, bw=_si["bw"], H=_si["depth"],
+                                    )
+                            vj_report_items.append({
+                                "label": _lbl,
+                                "bw": _si["bw"], "H": _si["depth"], "cover": cover,
+                                "fck": fck, "fy": fy, "fyt": stirrup_fy,
+                                "main_dia": _md, "bot_dia": _bd,
+                                "top_bars": _si["top_count"], "bot_bars": _si["bot_count"],
+                                "st_dia": _si["st_dia"], "st_legs": _si["st_legs"], "st_spacing": _si["st_spacing"],
+                                "tension_zone": _tz, "surface_cond": surface_cond, "mu": mu,
+                                "calc_method": calc_method, "is_pos_mode": is_vj_pos_mode,
+                                "clear_span": clear_span, "joint_x": joint_x,
+                                "res": _rb, "vj_rec": _rec_i,
+                                "can_move_safe": _can_mv_i,
+                                "include_appx": _inc, "svg_html": _svg_i, "elev_svg_html": _elev_i,
+                            })
+                else:
+                    if vj_picked_manual:
+                        _pick_set = set(vj_picked_manual)
+                        for _i_m, _it_m in enumerate(st.session_state.vj_manual_basket):
+                            if f"{_i_m+1}. {_it_m['label']}" in _pick_set:
+                                _cp = dict(_it_m)
+                                _cp["include_appx"] = (
+                                    True if vj_appx_mode == "선택 부재 전체 별첨"
+                                    else ((not _cp["res"]["sf_ok"]) if vj_appx_mode == "NG 부재만 별첨" else False)
+                                )
+                                vj_report_items.append(_cp)
+                    if not vj_report_items:
+                        _cp = dict(vj_cur_item)
+                        _cp["include_appx"] = (
+                            True if vj_appx_mode == "선택 부재 전체 별첨"
+                            else ((not _cp["res"]["sf_ok"]) if vj_appx_mode == "NG 부재만 별첨" else False)
+                        )
+                        vj_report_items.append(_cp)
+
+                n_vj_appx = sum(1 for it in vj_report_items if it.get("include_appx"))
+                with va_c2:
+                    st.markdown(
+                        f"<div style='text-align:right; padding-top:1.35rem; font-size:0.84rem; font-weight:700; color:#1e3a8a;'>"
+                        f"수록 부재 <b>{len(vj_report_items)}개소</b> · 별첨 <b>{n_vj_appx}페이지</b></div>",
+                        unsafe_allow_html=True,
+                    )
+
+                vj_proj_doc = {
+                    **proj_shared,
+                    "doc_title": "RC 보 수직이어치기 전단마찰 구조안전성 검토",
+                    "review_date": datetime.now().strftime("%Y-%m-%d"),
+                }
+                vj_common_meta = {
+                    "fck": fck, "fy": fy, "fyt": stirrup_fy, "cover": cover,
+                    "surface_cond": surface_cond, "mu": mu,
+                    "calc_method": calc_method, "is_pos_mode": is_vj_pos_mode,
+                    "clear_span": clear_span, "joint_x": joint_x,
+                }
+                html_report = build_vertical_joint_opinion_report(
+                    project=vj_proj_doc,
+                    dxf_filename=st.session_state.dxf_filename,
+                    common_meta=vj_common_meta,
+                    items=vj_report_items,
+                    custom_notes=st.session_state.vj_report_notes if is_vj_admin else None,
+                    custom_opinion=st.session_state.vj_report_opinion if is_vj_admin else None,
+                )
+
+                safe_vj_tag = (
+                    f"{len(vj_report_items)}개소"
+                    if len(vj_report_items) > 1
+                    else ("".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in str(vj_report_items[0]["label"])).strip("_") or "보부재")
+                )
+                today_vj_tag = datetime.now().strftime("%Y%m%d")
+
+                with vj_action_slot:
+                    if not is_vj_admin:
+                        vc_html, vc_code, vc_go = st.columns([1.45, 1.35, 0.85], gap="small")
+                        with vc_html:
+                            st.download_button(
+                                label=f"🖨️ 구조검토의견서 ({len(vj_report_items)}개소) HTML 다운로드",
+                                data=html_report.encode("utf-8"),
+                                file_name=f"수직이어치기_구조검토의견서_{safe_vj_tag}_{today_vj_tag}.html",
+                                mime="text/html",
+                                type="primary",
+                                use_container_width=True,
+                                key="vj_dl_html_btn",
+                            )
+                        with vc_code:
+                            vj_sec_in = st.text_input(
+                                "관리자 모드 보안 코드",
+                                type="password",
+                                label_visibility="collapsed",
+                                placeholder="🔒 관리자 모드 보안 코드 (보고서 편집 · 정밀모드)",
+                                max_chars=24,
+                                key="vj_admin_code_input",
+                            )
+                        with vc_go:
+                            if st.button("🔓 관리자 모드 전환", use_container_width=True, key="vj_admin_unlock_btn"):
+                                if verify_admin_security_code(vj_sec_in):
+                                    st.session_state.precision_unlocked = True
+                                    st.session_state.excel_export_unlocked = True
+                                    st.toast("🔓 관리자 모드 전환 완료 — 보고서 문구 직접 편집이 활성화되었습니다.", icon="✅")
+                                    st.rerun()
+                                else:
+                                    st.error("관리자 보안 코드가 일치하지 않습니다.")
+                    else:
+                        vc_html, vc_lock = st.columns([2.8, 0.85], gap="small")
+                        with vc_html:
+                            st.download_button(
+                                label=f"🖨️ 구조검토의견서 ({len(vj_report_items)}개소) HTML 다운로드",
+                                data=html_report.encode("utf-8"),
+                                file_name=f"수직이어치기_구조검토의견서_{safe_vj_tag}_{today_vj_tag}.html",
+                                mime="text/html",
+                                type="primary",
+                                use_container_width=True,
+                                key="vj_dl_html_btn_adm",
+                            )
+                        with vc_lock:
+                            if st.button("🔒 관리자 종료", use_container_width=True, key="vj_relock_btn"):
+                                st.session_state.precision_unlocked = False
+                                st.session_state.excel_export_unlocked = False
+                                st.rerun()
+
+                st.markdown('<div style="height:0.4rem;"></div>', unsafe_allow_html=True)
+                n_vj_elev = sum(1 for it in vj_report_items if it.get("include_appx") and it.get("elev_svg_html"))
+                vj_est_h = min(1150 + len(vj_report_items) * 52 + (n_vj_appx - n_vj_elev) * 1080 + n_vj_elev * 1320, 14000)
+                vj_appx_lbl = f" + 별첨 {n_vj_appx}p" if n_vj_appx else ""
+                with st.expander(f"👁️ 구조검토의견서(갑지 {len(vj_report_items)}개소{vj_appx_lbl}) 실시간 미리보기", expanded=True):
+                    components.html(html_report, height=vj_est_h, scrolling=False)
+
+                # 기존 LaTeX 상세 수식 요약 보존 (접이식)
+                cmp_sym = r"\ge" if res["add_ea"] == 0 else "<"
+                if not res["sf_max_ok"]:
+                    judge_md_str = (
+                        f"🚨 상한강도 초과 NG (Vu > ΦVn,sf,max = {res['Vn_sf_max']:.1f} kN — 단면·강도 검토 필요)"
+                        + (f" / 추가 보강 +{res['add_ea']}-D{active_bar}" if res["add_ea"] > 0 else "")
+                    )
+                elif res["sf_ok"]:
+                    judge_md_str = "✅ 안전 (보강 불필요)"
+                else:
+                    judge_md_str = f"🚨 보강 필요 (D{active_bar} 철근 {res['add_ea']}EA 추가 배근)"
                 sf_max_html_str = "OK" if res["sf_max_ok"] else "NG (상한 초과)"
                 method_short = calc_method.split("(")[0].strip()
                 vj_fck_note = " ($\\sqrt{f_{ck}}$ 상한 8.4 MPa 적용)" if fck > 70.56 else ""
@@ -3593,16 +4125,7 @@ def render() -> None:
                     if is_vj_pos_mode
                     else ""
                 )
-
                 report_md = f"""
-        ### RC 보 부재 수직이어치기 전단마찰 구조검토 계산서
-
-        - **검토 대상 부재:** `{st.session_state.selected_beam_label}` (도면: `{st.session_state.dxf_filename or '수동 입력'}`)
-        - **적용 설계기준:** KDS 14 20 22 (콘크리트구조 전단 및 비틀림 설계기준)
-        - **검토 일시:** {datetime.now().strftime('%Y-%m-%d %H:%M')}
-
-        ---
-
         #### 1. 단면 및 재료 제원
         | 구분 | 항목 | 적용값 | 비고 |
         |:---:|:---|:---:|:---|
@@ -3611,15 +4134,11 @@ def render() -> None:
         | **주근 배근** | 상부근 (TOP) / 하부근 (BOT) | **{top_bars}-D{main_bar} / {bot_bars}-D{bot_bar}** | 인장측 1본당 $A_b = {res['As_active_unit']:.2f}\\text{{ mm}}^2$ |
         | **전단철근** | 스터럽 배근 (Stirrup) | **{stirrup_legs}-D{stirrup_bar} @ {stirrup_spacing:.0f}** | $A_{{sv}} = {res['Asv']:.2f}\\text{{ mm}}^2$ |
 
-        ---
-
         #### 2. 전단강도 검토 (KDS 14 20 22)
         - **콘크리트 전단강도 ($V_c$):** $\\frac{{1}}{{6}}\\sqrt{{f_{{ck}}}} b_w d = \\frac{{1}}{{6}}\\sqrt{{{res['fck_v']:g}}} \\times {bw:.0f} \\times {res['d']:.1f} \\div 1000 = \\mathbf{{{res['Vc']:.1f}\\text{{ kN}}}}${vj_fck_note}
         - **전단철근 전단강도 ($V_s$):** $\\frac{{A_{{sv}} f_{{yt}} d}}{{s}} = \\frac{{{res['Asv']:.1f} \\times {res['fyt_eff']:.0f} \\times {res['d']:.1f}}}{{{stirrup_spacing:.0f}}} \\div 1000 = \\mathbf{{{res['Vs']:.1f}\\text{{ kN}}}}$
         - **설계 전단강도 ($\\phi V_n$):** $0.75 \\times ({res['Vc']:.1f} + {min(res['Vs'], res['Vs_max']):.1f}) = \\mathbf{{{res['phiVn']:.1f}\\text{{ kN}}}}$
         - **스터럽 상세 검토:** $A_{{sv}} = {res['Asv']:.1f}\\text{{ mm}}^2$ vs $A_{{v,\\min}} = {res['Av_min']:.1f}\\text{{ mm}}^2$, 간격 $s = {stirrup_spacing:.0f}\\text{{ mm}}$ vs $s_{{\\max}} = {res['s_max']:.0f}\\text{{ mm}}$
-
-        ---
 
         #### 3. 수직이어치기면 전단마찰 상세 검토 (KDS 14 20 22 - 4.5)
         - **작용 계수전단력 ($V_u$):** $\\mathbf{{{res['Vu']:.1f}\\text{{ kN}}}}$ *(산정 기준: {method_short}, 감소계수 {res['reduction_factor']:.2f})*{pos_detail_md}
@@ -3630,53 +4149,8 @@ def render() -> None:
         - **보유 인장철근량 ($A_{{st}}$):** {res['tension_bars']} EA × {res['As_active_unit']:.2f} mm² = $\\mathbf{{{res['Ast']:.1f}\\text{{ mm}}^2}}$ *(전단마찰 내력 $V_{{\\text{{cap}}}} = {res['Vu_cap']:.1f}\\text{{ kN}}$, 무보강 최소 거리 $x_{{\\text{{safe}}}} = {res['x_safe']:.0f}\\text{{ mm}}$)*
         - **검토 결과:** $A_{{st}} ({res['Ast']:.1f}\\text{{ mm}}^2) {cmp_sym} A_{{vf}} ({res['Avf']:.1f}\\text{{ mm}}^2)$ → **{judge_md_str}**
         """
-                st.markdown(report_md)
-
-                elev_html_block = (
-                    f'<h3>보 종단면(입면도) 및 전단력 분포도(SFD) — 2차 본사 검토</h3>'
-                    f'<div style="text-align:center; margin: 16px 0;">{elev_svg_html}</div>'
-                    if (is_vj_pos_mode and elev_svg_html)
-                    else ""
-                )
-
-                html_report = f"""<!DOCTYPE html>
-        <html lang="ko">
-        <head>
-        <meta charset="utf-8">
-        <title>구조검토보고서 - {st.session_state.selected_beam_label}</title>
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap">
-        <style>
-        body {{ font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', sans-serif; max-width: 920px; margin: 30px auto; color: #1e293b; line-height: 1.6; }}
-        h1 {{ border-bottom: 3px solid #1e3a8a; padding-bottom: 10px; color: #0f172a; }}
-        table {{ width: 100%; border-collapse: collapse; margin: 16px 0; }}
-        th, td {{ border: 1px solid #cbd5e1; padding: 10px 12px; text-align: left; }}
-        th {{ background: #f1f5f9; font-weight: bold; }}
-        .box {{ background: #f8fafc; border-left: 5px solid #2563eb; padding: 14px 18px; margin: 16px 0; }}
-        </style>
-        </head>
-        <body>
-        <h1>RC 보 부재 수직이어치기 구조검토 계산근거</h1>
-        <p><b>검토 부재:</b> {st.session_state.selected_beam_label} | <b>검토 방식:</b> {method_short} | <b>검토 일자:</b> {datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
-        <div style="text-align:center; margin: 20px 0;">{svg_html}</div>
-        {elev_html_block}
-        <table>
-        <tr><th>항목</th><th>산정식 및 기준</th><th>결과값</th><th>판정</th></tr>
-        <tr><td>보 단면 / 유효춤</td><td>bw × H (d)</td><td>{bw:.0f} × {beam_depth:.0f} mm (d={res['d']:.1f} mm)</td><td>-</td></tr>
-        <tr><td>설계 전단강도 (ΦVn)</td><td>0.75 × (Vc={res['Vc']:.1f} + Vs={min(res['Vs'], res['Vs_max']):.1f})</td><td>{res['phiVn']:.1f} kN</td><td>{"OK" if res["stirrup_detail_ok"] else "배근 확인"}</td></tr>
-        <tr><td>적용 전단력 (Vu)</td><td>{method_short} (감소계수 {res['reduction_factor']:.2f})</td><td>{res['Vu']:.1f} kN</td><td>{"OK" if res["Vu"] <= res["phiVn"] + 0.1 else "초과"}</td></tr>
-        <tr><td>전단마찰 상한강도</td><td>Vu ≤ ΦVn,sf,max ({res['Vn_sf_max']:.1f} kN)</td><td>{res['Vu']:.1f} / {res['Vn_sf_max']:.1f} kN</td><td>{sf_max_html_str}</td></tr>
-        <tr><td>전단마찰 검토 (Avf vs Ast)</td><td>Vu={res['Vu']:.1f} kN, μ={mu}, x_safe={res['x_safe']:.0f}mm</td><td>요구 {res['Avf']:.1f} mm² / 보유 {res['Ast']:.1f} mm²</td><td><b>{judge_html_str}</b></td></tr>
-        </table>
-        </body>
-        </html>"""
-
-                st.download_button(
-                    label="🖨️ 인쇄/결재용 HTML 구조검토 계산근거 다운로드",
-                    data=html_report.encode("utf-8"),
-                    file_name=f"구조검토서_{st.session_state.selected_beam_label.replace(' ', '_')}.html",
-                    mime="text/html",
-                )
+                with st.expander("📐 KDS 산정식 상세 보기 (LaTeX 수식)", expanded=False):
+                    st.markdown(report_md)
 
 
         # =====================================================
@@ -3686,7 +4160,7 @@ def render() -> None:
             tab_h_detail, tab_h_schedule, tab_h_report = st.tabs([
                 "부재별 검토",
                 "전체 보 일괄 구조검토표",
-                "구조검토 근거",
+                "검토의견서 · 관리자 모드",
             ])
 
             hj_can_render = True
@@ -4551,15 +5025,421 @@ def render() -> None:
                 if not hj_can_render:
                     st.info("🔒 관리자 전용 정밀 검토 모드가 잠겨 있습니다. '부재별 검토' 탭에서 관리자 코드를 입력하거나 '일반 검토 모드'로 전환해 주세요.")
                 else:
-                    # 산정 근거 상세 수식 Expander (기본 닫힘)
                     st.markdown(
-                        '<div class="dw-section-card" style="margin-bottom:0.75rem;">'
+                        '<div class="dw-section-card" style="margin-bottom:0.65rem;">'
                         '<div class="dw-section-header">'
-                        '<div class="dw-section-title"><span class="dw-accent-bar"></span>수평 이어치기 구조검토 계산근거</div>'
-                        '<span class="dw-pill-blue">KDS 14 20 22 · 14 20 52</span>'
+                        '<div class="dw-section-title"><span class="dw-accent-bar"></span>수평 이어치기 구조검토의견서(갑지 · 별첨) 출력 및 관리자 모드</div>'
+                        '<span class="dw-pill-blue">A4 공식 의견서 · KDS 14 20 22 / 52</span>'
                         '</div></div>',
                         unsafe_allow_html=True,
                     )
+
+                    proj_h_shared = st.session_state.eq_project
+                    with st.expander("📋 의견서 문서정보 입력 (사업명 · 작성자 · 검토자 · 연락처)", expanded=False):
+                        hp1, hp2, hp3, hp4 = st.columns([1.6, 1.1, 1.1, 1.0], gap="small")
+                        with hp1:
+                            proj_h_shared["site_name"] = st.text_input("사업명 (현장명)", value=proj_h_shared.get("site_name", "(현장명 입력)"), key="hj_proj_site")
+                        with hp2:
+                            proj_h_shared["author"] = st.text_input("작성자", value=proj_h_shared.get("author", "㈜대우건설 건축기술팀"), key="hj_proj_author")
+                        with hp3:
+                            proj_h_shared["reviewer"] = st.text_input("검토자", value=proj_h_shared.get("reviewer", "㈜대우건설 건축기술팀"), key="hj_proj_reviewer")
+                        with hp4:
+                            proj_h_shared["contact"] = st.text_input("연락처", value=proj_h_shared.get("contact", "T : 02-2288-2788"), key="hj_proj_contact")
+
+                    is_hj_admin = bool(
+                        st.session_state.get("precision_unlocked", False)
+                        or st.session_state.get("excel_export_unlocked", False)
+                    )
+                    hj_default_notes = default_horizontal_notes_text(
+                        surface_cond, mu, anch_res["bar_dia"], anch_res["hook_90_ext"]
+                    )
+                    if "hj_report_notes" not in st.session_state:
+                        st.session_state.hj_report_notes = hj_default_notes
+                    if "hj_report_opinion" not in st.session_state:
+                        st.session_state.hj_report_opinion = ""
+                    if "hj_notes_ver" not in st.session_state:
+                        st.session_state.hj_notes_ver = 0
+
+                    hj_action_slot = st.container()
+
+                    # 의견서 수록 보 부재 검색·다중 선택 패널 (DXF: 즉시 검색 멀티선택 / 직접입력: 부재 장바구니)
+                    with st.container(border=True):
+                        if st.session_state.extracted_beams:
+                            hj_dxf_catalog = {}
+                            for _bn, _secs in st.session_state.extracted_beams.items():
+                                _fl, _ = split_floor_and_beam(_bn)
+                                for _sn, _si in _secs.items():
+                                    hj_dxf_catalog[f"{_bn} ({_sn})"] = (_bn, _sn, _si, _fl)
+                            hj_all_labels = list(hj_dxf_catalog.keys())
+                            hj_floor_opts = ["전체 층"] + list(dict.fromkeys(v[3] for v in hj_dxf_catalog.values()))
+                            cur_hj_lbl = st.session_state.selected_beam_label
+                            hj_dxf_sig_now = (st.session_state.dxf_filename, len(hj_all_labels))
+                            if (
+                                st.session_state.get("hj_rep_dxf_sig") != hj_dxf_sig_now
+                                or "hj_rep_selected" not in st.session_state
+                            ):
+                                st.session_state.hj_rep_dxf_sig = hj_dxf_sig_now
+                                st.session_state.hj_rep_selected = (
+                                    [cur_hj_lbl] if cur_hj_lbl in hj_dxf_catalog else (hj_all_labels[:1])
+                                )
+                                st.session_state.hj_rep_ms_ver = st.session_state.get("hj_rep_ms_ver", 0) + 1
+                            if "hj_rep_ms_ver" not in st.session_state:
+                                st.session_state.hj_rep_ms_ver = 0
+
+                            st.session_state.hj_rep_selected = [
+                                x for x in st.session_state.hj_rep_selected if x in hj_dxf_catalog
+                            ]
+
+                            hr_c1, hr_b1, hr_b2, hr_b3, hr_b4 = st.columns([1.25, 1.0, 1.15, 1.15, 0.9], gap="small")
+                            with hr_c1:
+                                hj_rep_floor = st.selectbox(
+                                    "층(Floor) 필터",
+                                    hj_floor_opts,
+                                    key="hj_rep_floor_filter",
+                                    label_visibility="collapsed",
+                                )
+                            hj_floor_labels = [
+                                lbl for lbl, meta in hj_dxf_catalog.items()
+                                if hj_rep_floor == "전체 층" or meta[3] == hj_rep_floor
+                            ]
+                            with hr_b1:
+                                if st.button("⭐ 현재 부재만", use_container_width=True, key="hj_rep_btn_cur"):
+                                    st.session_state.hj_rep_selected = [cur_hj_lbl] if cur_hj_lbl in hj_dxf_catalog else []
+                                    st.session_state.hj_rep_ms_ver += 1
+                                    st.rerun()
+                            with hr_b2:
+                                if st.button("🚨 NG 전체 선택", use_container_width=True, key="hj_rep_btn_ng"):
+                                    ng_h_picked = []
+                                    for _lbl, (_bn, _sn, _si, _) in hj_dxf_catalog.items():
+                                        if _lbl == cur_hj_lbl:
+                                            if not hj_res["hj_ok"]:
+                                                ng_h_picked.append(_lbl)
+                                        else:
+                                            _md = BAR_LIST[_si["main_bar_idx"]]
+                                            _tz = "하부 인장 (정모멘트 +M)" if (any(k in _sn.upper() for k in ("CENTER", "CEN", "MID")) or ("중앙" in _sn)) else "상부 인장 (부모멘트 -M)"
+                                            _H_i = float(_si["depth"])
+                                            _hj_i = min(max(hj_h_joint, 0.0), _H_i) if is_hj_precision_selected else (_H_i * 0.5)
+                                            _rh = evaluate_horizontal_joint(
+                                                bw=_si["bw"], H=_H_i, cover=cover,
+                                                fck=fck, fy=fy, fyt=stirrup_fy,
+                                                main_dia=_md, top_bars=_si["top_count"], bot_bars=_si["bot_count"],
+                                                st_dia=_si["st_dia"], st_legs=_si["st_legs"], st_spacing=_si["st_spacing"],
+                                                tension_zone=_tz, mu=mu, P_perm=hj_p_perm,
+                                                precision_mode=is_hj_precision_selected, h_joint=_hj_i,
+                                                use_actual_vu=hj_use_actual_vu, actual_vu_kN=hj_actual_vu_val,
+                                                moment_mode=hj_moment_mode, bot_dia=_si.get("bot_dia"),
+                                                is_isolated_rect=hj_is_isolated_rect,
+                                            )
+                                            if not _rh["hj_ok"]:
+                                                ng_h_picked.append(_lbl)
+                                    st.session_state.hj_rep_selected = ng_h_picked
+                                    st.session_state.hj_rep_ms_ver += 1
+                                    if not ng_h_picked:
+                                        st.toast("현재 조건에서 보강 필요(NG) 부재가 없습니다.", icon="✅")
+                                    st.rerun()
+                            with hr_b3:
+                                if st.button("📋 표시 층 전체", use_container_width=True, key="hj_rep_btn_fl"):
+                                    st.session_state.hj_rep_selected = list(dict.fromkeys(
+                                        st.session_state.hj_rep_selected + hj_floor_labels
+                                    ))
+                                    st.session_state.hj_rep_ms_ver += 1
+                                    st.rerun()
+                            with hr_b4:
+                                if st.button("🗑️ 초기화", use_container_width=True, key="hj_rep_btn_clr"):
+                                    st.session_state.hj_rep_selected = []
+                                    st.session_state.hj_rep_ms_ver += 1
+                                    st.rerun()
+
+                            hj_ms_opts = list(dict.fromkeys(st.session_state.hj_rep_selected + hj_floor_labels))
+                            hj_picked_labels = st.multiselect(
+                                f"🔍 의견서 수록 보 부재 검색·다중 선택 (총 {len(hj_all_labels)}개 단면 — 부호·층·END/CENTER 바로 검색)",
+                                options=hj_ms_opts,
+                                default=st.session_state.hj_rep_selected,
+                                placeholder="예: FG1, G2, B11, END, CENTER 입력해 바로 검색·선택",
+                                key=f"hj_rep_ms_{st.session_state.hj_rep_ms_ver}",
+                            )
+                            st.session_state.hj_rep_selected = hj_picked_labels
+                        else:
+                            if "hj_manual_basket" not in st.session_state:
+                                st.session_state.hj_manual_basket = []
+                            if "hj_manual_ver" not in st.session_state:
+                                st.session_state.hj_manual_ver = 0
+                            hm1_b, hm2_b, hm3_b = st.columns([2.2, 1.3, 0.9], gap="small")
+                            with hm1_b:
+                                hj_add_name = st.text_input(
+                                    "의견서에 추가할 부재명 (직접 입력 모드)",
+                                    value=f"보 부재 #{len(st.session_state.hj_manual_basket) + 1}",
+                                    key=f"hj_man_name_{st.session_state.hj_manual_ver}",
+                                )
+                            with hm2_b:
+                                st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+                                if st.button("➕ 현재 부재 의견서에 담기", use_container_width=True, key="hj_man_add_btn"):
+                                    _nm = hj_add_name.strip() or f"보 부재 #{len(st.session_state.hj_manual_basket) + 1}"
+                                    st.session_state.hj_manual_basket.append({
+                                        "label": _nm,
+                                        "bw": hj_bw, "H": hj_H, "cover": cover,
+                                        "fck": fck, "fy": fy, "fyt": stirrup_fy,
+                                        "main_dia": hj_main_dia, "bot_dia": hj_bot_dia,
+                                        "top_bars": hj_top_bars, "bot_bars": hj_bot_bars,
+                                        "st_dia": hj_st_dia, "st_legs": hj_st_legs, "st_spacing": hj_st_spacing,
+                                        "surface_cond": surface_cond, "mu": mu, "P_perm": hj_p_perm,
+                                        "hj_res": dict(hj_res), "anch_res": dict(anch_res),
+                                        "hj_svg_html": hj_svg_html,
+                                    })
+                                    st.session_state.hj_manual_ver += 1
+                                    st.toast(f"'{_nm}' 부재를 의견서 목록에 담았습니다.", icon="📌")
+                                    st.rerun()
+                            with hm3_b:
+                                st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+                                if st.button("🗑️ 목록 비우기", use_container_width=True, key="hj_man_clr_btn"):
+                                    st.session_state.hj_manual_basket = []
+                                    st.session_state.hj_manual_ver += 1
+                                    st.rerun()
+                            if st.session_state.hj_manual_basket:
+                                _hm_lbls = [f"{i+1}. {it['label']}" for i, it in enumerate(st.session_state.hj_manual_basket)]
+                                hj_picked_manual = st.multiselect(
+                                    f"📌 의견서 수록 대상 ({len(_hm_lbls)}건 담김 — 제외할 항목은 X 클릭)",
+                                    options=_hm_lbls,
+                                    default=_hm_lbls,
+                                    key=f"hj_man_ms_{st.session_state.hj_manual_ver}",
+                                )
+                            else:
+                                hj_picked_manual = []
+                                st.caption("💡 부재를 담지 않으면 현재 검토 중인 단일 부재 1건으로 의견서가 자동 생성됩니다.")
+
+                        ha_c1, ha_c2 = st.columns([2.6, 1.4], gap="small")
+                        with ha_c1:
+                            hj_appx_mode = st.radio(
+                                "별첨 상세 검토서 수록 범위",
+                                ["선택 부재 전체 별첨", "NG 부재만 별첨", "별첨 생략 (갑지만)"],
+                                index=0,
+                                horizontal=True,
+                                key="hj_rep_appx_mode",
+                            )
+
+                    if is_hj_admin:
+                        with st.expander("✏️ 보고서 문구 직접 편집 (관리자 모드 — 유의사항 · 종합의견)", expanded=True):
+                            hec1, hec2 = st.columns([1.45, 1.0], gap="medium")
+                            with hec1:
+                                st.session_state.hj_report_notes = st.text_area(
+                                    "시공 및 수평이어치기 관리 필수 유의사항 (한 줄당 1개 항목 · ':' 앞은 굵게 자동 서식)",
+                                    value=st.session_state.hj_report_notes,
+                                    height=140,
+                                    key=f"hj_notes_editor_{st.session_state.hj_notes_ver}",
+                                )
+                            with hec2:
+                                st.session_state.hj_report_opinion = st.text_area(
+                                    "수평전단 검토 의견 직접 수정 (비워두면 판정 결과에 따라 자동 생성)",
+                                    value=st.session_state.hj_report_opinion,
+                                    height=140,
+                                    placeholder="비워두면 기본 자동 의견 문구가 적용됩니다.",
+                                    key=f"hj_op_editor_{st.session_state.hj_notes_ver}",
+                                )
+                            her1, her2 = st.columns([1.4, 4.6])
+                            with her1:
+                                if st.button("↩️ 기본 문구로 되돌리기", use_container_width=True, key="hj_notes_reset_btn"):
+                                    st.session_state.hj_report_notes = hj_default_notes
+                                    st.session_state.hj_report_opinion = ""
+                                    st.session_state.hj_notes_ver += 1
+                                    st.rerun()
+                            with her2:
+                                st.caption("💡 수정한 문구는 아래 **실시간 미리보기**와 상단 **HTML 의견서 다운로드**에 즉시 반영됩니다.")
+
+                    hj_cur_item = {
+                        "label": st.session_state.selected_beam_label,
+                        "bw": hj_bw, "H": hj_H, "cover": cover,
+                        "fck": fck, "fy": fy, "fyt": stirrup_fy,
+                        "main_dia": hj_main_dia, "bot_dia": hj_bot_dia,
+                        "top_bars": hj_top_bars, "bot_bars": hj_bot_bars,
+                        "st_dia": hj_st_dia, "st_legs": hj_st_legs, "st_spacing": hj_st_spacing,
+                        "surface_cond": surface_cond, "mu": mu, "P_perm": hj_p_perm,
+                        "hj_res": hj_res, "anch_res": anch_res,
+                        "hj_svg_html": hj_svg_html,
+                    }
+
+                    hj_report_items = []
+                    if st.session_state.extracted_beams:
+                        target_hj_labels = hj_picked_labels if hj_picked_labels else [st.session_state.selected_beam_label]
+                        for _lbl in target_hj_labels:
+                            if _lbl == st.session_state.selected_beam_label:
+                                _it = dict(hj_cur_item)
+                                _it["include_appx"] = (
+                                    True if hj_appx_mode == "선택 부재 전체 별첨"
+                                    else ((not _it["hj_res"]["hj_ok"]) if hj_appx_mode == "NG 부재만 별첨" else False)
+                                )
+                                hj_report_items.append(_it)
+                            elif _lbl in hj_dxf_catalog:
+                                _bn, _sn, _si, _ = hj_dxf_catalog[_lbl]
+                                _md = BAR_LIST[_si["main_bar_idx"]]
+                                _bd = int(_si.get("bot_dia", _md))
+                                _tz = "하부 인장 (정모멘트 +M)" if (any(k in _sn.upper() for k in ("CENTER", "CEN", "MID")) or ("중앙" in _sn)) else "상부 인장 (부모멘트 -M)"
+                                _H_i = float(_si["depth"])
+                                _hj_i = min(max(hj_h_joint, 0.0), _H_i) if is_hj_precision_selected else (_H_i * 0.5)
+                                _rh = evaluate_horizontal_joint(
+                                    bw=_si["bw"], H=_H_i, cover=cover,
+                                    fck=fck, fy=fy, fyt=stirrup_fy,
+                                    main_dia=_md, top_bars=_si["top_count"], bot_bars=_si["bot_count"],
+                                    st_dia=_si["st_dia"], st_legs=_si["st_legs"], st_spacing=_si["st_spacing"],
+                                    tension_zone=_tz, mu=mu, P_perm=hj_p_perm,
+                                    precision_mode=is_hj_precision_selected, h_joint=_hj_i,
+                                    use_actual_vu=hj_use_actual_vu, actual_vu_kN=hj_actual_vu_val,
+                                    moment_mode=hj_moment_mode, bot_dia=_bd,
+                                    is_isolated_rect=hj_is_isolated_rect,
+                                )
+                                _ab_a = REBAR_AREA[hj_anch_dia]
+                                if _rh["Avf_req"] > 1e-6:
+                                    _n_a = max(int(math.ceil(_rh["Avf_req"] / _ab_a)), 1)
+                                    _avf_req_a = _rh["Avf_req"]
+                                    _avf_prov_a = _n_a * _ab_a
+                                    _s_a = round(1000.0 / _n_a, 1)
+                                else:
+                                    _avf_req_a = max(0.0, _rh["Avf_total"] - _rh["Avf_P"])
+                                    _avf_prov_a = max(_rh["Asv_1m_eq"], 1.0)
+                                    _s_a = float(_si["st_spacing"])
+                                    _n_a = max(int(round(_si["st_legs"] * (1000.0 / max(float(_si["st_spacing"]), 1.0)))), 1)
+                                _an_i = evaluate_horizontal_joint_anchorage(
+                                    bar_dia=hj_anch_dia, fck=fck, fy=fy,
+                                    H=_H_i, h_joint=_rh["h_joint"], cover=cover,
+                                    use_cover_07=hj_anch_use_07, use_excess_reduction=hj_anch_use_excess,
+                                    Avf_req=_avf_req_a, Avf_prov=_avf_prov_a, s_prov=_s_a, n_prov=_n_a,
+                                )
+                                _inc = (
+                                    True if hj_appx_mode == "선택 부재 전체 별첨"
+                                    else ((not _rh["hj_ok"]) if hj_appx_mode == "NG 부재만 별첨" else False)
+                                )
+                                _svg_h = ""
+                                if _inc:
+                                    _svg_h = render_horizontal_joint_svg(
+                                        bw=_si["bw"], H=_H_i, cover=cover, main_dia=_md,
+                                        top_bars=_si["top_count"], bot_bars=_si["bot_count"],
+                                        st_dia=_si["st_dia"], st_legs=_si["st_legs"], st_spacing=_si["st_spacing"],
+                                        tension_zone=_tz, hj_res=_rh,
+                                        top_layers=_si.get("top_layers"), bot_layers=_si.get("bot_layers"),
+                                        bot_dia=_bd,
+                                    )
+                                hj_report_items.append({
+                                    "label": _lbl,
+                                    "bw": _si["bw"], "H": _H_i, "cover": cover,
+                                    "fck": fck, "fy": fy, "fyt": stirrup_fy,
+                                    "main_dia": _md, "bot_dia": _bd,
+                                    "top_bars": _si["top_count"], "bot_bars": _si["bot_count"],
+                                    "st_dia": _si["st_dia"], "st_legs": _si["st_legs"], "st_spacing": _si["st_spacing"],
+                                    "surface_cond": surface_cond, "mu": mu, "P_perm": hj_p_perm,
+                                    "hj_res": _rh, "anch_res": _an_i,
+                                    "include_appx": _inc, "hj_svg_html": _svg_h,
+                                })
+                    else:
+                        if hj_picked_manual:
+                            _h_pick_set = set(hj_picked_manual)
+                            for _i_m, _it_m in enumerate(st.session_state.hj_manual_basket):
+                                if f"{_i_m+1}. {_it_m['label']}" in _h_pick_set:
+                                    _cp = dict(_it_m)
+                                    _cp["include_appx"] = (
+                                        True if hj_appx_mode == "선택 부재 전체 별첨"
+                                        else ((not _cp["hj_res"]["hj_ok"]) if hj_appx_mode == "NG 부재만 별첨" else False)
+                                    )
+                                    hj_report_items.append(_cp)
+                        if not hj_report_items:
+                            _cp = dict(hj_cur_item)
+                            _cp["include_appx"] = (
+                                True if hj_appx_mode == "선택 부재 전체 별첨"
+                                else ((not _cp["hj_res"]["hj_ok"]) if hj_appx_mode == "NG 부재만 별첨" else False)
+                            )
+                            hj_report_items.append(_cp)
+
+                    n_hj_appx = sum(1 for it in hj_report_items if it.get("include_appx"))
+                    with ha_c2:
+                        st.markdown(
+                            f"<div style='text-align:right; padding-top:1.35rem; font-size:0.84rem; font-weight:700; color:#1e3a8a;'>"
+                            f"수록 부재 <b>{len(hj_report_items)}개소</b> · 별첨 <b>{n_hj_appx}페이지</b></div>",
+                            unsafe_allow_html=True,
+                        )
+
+                    hj_proj_doc = {
+                        **proj_h_shared,
+                        "doc_title": "RC 보 수평이어치기 전단마찰 및 정착길이 구조안전성 검토",
+                        "review_date": datetime.now().strftime("%Y-%m-%d"),
+                    }
+                    hj_common_meta = {
+                        "fck": fck, "fy": fy, "fyt": stirrup_fy, "cover": cover,
+                        "surface_cond": surface_cond, "mu": mu, "P_perm": hj_p_perm,
+                        "precision_mode": is_hj_precision_selected,
+                        "is_isolated_rect": hj_is_isolated_rect,
+                        "anch_bar_dia": anch_res["bar_dia"],
+                        "anch_hook_ext": anch_res["hook_90_ext"],
+                    }
+                    hj_html_report = build_horizontal_joint_opinion_report(
+                        project=hj_proj_doc,
+                        dxf_filename=st.session_state.dxf_filename,
+                        common_meta=hj_common_meta,
+                        items=hj_report_items,
+                        custom_notes=st.session_state.hj_report_notes if is_hj_admin else None,
+                        custom_opinion=st.session_state.hj_report_opinion if is_hj_admin else None,
+                    )
+
+                    safe_hj_tag = (
+                        f"{len(hj_report_items)}개소"
+                        if len(hj_report_items) > 1
+                        else ("".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in str(hj_report_items[0]["label"])).strip("_") or "보부재")
+                    )
+                    today_hj_tag = datetime.now().strftime("%Y%m%d")
+
+                    with hj_action_slot:
+                        if not is_hj_admin:
+                            hc_html, hc_code, hc_go = st.columns([1.45, 1.35, 0.85], gap="small")
+                            with hc_html:
+                                st.download_button(
+                                    label=f"🖨️ 구조검토의견서 ({len(hj_report_items)}개소) HTML 다운로드",
+                                    data=hj_html_report.encode("utf-8"),
+                                    file_name=f"수평이어치기_구조검토의견서_{safe_hj_tag}_{today_hj_tag}.html",
+                                    mime="text/html",
+                                    type="primary",
+                                    use_container_width=True,
+                                    key="hj_html_dl_btn",
+                                )
+                            with hc_code:
+                                hj_sec_in = st.text_input(
+                                    "관리자 모드 보안 코드",
+                                    type="password",
+                                    label_visibility="collapsed",
+                                    placeholder="🔒 관리자 모드 보안 코드 (보고서 편집 · 정밀모드)",
+                                    max_chars=24,
+                                    key="hj_report_admin_code_input",
+                                )
+                            with hc_go:
+                                if st.button("🔓 관리자 모드 전환", use_container_width=True, key="hj_report_admin_unlock_btn"):
+                                    if verify_admin_security_code(hj_sec_in):
+                                        st.session_state.precision_unlocked = True
+                                        st.session_state.excel_export_unlocked = True
+                                        st.toast("🔓 관리자 모드 전환 완료 — 보고서 문구 직접 편집이 활성화되었습니다.", icon="✅")
+                                        st.rerun()
+                                    else:
+                                        st.error("관리자 보안 코드가 일치하지 않습니다.")
+                        else:
+                            hc_html, hc_lock = st.columns([2.8, 0.85], gap="small")
+                            with hc_html:
+                                st.download_button(
+                                    label=f"🖨️ 구조검토의견서 ({len(hj_report_items)}개소) HTML 다운로드",
+                                    data=hj_html_report.encode("utf-8"),
+                                    file_name=f"수평이어치기_구조검토의견서_{safe_hj_tag}_{today_hj_tag}.html",
+                                    mime="text/html",
+                                    type="primary",
+                                    use_container_width=True,
+                                    key="hj_html_dl_btn_adm",
+                                )
+                            with hc_lock:
+                                if st.button("🔒 관리자 종료", use_container_width=True, key="hj_report_relock_btn"):
+                                    st.session_state.precision_unlocked = False
+                                    st.session_state.excel_export_unlocked = False
+                                    st.rerun()
+
+                    st.markdown('<div style="height:0.4rem;"></div>', unsafe_allow_html=True)
+                    hj_est_h = min(1150 + len(hj_report_items) * 52 + n_hj_appx * 1160, 14000)
+                    hj_appx_lbl = f" + 별첨 {n_hj_appx}p" if n_hj_appx else ""
+                    with st.expander(f"👁️ 구조검토의견서(갑지 {len(hj_report_items)}개소{hj_appx_lbl}) 실시간 미리보기", expanded=True):
+                        components.html(hj_html_report, height=hj_est_h, scrolling=False)
+
+                    # 기존 LaTeX 상세 수식 요약 보존 (접이식)
                     hj_sec_shape_lbl = "독립보 직사각형" if hj_res["is_isolated_rect"] else "슬래브 일체 T형보"
                     hj_prec_note = (
                         f"\n> **압축·인장면 적용 ({hj_res['moment_mode_label']} · {hj_sec_shape_lbl}):** "
@@ -4597,88 +5477,6 @@ def render() -> None:
              $$l_{{dh}} = \\max\\left(\\frac{{0.24 \\times {anch_res['fy_eff']:.0f}}}{{{anch_res['sqrt_fck']:.2f}}} \\times {anch_res['db']:.2f} \\times {anch_res['cover_07_factor']:.1f} \\times {anch_res['excess_factor']:.3f},\\; 8d_b,\\; 150\\right) = \\mathbf{{{anch_res['ldh']:.1f}\\text{{ mm}}}} \\quad (l_{{dh}}+{anch_res['ldh_cover_eff']:.0f} = \\mathbf{{{anch_res['req_h_hook']:.1f}\\text{{ mm}}}})$$
            - **상·하부 개별 가용 깊이 & 판정:** 상부(일자 {anch_res['top']['straight']['h_avail']:.0f}mm / 90° {anch_res['top']['hook90']['h_avail']:.0f}mm → {anch_res['top']['status_label']}) · 하부(일자 {anch_res['bot']['straight']['h_avail']:.0f}mm / 90° {anch_res['bot']['hook90']['h_avail']:.0f}mm → {anch_res['bot']['status_label']})
         """
-                    st.markdown(hj_formula_md)
-
-                    # 6. 수평 이어치기 HTML 보고서 다운로드 (단일 부재)
-                    hj_mode_title = "정밀 검토 모드 (타설 높이 Q/I 반영)" if is_hj_precision_selected else "일반 검토 모드 (표준 보수적)"
-                    hj_dowel_html_rows = "".join(
-                        f"<tr><td>{opt['보강근 규격']}</td><td>{opt['1m당 최소 본수 (EA/m)']}</td><td>{opt['1열(1가닥) 배근 간격']}</td><td>{opt['2열(양측 2가닥) 배근 간격']}</td></tr>"
-                        for opt in hj_res["dowel_options"]
-                    ) if hj_res["dowel_options"] else "<tr><td colspan='4'>기존 스터럽으로 안전 (추가 보강 불필요)</td></tr>"
-
-                    hj_judge_html_str = (
-                        "NG - 콘크리트 압괴 상한 초과 (단면 검토 필요)"
-                        if not hj_res["hj_max_ok"]
-                        else (
-                            "OK - 보강 불필요"
-                            if hj_res["hj_ok"]
-                            else f"NG - 보강 필요, s_req={hj_res['s_req_practical']}mm"
-                        )
-                    )
-                    hj_mat_html_str = (
-                        f"fck={fck} / 보강근 fy={hj_res['fy_vf_eff']:.0f} MPa"
-                        + (f" (입력 {fy}→500 제한)" if hj_res["fy_vf_capped"] else "")
-                        + f" / 전단철근 fyt={hj_res['fyt_eff']:.0f} MPa"
-                        + (f" (입력 {stirrup_fy}→500 제한)" if hj_res["fyt_capped"] else "")
-                        + f" / μ = {mu}"
-                    )
-                    anch_sqrt_html = (
-                        f"sqrt(fck) 상한 8.4 MPa 적용 (입력 fck={fck} MPa)"
-                        if anch_res["sqrt_fck_capped"]
-                        else f"√fck = {anch_res['sqrt_fck']:.2f} MPa"
-                    )
-                    hj_html_report = f"""<!DOCTYPE html>
-        <html lang="ko">
-        <head>
-        <meta charset="utf-8">
-        <title>수평 이어치기 구조검토서 - {st.session_state.selected_beam_label}</title>
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap">
-        <style>
-        body {{ font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', sans-serif; max-width: 920px; margin: 30px auto; color: #1e293b; line-height: 1.6; }}
-        h1 {{ border-bottom: 3px solid #137fec; padding-bottom: 10px; color: #0f172a; }}
-        table {{ width: 100%; border-collapse: collapse; margin: 14px 0; }}
-        th, td {{ border: 1px solid #cbd5e1; padding: 9px 12px; text-align: left; }}
-        th {{ background: #f1f5f9; font-weight: bold; }}
-        .badge {{ display:inline-block; background:#eff6ff; color:#1d4ed8; padding:4px 10px; border-radius:999px; font-weight:bold; font-size:13px; }}
-        </style>
-        </head>
-        <body>
-        <h1>🏗️ RC 보 수평 이어치기 전단마찰 구조검토서</h1>
-        <p><b>검토 부재:</b> {st.session_state.selected_beam_label} | <span class="badge">{hj_mode_title}</span> | <b>검토 일시:</b> {datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
-        <div style="text-align:center; margin: 18px 0;">{hj_svg_html}</div>
-        <table>
-        <tr><th>구분</th><th>산정 조건 / 기준</th><th>검토 결과</th></tr>
-        <tr><td>보 단면 / 유효춤</td><td>bw × H (d)</td><td>{hj_bw:.0f} × {hj_H:.0f} mm (d = {hj_res['d']:.1f} mm)</td></tr>
-        <tr><td>재료 및 마찰계수</td><td>fck / fy,vf / fyt (≤500 MPa 제한) / μ</td><td>{hj_mat_html_str}</td></tr>
-        <tr><td>기존 스터럽 배근</td><td>Asv,1m = Asv × 1000 / s</td><td>{hj_st_legs}-D{hj_st_dia} @ {hj_st_spacing:.0f} ({hj_res['Asv_1m']:.1f} mm²/m)</td></tr>
-        <tr><td>공칭전단강도 (Vn)</td><td>{hj_res['shear_basis_str']}</td><td>{hj_res['Vn_eff_kN']:.1f} kN (Vc={hj_res['Vc_kN']:.1f} + Vs={hj_res['Vs_kN']:.1f})</td></tr>
-        <tr><td>타설 높이 & 저감계수</td><td>{hj_res['moment_mode_label']} | h_joint={hj_res['h_joint']:.0f}mm (y_comp={hj_res['y_comp']:.0f}mm, c={hj_res['c_depth']:.1f}mm)</td><td>αq = {hj_res['alpha_q']:.3f}</td></tr>
-        <tr><td>1m당 작용 수평전단력 / 상한</td><td>Vnh,1m ≤ Vnh,max (KDS 14 20 22 압괴상한)</td><td>{hj_res['Vnh_1m_kN']:.1f} / {hj_res['Vnh_max_1m_kN']:.1f} kN/m ({"OK" if hj_res["hj_max_ok"] else "NG - 상한 초과"})</td></tr>
-        <tr><td>총 필요 전단마찰철근량</td><td>Avf,total = Vnh,1m / (fy × μ)</td><td>{hj_res['Avf_total']:.1f} mm²/m</td></tr>
-        <tr><td><b>최종 추가 보강 소요량</b></td><td><b>Avf,req = max(0, Avf,total - Asv,1m,eq - Avf,P)</b></td><td><b>{hj_res['Avf_req']:.1f} mm²/m ({hj_judge_html_str})</b></td></tr>
-        </table>
-        <h3>현장 보강 대안 (추가 다우얼바 배근표)</h3>
-        <table>
-        <tr><th>규격</th><th>1m당 최소 본수</th><th>1열(1가닥) 간격</th><th>2열(양측 2가닥) 간격</th></tr>
-        {hj_dowel_html_rows}
-        </table>
-        <h3>전단마찰보강근 정착길이 및 상·하부 개별 정착 제한 검토 (KDS 14 20 52)</h3>
-        <p><b>검토 규격:</b> D{anch_res['bar_dia']} (db={anch_res['db']:.2f} mm, fy={anch_res['fy_eff']:.0f} MPa, {anch_sqrt_html}, 순피복 c={anch_res['cover']:.0f} mm, 피복보정={anch_res['cover_07_factor']:.1f}, 초과저감 ψ_excess={anch_res['excess_factor']:.3f})</p>
-        <table>
-        <tr><th>구분 / 검토 구간</th><th>일자(직선) 배근 (ld={anch_res['ld']:.0f}mm, 필요 {anch_res['req_h_straight']:.0f}mm)</th><th>90° 표준갈고리 (ldh={anch_res['ldh']:.0f}mm, 필요 {anch_res['req_h_hook']:.0f}mm, 12db={anch_res['hook_90_ext']:.0f}mm)</th></tr>
-        <tr><td>상부 구간 (h_상 = {anch_res['h_top']:.0f} mm)</td><td>가용 {anch_res['top']['straight']['h_avail']:.1f}mm → <b>{anch_res['top']['straight']['status_label']}</b> ({anch_res['top']['straight']['excess_msg']})</td><td>가용 {anch_res['top']['hook90']['h_avail']:.1f}mm → <b>{anch_res['top']['hook90']['status_label']}</b> ({anch_res['top']['hook90']['excess_msg']})</td></tr>
-        <tr><td>하부 구간 (h_하 = {anch_res['h_bot']:.0f} mm)</td><td>가용 {anch_res['bot']['straight']['h_avail']:.1f}mm → <b>{anch_res['bot']['straight']['status_label']}</b> ({anch_res['bot']['straight']['excess_msg']})</td><td>가용 {anch_res['bot']['hook90']['h_avail']:.1f}mm → <b>{anch_res['bot']['hook90']['status_label']}</b> ({anch_res['bot']['hook90']['excess_msg']})</td></tr>
-        <tr><td>시공 주의 및 D16 이하 스터럽 안내</td><td colspan="2">※ 90° 갈고리 0.7 저감 적용 조건: 측면 피복 65mm 이상(스터럽에서 안쪽 이격) 및 단부 피복 50mm 이상 확보, 90° 구부림 끝단(12db)은 보 길이 방향(종방향)으로 배근. 지진하중 저항 등 철근 항복강도(fy)의 완전 발휘가 필수인 구간에는 초과철근 저감 적용 불가.<br/>※ D16 이하 스터럽(KDS 14 20 52 4.4.4(2)): 상·하부 종방향 주철근을 둘러싸는 90°/135° 스터럽 갈고리(연장 6db 이상)로 단부 정착 가능. D19 이상 철근 또는 단독 다웰근은 간이 정착 적용 불가(상·하부 각각 정착길이 확보 또는 기계적 정착 등 별도 검토 필요).</td></tr>
-        </table>
-        </body>
-        </html>"""
-
-                    st.download_button(
-                        label="🖨️ 수평 이어치기 구조검토 계산근거 다운로드",
-                        data=hj_html_report.encode("utf-8"),
-                        file_name=f"수평이어치기_검토서_{st.session_state.selected_beam_label.replace(' ', '_')}.html",
-                        mime="text/html",
-                        key="hj_html_dl_btn",
-                    )
+                    with st.expander("📐 KDS 산정식 상세 보기 (LaTeX 수식)", expanded=False):
+                        st.markdown(hj_formula_md)
 

@@ -377,7 +377,7 @@
 
       // 4. 콘크리트 강도 fck
       const tdFck = document.createElement("td");
-      tdFck.appendChild(makeNumInput(row.fck, 24.0, 15.0, 80.0, 1.0, 1, (v) => {
+      tdFck.appendChild(makeNumInput(row.fck, 24.0, 0.0, 80.0, 1.0, 1, (v) => {
         if (stateRows[idx].fck !== v) { stateRows[idx].fck = v; emitChange(); }
       }));
       tr.appendChild(tdFck);

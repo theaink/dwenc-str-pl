@@ -460,11 +460,15 @@ def build_html_opinion_report(
             f"아웃리거 전개 없음 (콘크리트 양생강도 {common['fck_min']:.0f} MPa 이상 확보 조건)"
         )
 
+    slab_ng_cnt = sum(
+        1 for r in results
+        if r["final_level"] == "ng" and r.get("struct_type") != "기초(내수압포함)"
+    )
     if custom_slab_comment and str(custom_slab_comment).strip():
         slab_comment = "<br>".join(
             escape(ln.strip()) for ln in str(custom_slab_comment).splitlines() if ln.strip()
         )
-    elif ng_cnt > 0:
+    elif slab_ng_cnt > 0:
         slab_comment = (
             "• <b style='color:#dc2626;'>[주의]</b> 일부 장비가 보·기둥 여유하중, 슬래브 실제 휨강도(단부상부 φMn- / 중앙하부 φMn+), 또는 펀칭전단(φVc) 기준을 초과(NG)합니다. "
             "해당 장비는 적재하중 감량, 운행경로 조정, 또는 하부 J/S 보강(30t/본, 최하층 기초까지 설치) 후 투입해야 합니다."
@@ -1878,10 +1882,15 @@ def build_excel_workbook_bytes(
         r3 += 1
 
         zt_s3 = f"IFERROR(INDEX({s2}!$C${z_start}:$C${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),\"-\")"
+        zfck_s3 = f"IFERROR(INDEX({s2}!$E${z_start}:$E${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
         zlav_s3 = f"IFERROR(INDEX({s2}!$R${z_start}:$R${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
         zpm_p_s3 = f"IFERROR(INDEX({s2}!$S${z_start}:$S${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
         zpm_n_s3 = f"IFERROR(INDEX({s2}!$T${z_start}:$T${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
         zpvc_s3 = f"IFERROR(INDEX({s2}!$U${z_start}:$U${z_end},MATCH({s2}!E{re_row},{s2}!$A${z_start}:$A${z_end},0)),0)"
+        is_mat_out_s3 = f'AND({zt_s3}="기초(내수압포함)",{s2}!Y{re_row}="검토",N({s2}!Z{re_row})>0)'
+        pu_out_s3 = f"ROUND({s2}!Z{re_row}*1.6,1)"
+        fck_req_s3 = f"ROUND({pu_out_s3}/(0.65*0.85*{s2}!$F$6*{s2}!$F$6/1000),2)"
+        wb_cap_s3 = f"ROUND(0.65*0.85*MAX({zfck_s3},0)*200*200/1000,1)"
 
         step_rows = [
             ("0. 하중 산정", "운행 총중량 P = 자체 W + 적재", f"={s2}!H{re_row}", "kN", "P = W_자체 + W_적재 (지게차 빈차 제원 시 정격적재 ton×10 자동 가산)", '="자체 "&TEXT(' + f"{s2}!F{re_row}" + ',"0.0")&"kN"'),
@@ -1893,7 +1902,14 @@ def build_excel_workbook_bytes(
             ("2차-① (중앙하부)", "중앙 계수휨 +Mu vs 하부 φMn+", f"={s2}!P{re_row}", "kN·m/m", '="+Mu = 1.2·MD+ + 1.6·Meq+  ≤  φMn+(중앙하부) = "&TEXT(' + zpm_p_s3 + ',"0.0")&" kN·m/m"', f"={s2}!Q{re_row}"),
             ("2차-② (단부상부)", "단부 고정휨 MD- 및 장비휨 Meq-", f"={s2}!S{re_row}", "kN·m/m", "RC라멘: MD-=wD·Leff²/10, Meq-=MAX(0.385M0, 양스팬걸침)/beff | 무량판 주열대: MD-=0.085·wD·Leff², Meq-=1.35·Meq+", '="MD-="&TEXT(' + f"{s2}!R{re_row}" + ',"0.00")'),
             ("2차-② (단부상부)", "단부 계수휨 -Mu vs 상부 φMn-", f"={s2}!T{re_row}", "kN·m/m", '="-Mu = 1.2·MD- + 1.6·Meq-  ≤  φMn-(단부상부) = "&TEXT(' + zpm_n_s3 + ',"0.0")&" kN·m/m"', f"={s2}!U{re_row}"),
-            ("3차 (바퀴펀칭)", "최대 윤하중 Pw 및 계수전단 Vu", f"={s2}!W{re_row}", "kN", '="Pw(축구성별 20~45%·P) = "&TEXT(' + f"{s2}!V{re_row}" + ',"0.0")&"kN  →  Vu = 1.6·Im·Pw ≤ φVc ("&TEXT(' + zpvc_s3 + ',"#,##0.0")&"kN, λs 반영)"', f"={s2}!X{re_row}"),
+            (
+                f'=IF({is_mat_out_s3},"3차 (아웃리거지압)",IF({zt_s3}="기초(내수압포함)","3차 (바퀴지압·펀칭)","3차 (바퀴펀칭)"))',
+                f'=IF({is_mat_out_s3},"아웃리거 계수하중 Pu 및 지압강도",IF({zt_s3}="기초(내수압포함)","바퀴 계수전단 Vu vs min(지압, 펀칭)","최대 윤하중 Pw 및 계수전단 Vu"))',
+                f'=IF({is_mat_out_s3},{pu_out_s3},{s2}!W{re_row})',
+                "kN",
+                f'=IF({is_mat_out_s3},"Pout(0.7·P) = "&TEXT({s2}!Z{re_row},"0.0")&"kN → Pu = 1.6·Pout, 지압판 B="&{s2}!$F$6&"mm → 요구 fck="&TEXT({fck_req_s3},"0.00")&" ≤ "&TEXT({zfck_s3},"0.0")&"MPa",IF({zt_s3}="기초(내수압포함)","Pw = "&TEXT({s2}!V{re_row},"0.0")&"kN → Vu = 1.6·Im·Pw ≤ min(바퀴지압 22.1·fck="&TEXT({wb_cap_s3},"#,##0.0")&", φVc="&TEXT({zpvc_s3},"#,##0.0")&"kN)","Pw(축구성별 20~45%·P) = "&TEXT({s2}!V{re_row},"0.0")&"kN  →  Vu = 1.6·Im·Pw ≤ φVc ("&TEXT({zpvc_s3},"#,##0.0")&"kN, λs 반영)"))',
+                f"={s2}!X{re_row}",
+            ),
         ]
 
         for stg, item_nm, f_val_str, unit_s, desc_formula, judge_f in step_rows:
