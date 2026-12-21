@@ -18,6 +18,7 @@ from core.theme import (
     render_section_header,
     render_topbar,
 )
+from modules.common.mini_helper import render_mini_helper
 from modules.equip_load.db import (
     load_equipment_db,
     load_user_prefs,
@@ -1447,3 +1448,7 @@ def render() -> None:
                     row_d[f"h={hh}mm φMn (kN·m/m)"] = f"{ev['phi_Mn']:.1f}"
                 ref_rows.append(row_d)
             st.dataframe(pd.DataFrame(ref_rows), use_container_width=True, hide_index=True)
+
+        ng_list = [r["final_status"] for r in results if str(r.get("final_status", "")).startswith("NG")]
+        with st.sidebar:
+            render_mini_helper("equip_load", title="장비운행 도우미", current_ng_statuses=ng_list)

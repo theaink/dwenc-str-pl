@@ -11,6 +11,7 @@ import re
 from datetime import datetime
 from core.auth import ADMIN_SECURITY_CODE as ADMIN_PRECISION_CODE, verify_admin_security_code
 from core.theme import render_input_panel_header
+from modules.common.mini_helper import render_mini_helper
 from modules.beam_joint.report import (
     build_horizontal_joint_opinion_report,
     build_vertical_joint_opinion_report,
@@ -2874,6 +2875,9 @@ def render() -> None:
             cover = st.number_input("순피복두께 cc (mm)", min_value=20.0, max_value=120.0, value=50.0, step=5.0)
             surface_cond = st.selectbox("이어치기면 표면 상태 (마찰계수 μ)", list(ROUGHNESS_FACTOR.keys()), index=0)
             mu = ROUGHNESS_FACTOR[surface_cond]
+
+        with st.sidebar:
+            render_mini_helper("beam_joint", title="보 이어치기 도우미")
 
 
     with col_main:
