@@ -22,7 +22,7 @@ PLATFORM_CSS = """
     /* 와이드 화면 전체 활용 */
     .block-container {
         max-width: 100% !important;
-        padding: 0.9rem 1.8rem 2.6rem 1.8rem !important;
+        padding: 1.6rem 1.8rem 2.6rem 1.8rem !important;
     }
 
     /* =====================================================================
@@ -1180,6 +1180,31 @@ PLATFORM_CSS = """
     }
     div[data-testid="stExpander"] details[open] > summary::before {
         content: "▼";
+    }
+
+    /* 1) Streamlit 상단 고정 헤더 배경 투명화 (사이드바 토글 버튼은 유지) */
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+        height: 2.2rem !important;
+        pointer-events: none;
+    }
+    header[data-testid="stHeader"] button {
+        pointer-events: auto;
+    }
+
+    /* 2) 우측 Fork / GitHub / ⋮ 메뉴 및 상단 장식선 숨김 */
+    [data-testid="stToolbar"],
+    [data-testid="stDecoration"],
+    #MainMenu {
+        display: none !important;
+    }
+
+    /* 3) 본문·사이드바 상단 여백 확보 (제목·버튼 잘림 방지) */
+    .block-container {
+        padding-top: 1.6rem !important;
+    }
+    section[data-testid="stSidebar"] > div:first-child {
+        padding-top: 1.4rem !important;
     }
 </style>
 """

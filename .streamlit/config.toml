@@ -15,3 +15,6 @@ primaryColor = "#137fec"
 backgroundColor = "#ffffff"
 secondaryBackgroundColor = "#eff6ff"
 textColor = "#0f172a"
+
+[client]
+toolbarMode = "minimal"
