@@ -1,0 +1,9 @@
+[project]
+name = "dwenc-str-pl"
+version = "0.2.0"
+description = "DAEWOO E&C Structural Engineering Technical Support Platform"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

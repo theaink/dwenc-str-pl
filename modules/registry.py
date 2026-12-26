@@ -159,6 +159,13 @@ def _load_equip_load():
     return mod.render
 
 
+def _load_tower_crane_pile():
+    import importlib
+    import modules.tower_crane_pile.page as mod
+    importlib.reload(mod)
+    return mod.render
+
+
 ACTIVE_MODULES: List[PlatformModule] = [
     PlatformModule(
         id="equip_load",
@@ -184,6 +191,18 @@ ACTIVE_MODULES: List[PlatformModule] = [
         pictogram_svg=PICTO_BEAM_JOINT,
         render_loader=_load_beam_joint,
     ),
+    PlatformModule(
+        id="tower_crane_pile",
+        name="타워크레인 PHC 말뚝기초 검토",
+        short_name="타워크레인 기초",
+        category="가설·기초 검토",
+        icon="🏗️",
+        version="v1.0",
+        summary="타워크레인 360° 선회하중(M, V, H, Mt)에 대한 PHC 말뚝 최적 배치, KDS 기초판 전단·배근 및 MIDAS GEN NX 연동을 수행합니다.",
+        kds_refs=["KDS 14 20", "KDS 11 50", "MIDAS GEN NX"],
+        pictogram_svg=PICTO_TOWER_CRANE_FDN,
+        render_loader=_load_tower_crane_pile,
+    ),
 ]
 
 
@@ -199,12 +218,6 @@ UPCOMING_MODULES = [
         "summary": "건설용 호이스트 설치 구간의 슬래브·기초 반력, 펀칭전단 및 하부 서포트 보강 검토.",
         "tags": ["가설양중", "슬래브·기초 반력"],
         "pictogram_svg": PICTO_HOIST_FDN,
-    },
-    {
-        "name": "타워크레인 기초 검토",
-        "summary": "타워크레인 축하중·전도모멘트에 대한 기초판 지내력, 말뚝 반력 및 정착 안전성 검토.",
-        "tags": ["전도·지내력", "매트·파일기초"],
-        "pictogram_svg": PICTO_TOWER_CRANE_FDN,
     },
 ]
 
