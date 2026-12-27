@@ -418,22 +418,26 @@ def build_interactive_3d_slew_html(
     height: 100%;
   }}
   .tc3d-head {{
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 6px;
+    flex-shrink: 0;
   }}
   .tc3d-title {{
-    font-size: 12.5px; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 6px;
+    white-space: nowrap; min-width: 0;
   }}
   .tc3d-badge {{
     font-size: 10px; font-weight: 800; color: #1d4ed8; background: #eff6ff;
     border: 1px solid #bfdbfe; border-radius: 999px; padding: 2px 8px;
+    min-width: 118px; text-align: center; font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }}
   .tc3d-btns {{
-    display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+    display: flex; align-items: center; gap: 3.5px; flex-wrap: nowrap; flex-shrink: 0;
   }}
   .tc-btn {{
     border: 1px solid #cbd5e1; background: #f8fafc; color: #334155;
-    font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px;
-    cursor: pointer; transition: all 0.12s ease;
+    font-size: 10px; font-weight: 700; padding: 3px 6.5px; border-radius: 6px;
+    cursor: pointer; transition: all 0.12s ease; white-space: nowrap;
   }}
   .tc-btn:hover {{ background: #e2e8f0; color: #0f172a; }}
   .tc-btn.active {{ background: #137fec; border-color: #137fec; color: #ffffff; }}
@@ -444,17 +448,18 @@ def build_interactive_3d_slew_html(
 
   .tc3d-stage {{
     display: grid; grid-template-columns: 1.28fr 1fr; gap: 10px; align-items: stretch;
-    flex: 1; min-height: 0;
+    flex: 1; min-height: 0; overflow: hidden;
   }}
   .tc3d-canvas-wrap {{
     position: relative; background: linear-gradient(180deg, #f8fbff 0%, #f1f5f9 100%);
-    border: 1px solid #dbeafe; border-radius: 9px; overflow: hidden; height: 100%; min-height: 430px;
+    border: 1px solid #dbeafe; border-radius: 9px; overflow: hidden;
+    height: 100%; min-height: 0;
     cursor: grab; user-select: none;
   }}
   .tc3d-canvas-wrap:active {{ cursor: grabbing; }}
   #cv_{safe_id} {{ width: 100%; height: 100%; display: block; }}
   .tc3d-hint {{
-    position: absolute; left: 8px; bottom: 7px; font-size: 9.8px; font-weight: 700;
+    position: absolute; left: 8px; bottom: 7px; font-size: 9.6px; font-weight: 700;
     color: #475569; background: rgba(255,255,255,0.88); padding: 2px 7px;
     border-radius: 5px; border: 1px solid #e2e8f0; pointer-events: none;
   }}
@@ -484,16 +489,17 @@ def build_interactive_3d_slew_html(
   .dot {{ display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; }}
 
   .tc3d-right {{
-    display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 430px;
+    display: flex; flex-direction: column; gap: 8px;
+    height: 100%; min-height: 0; overflow: hidden;
   }}
   .polar-box {{
     flex: 1; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 9px;
-    padding: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    min-height: 290px;
+    padding: 5px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 0; overflow: hidden;
   }}
-  #polar_{safe_id} {{ width: 100%; height: 100%; max-height: 350px; display: block; }}
+  #polar_{safe_id} {{ width: 100%; height: 100%; max-height: 100%; display: block; }}
   .kpi-mini-grid {{
-    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px; flex-shrink: 0;
   }}
   .kpi-mini {{
     background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 8px;
@@ -507,7 +513,7 @@ def build_interactive_3d_slew_html(
   .bar-fill {{ height: 100%; border-radius: 99px; transition: width 0.08s linear; }}
 
   .slider-row {{
-    display: flex; align-items: center; gap: 10px;
+    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
     background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 10px;
   }}
   .slider-lbl {{ font-size: 11px; font-weight: 800; color: #1e293b; white-space: nowrap; }}
@@ -523,7 +529,7 @@ def build_interactive_3d_slew_html(
 <div class="tc3d-card">
   <div class="tc3d-head">
     <div class="tc3d-title">
-      <span>🏗️ 3D 타워크레인 선회 · 말뚝 반력 · 360° 포락도 연동 뷰어</span>
+      <span>🏗️ 3D 타워 선회 · 말뚝 컨투어 · 포락도</span>
       <span class="tc3d-badge" id="combo_badge_{safe_id}"></span>
     </div>
     <div class="tc3d-btns">
@@ -693,8 +699,8 @@ def build_interactive_3d_slew_html(
     const z2 = y1 * sp + z1 * cp;
     const persp = 36.0 / (36.0 + y2 * 0.85);
     return {{
-      sx: W * 0.50 + x1 * scale * persp,
-      sy: H * 0.56 - z2 * scale * persp,
+      sx: W * 0.49 + x1 * scale * persp,
+      sy: H * 0.54 - z2 * scale * persp,
       depth: y2
     }};
   }}
@@ -744,7 +750,8 @@ def build_interactive_3d_slew_html(
 
     const frame = getFrame(curAngle);
     const maxDim = Math.max(DATA.bx, DATA.by, 6.0);
-    const scale = Math.min(W, H) / (maxDim * 2.08);
+    // Conservative 360-deg invariant scale so jib tip (top), counter-jib, and pile tips + labels (bottom) stay 100% inside canvas at every slew angle
+    const scale = Math.min(W, H) / (maxDim * 2.55);
     const bx2 = DATA.bx * 0.5, by2 = DATA.by * 0.5, hc = DATA.hcap;
 
     // 1. Ground reference axes at z = 0 (cap bottom)
@@ -790,7 +797,7 @@ def build_interactive_3d_slew_html(
     }}
 
     // 2. Collect all 3D primitives (piles first, then translucent cap, then tower mast + rotating jib)
-    const pL = Math.min(DATA.pileL, maxDim * 0.62);
+    const pL = Math.min(DATA.pileL, maxDim * 0.50);
     const pileDraws = DATA.piles.map((pl, idx) => {{
       const ax = frame.axials[idx] || 0;
       const isUp = ax < -0.5;
@@ -838,7 +845,7 @@ def build_interactive_3d_slew_html(
 
     // 4. Tower crane lattice mast (z = hc to hc + mastH)
     const mw2x = DATA.wmx * 0.5, mw2y = DATA.wmy * 0.5;
-    const mastH = maxDim * 0.62;
+    const mastH = maxDim * 0.52;
     const mastTopZ = hc + mastH;
     const mastCorners = [
       [-mw2x,-mw2y],[mw2x,-mw2y],[mw2x,mw2y],[-mw2x,mw2y]
@@ -873,9 +880,9 @@ def build_interactive_3d_slew_html(
     // 5. Rotating Jib + Counter-Jib + Overturning Direction Arrow at curAngle (deg)
     const rad = curAngle * Math.PI / 180.0;
     const dx = Math.cos(rad), dy = Math.sin(rad);
-    const jibLen = maxDim * 0.88;
-    const cJibLen = maxDim * 0.36;
-    const jibApexZ = mastTopZ + maxDim * 0.14;
+    const jibLen = maxDim * 0.76;
+    const cJibLen = maxDim * 0.32;
+    const jibApexZ = mastTopZ + maxDim * 0.12;
     const pMastTop = project3D(0, 0, mastTopZ, W, H, scale);
     const pApex = project3D(0, 0, jibApexZ, W, H, scale);
     const pJibTip = project3D(dx * jibLen, dy * jibLen, mastTopZ + maxDim * 0.08, W, H, scale);

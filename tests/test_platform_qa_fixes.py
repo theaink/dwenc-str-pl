@@ -473,7 +473,7 @@ def test_tower_crane_midas_mm_factored_table_parser_and_safety_guards() -> None:
     assert f"Bx = {int(round(best.geometry.cap_width_x_m * 1000)):,}" in cad_svg
     slew_html = build_interactive_3d_slew_html(best, inp, consts, UnitSystem(force="KN", dist="M"))
     assert "cdn." not in slew_html and "https://" not in slew_html
-    assert "3D 타워크레인 선회" in slew_html and '"frames":' in slew_html
+    assert "3D 타워 선회" in slew_html and '"frames":' in slew_html
 
     # UX-2: Module-specific NG diagnosis
     tc_diag = _build_ng_diagnosis("tower_crane_pile", ["말뚝 허용 인발지지력"])
