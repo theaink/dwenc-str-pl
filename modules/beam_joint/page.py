@@ -234,7 +234,8 @@ def render() -> None:
             step_label="STEP 0",
         )
         with st.container(border=True, key="dw_step_box_bj_0"):
-            m1, m2, m3, m4, m5 = st.columns([0.9, 0.9, 0.9, 0.9, 1.8], gap="small")
+            # 1행 (균등 4열 [1, 1, 1, 1]): 재료 강도 및 순피복
+            m1, m2, m3, m4 = st.columns(4, gap="small")
             with m1:
                 fck = st.selectbox(
                     "콘크리트 fck (MPa)",
@@ -265,19 +266,34 @@ def render() -> None:
                     key="bj_cover",
                     on_change=_save_bj_backup,
                 )
-            with m5:
+
+            # 2행 (균등 2+2열): 표면상태 + DXF 도면 로드 (1행 세로선과 정확히 일치)
+            d_surf_col, d_up_col = st.columns(2, gap="small")
+            with d_surf_col:
                 surface_cond = st.selectbox(
                     "이어치기면 표면 상태 (마찰계수 μ)",
                     list(ROUGHNESS_FACTOR.keys()),
                     key="bj_surface_cond",
                     on_change=_save_bj_backup,
                 )
-            mu = ROUGHNESS_FACTOR[surface_cond]
+                mu = ROUGHNESS_FACTOR[surface_cond]
+                if st.session_state.extracted_beams:
+                    floors_found = list(dict.fromkeys(split_floor_and_beam(k)[0] for k in st.session_state.extracted_beams.keys()))
+                    floors_str = escape(", ".join(floors_found))
+                    dxf_fn_disp = escape(str(st.session_state.dxf_filename or ""))
+                    st.markdown(
+                        f'<div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; '
+                        f'padding:0.45rem 0.7rem; margin-top:0.2rem; color:#065f46; font-size:0.75rem; line-height:1.4;">'
+                        f'✅ <b>{dxf_fn_disp}</b> — 부재 <b>{len(st.session_state.extracted_beams)}개</b> · 층 <b>{floors_str}</b>'
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.caption("💡 도면(DXF)이 없으면 아래 탭에서 보 단면·배근을 직접 입력해 검토합니다.")
 
-            d_up_col, d_info_col = st.columns([1.8, 2.2], gap="medium")
             with d_up_col:
                 uploaded_file = st.file_uploader(
-                    "보 일람표 CAD(DXF) 도면 파일 업로드 (선택 — 미업로드 시 아래에서 직접 입력)",
+                    "보 일람표 CAD(DXF) 도면 업로드 (선택)",
                     type=["dxf"],
                 )
                 if uploaded_file is not None:
@@ -293,42 +309,16 @@ def render() -> None:
                                 st.toast(f"✅ '{uploaded_file.name}' 분석 완료! ({len(beams)}개 층별 보 추출)", icon="🏗️")
                             except Exception as e:
                                 st.error(f"DXF 분석 오류: {e}")
-
-            with d_info_col:
-                if st.session_state.extracted_beams:
-                    floors_found = list(dict.fromkeys(split_floor_and_beam(k)[0] for k in st.session_state.extracted_beams.keys()))
-                    floors_str = escape(", ".join(floors_found))
-                    dxf_fn_disp = escape(str(st.session_state.dxf_filename or ""))
-                    st.markdown(
-                        f'<div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:9px; '
-                        f'padding:0.55rem 0.75rem; margin-top:0.2rem; color:#065f46; line-height:1.45;">'
-                        f'<div style="font-size:0.78rem; font-weight:800; color:#047857;">✅ 로드된 도면: {dxf_fn_disp}</div>'
-                        f'<div style="font-size:0.74rem; margin-top:2px;">'
-                        f'층별 보 부재 <b>{len(st.session_state.extracted_beams)}개</b> · '
-                        f'감지 층 <b>{floors_str}</b> · '
-                        f'분석 객체 <b>{st.session_state.entity_count:,}개</b>'
-                        f"</div></div>",
-                        unsafe_allow_html=True,
-                    )
-                    if uploaded_file is None:
-                        if st.button("↩️ 도면 해제 (직접 입력 전환)", key="bj_clear_dxf_btn"):
-                            st.session_state.extracted_beams = {}
-                            st.session_state.dxf_filename = None
-                            st.session_state.entity_count = 0
-                            st.session_state.last_synced_beam_sec = None
-                            st.session_state.selected_beam_label = "직접 입력"
-                            st.session_state.top_layers = [int(st.session_state.get("top_bars", 6))]
-                            st.session_state.bot_layers = [int(st.session_state.get("bot_bars", 5))]
-                            st.rerun()
-                else:
-                    st.markdown(
-                        '<div style="background:#f8fafc; border:1px dashed #cbd5e1; border-radius:9px; '
-                        'padding:0.65rem 0.85rem; margin-top:0.2rem; color:#475569; font-size:0.78rem; line-height:1.45;">'
-                        "💡 <b>직접 입력 모드</b>로 동작 중입니다. 도면(DXF)이 있다면 좌측에서 업로드하여 부재를 자동 추출하거나, "
-                        "바로 아래 탭에서 보 단면·배근을 직접 입력해 검토하실 수 있습니다."
-                        "</div>",
-                        unsafe_allow_html=True,
-                    )
+                elif st.session_state.extracted_beams:
+                    if st.button("↩️ 도면 해제 (직접 입력 전환)", key="bj_clear_dxf_btn"):
+                        st.session_state.extracted_beams = {}
+                        st.session_state.dxf_filename = None
+                        st.session_state.entity_count = 0
+                        st.session_state.last_synced_beam_sec = None
+                        st.session_state.selected_beam_label = "직접 입력"
+                        st.session_state.top_layers = [int(st.session_state.get("top_bars", 6))]
+                        st.session_state.bot_layers = [int(st.session_state.get("bot_bars", 5))]
+                        st.rerun()
 
         # DXF 보/단면 선택 영역
         if st.session_state.extracted_beams:
