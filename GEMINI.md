@@ -3,7 +3,8 @@
 ## 1. 프로젝트 핵심 구조
 - 스택: Python, Streamlit, HTML/CSS (A4 계산서/의견서 렌더링)
 - 진입점: `app.py` (모듈 등록은 `modules/registry.py`의 `ACTIVE_MODULES` 사용)
-- 주요 모듈: `modules/beam_joint/` (RC 보 이어치기), `modules/equip_load/` (건설장비 운행 검토)
+- 주요 모듈: `modules/equip_load/` (건설장비 운행 검토), `modules/beam_joint/` (RC 보 이어치기), `modules/tower_crane_pile/` (타워크레인 PHC 말뚝기초 자동 설계 · MIDAS GEN NX 연동)
+- 인계/작업 요약 문서: `HANDOFF_NOTES.md` (다른 PC 작업 시 최신 현황 및 다음 TODO 확인)
 - 새 모듈 추가 시: `modules/<모듈명>/page.py`에 `def render():` 구현 후 `registry.py`에 등록
 
 ## 2. 코딩 규칙
