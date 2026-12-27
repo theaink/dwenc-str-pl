@@ -1401,7 +1401,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
     # =========================================================================
     render_section_header(
         "타워 기종 불러오기 · 단위계 · PHC 말뚝 및 선단 지지 조건",
-        right_badge="기종 DB 1-클릭 적용 · 단위계 UI & MIDAS 자동 연동",
+        right_badge="",
         step_label="STEP 0",
     )
     with st.container(border=True, key="dw_step_box_tc_0"):
@@ -1501,7 +1501,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                 help="1D 수평거동 FEM 및 MIDAS GEN NX 말뚝 Beam 분할 길이 (예: 7.0m, 12.0m)",
                 key="tc_pile_len_m",
             )
-            st.caption("1D FEM · MIDAS Beam 모델링 길이")
+            st.caption("현장 위치별 예상길이로 입력")
         with p4:
             head_cond: Literal["fixed", "pinned"] = st.selectbox(
                 "말뚝 두부 결합 조건",
@@ -1509,7 +1509,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                 format_func=lambda v: "두부 고정 (Fixed)" if v == "fixed" else "두부 힌지 (Pinned — FRLS)",
                 key="tc_head_cond",
             )
-            st.caption(f"MIDAS 연동 단위: `{unit_sys.force}` / `{unit_sys.dist}`")
+            st.caption("말뚝 선단 지지불가인 경우 힌지 조건")
 
     # SI 상태 동기화 (STEP 0)
     state_si["use_d500"] = bool(use_d500)
