@@ -1558,7 +1558,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
     st.markdown('<div style="height:0.35rem;"></div>', unsafe_allow_html=True)
     render_section_header(
         "타워크레인 제원표 하중 (가동시 · 비가동시 엑셀표식) 및 기초판·지반 조건",
-        right_badge="5본→9본 우선 · 폭 0.2m 단위 · 표준두께 1.0/1.2/1.5/1.8/2.0m",
+        right_badge="",
         step_label="STEP 1",
     )
     parsed_result: AutoDesignInput | None = None
@@ -1577,7 +1577,14 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                 options=["제원표 직접 입력 (M, V, H, Mt)", "JSON 파일 로드"],
                 key="tc_input_mode",
             )
-            is_factored = st.checkbox("입력 하중이 이미 계수하중임", key="tc_is_factored")
+            is_factored = st.checkbox(
+                "입력 하중이 이미 계수하중임",
+                key="tc_is_factored",
+                help=(
+                    "• 체크 해제(기본 — 국내 일반 타워사 제원표): 입력값을 '사용하중(비계수)'으로 간주해 말뚝은 1.0배, 기초판 RC 검토 시 가동 1.4배·비가동 1.3배를 자동 곱합니다.\n"
+                    "• 체크 시(유럽 EN/FEM 등 계수하중 제원표): 기초판 RC는 1.0배 그대로 쓰고, 말뚝 사용하중 검토 시 가동 ÷1.4 · 비가동 ÷1.3으로 자동 역환산합니다."
+                ),
+            )
 
         state_si["proj_name"] = proj_name
         state_si["mast_width_x_m"] = unit_sys.dist_to_m(float(mast_wx_user))
@@ -1613,11 +1620,34 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
         else:
             dc_def = default_raw["design_constraints"]
             tbl_ver = st.session_state.get("tc_multi_jib_ver", 0)
+            seed_token = (tbl_ver, unit_sys.force, unit_sys.dist)
+            if st.session_state.get("tc_in_seed_token") != seed_token:
+                st.session_state["tc_in_seed_df"] = _cases_to_table_df(state_si["in_service_cases_si"], unit_sys)
+                st.session_state["tc_in_seed_token"] = seed_token
+            out_seed_list = state_si.get("out_service_cases_si") or [state_si["out_service_si"]]
+            if st.session_state.get("tc_out_seed_token") != seed_token:
+                st.session_state["tc_out_seed_df"] = _cases_to_table_df(out_seed_list, unit_sys)
+                st.session_state["tc_out_seed_token"] = seed_token
+
             lc1, lc2 = st.columns(2, gap="medium")
             with lc1:
-                st.markdown(f"**① 가동시 (In-Service) 하중표** — 다중 지브각 행 추가 가능 (`{m_lbl}`, `{f_lbl}`)")
+                h_in1, h_in2 = st.columns([2.3, 1.3], gap="small", vertical_alignment="bottom")
+                with h_in1:
+                    st.markdown(f"**① 가동시 (In-Service) 하중표** (`{m_lbl}`, `{f_lbl}`)")
+                with h_in2:
+                    b_in_add, b_in_del = st.columns(2, gap="small")
+                    with b_in_add:
+                        add_in_clicked = st.button("➕ 행 추가", width="stretch", key="tc_in_add_row_btn")
+                    with b_in_del:
+                        del_in_clicked = st.button(
+                            "🗑️ 행 삭제",
+                            width="stretch",
+                            disabled=len(state_si["in_service_cases_si"]) <= 1,
+                            key="tc_in_del_row_btn",
+                        )
+
                 ed_in_df = st.data_editor(
-                    _cases_to_table_df(state_si["in_service_cases_si"], unit_sys),
+                    st.session_state["tc_in_seed_df"],
                     num_rows="dynamic",
                     width="stretch",
                     key=f"tc_in_table_editor_{tbl_ver}_{unit_sys.force}_{unit_sys.dist}",
@@ -1628,11 +1658,35 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                 else:
                     in_cases_payload = list(state_si["in_service_cases_si"])
 
+                if add_in_clicked:
+                    last_c = dict(state_si["in_service_cases_si"][-1])
+                    last_c["label"] = f"가동 {len(state_si['in_service_cases_si']) + 1}"
+                    state_si["in_service_cases_si"].append(last_c)
+                    st.session_state["tc_multi_jib_ver"] = tbl_ver + 1
+                    st.rerun()
+                if del_in_clicked and len(state_si["in_service_cases_si"]) > 1:
+                    state_si["in_service_cases_si"].pop()
+                    st.session_state["tc_multi_jib_ver"] = tbl_ver + 1
+                    st.rerun()
+
             with lc2:
-                st.markdown(f"**② 비가동시 (Out-of-Service) 하중표** — 다중 행 추가 가능 (`{m_lbl}`, `{f_lbl}`)")
-                out_seed_list = state_si.get("out_service_cases_si") or [state_si["out_service_si"]]
+                h_out1, h_out2 = st.columns([2.3, 1.3], gap="small", vertical_alignment="bottom")
+                with h_out1:
+                    st.markdown(f"**② 비가동시 (Out-of-Service) 하중표** (`{m_lbl}`, `{f_lbl}`)")
+                with h_out2:
+                    b_out_add, b_out_del = st.columns(2, gap="small")
+                    with b_out_add:
+                        add_out_clicked = st.button("➕ 행 추가", width="stretch", key="tc_out_add_row_btn")
+                    with b_out_del:
+                        del_out_clicked = st.button(
+                            "🗑️ 행 삭제",
+                            width="stretch",
+                            disabled=len(out_seed_list) <= 1,
+                            key="tc_out_del_row_btn",
+                        )
+
                 ed_out_df = st.data_editor(
-                    _cases_to_table_df(out_seed_list, unit_sys),
+                    st.session_state["tc_out_seed_df"],
                     num_rows="dynamic",
                     width="stretch",
                     key=f"tc_out_table_editor_{tbl_ver}_{unit_sys.force}_{unit_sys.dist}",
@@ -1643,6 +1697,20 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                     state_si["out_service_si"] = dict(max(out_cases_payload, key=lambda c: abs(c["M_overturning_kNm"])))
                 else:
                     out_cases_payload = list(out_seed_list)
+
+                if add_out_clicked:
+                    last_o = dict(state_si["out_service_cases_si"][-1])
+                    last_o["label"] = f"비가동 {len(state_si['out_service_cases_si']) + 1}"
+                    state_si["out_service_cases_si"].append(last_o)
+                    st.session_state["tc_multi_jib_ver"] = tbl_ver + 1
+                    st.rerun()
+                if del_out_clicked and len(state_si["out_service_cases_si"]) > 1:
+                    state_si["out_service_cases_si"].pop()
+                    state_si["out_service_si"] = dict(
+                        max(state_si["out_service_cases_si"], key=lambda c: abs(c["M_overturning_kNm"]))
+                    )
+                    st.session_state["tc_multi_jib_ver"] = tbl_ver + 1
+                    st.rerun()
 
             # 기초판 제약 · 재료강도 · 지반 조건 (기본값 세팅 완료 — 필요 시 펼쳐서 수정)
             presets = consts.soil_presets
@@ -1789,7 +1857,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
         with act_c1:
             st.caption(
                 "💡 자동 최적화 추천 기준: **5본 → 9본 우선** (5본 과소 시 7본 보완) · "
-                "**최소 5% 안전여유 (`D/C < 0.95`)** · **강체 형상비 (`폭/두께 ≤ 6.0`)** · "
+                "**최소 5% 안전여유 (`D/C < 0.95`)** · **강체 형상비 (`폭/두께 ≤ 6.0`)**  \n"
                 "**폭 0.2m 단위 · 두께 1.0 / 1.2 / 1.5 / 1.8 / 2.0m** "
                 "(임의 치수는 `2. 수동 배치 검증` 탭에서 자유 입력)"
             )
