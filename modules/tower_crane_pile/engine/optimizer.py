@@ -242,6 +242,8 @@ def _generate_cap_thicknesses(
 
 _REASON_LABELS_KO: dict[str, str] = {
     "cap_width_exceeded": "기초판 최대 허용 폭(max_cap_width_m) 초과",
+    "cap_slenderness": "기초판 강체 형상비(폭/두께 > 5.0) 초과 — 두께 상향 필요",
+    "dc_margin_insufficient": "자동 추천 안전여유 부족 (최대 D/C ≥ 0.95, 최소 5% 여유 미달)",
     "cap_mast_clearance": "기초판 최소 폭 (마스트 외곽+여유) 미달",
     "pile_out_of_cap": "말뚝 기초판 경계 이탈",
     "pile_overlap": "말뚝 간 물리적 겹침",
@@ -301,9 +303,13 @@ def _build_bottleneck_diagnosis(
         recs.append(
             "수평거동(변위·휨모멘트) 초과: PHC D600 적용, 말뚝 본수 증가(수평분담력 감소), 또는 두부 고정(fixed) 조건을 검토하십시오."
         )
-    if {"cap_punching_mast", "cap_punching_pile", "cap_one_way_shear", "cap_flexure"} & codes:
+    if {"cap_punching_mast", "cap_punching_pile", "cap_one_way_shear", "cap_flexure", "cap_slenderness"} & codes:
         recs.append(
-            "기초판 단면강도 부족: 기초판 최대 두께(max_cap_thickness_m) 또는 콘크리트 압축강도(fck_MPa)를 상향하십시오."
+            "기초판 단면강도/형상비 부족: 기초판 최대 두께(max_cap_thickness_m) 또는 콘크리트 압축강도(fck_MPa)를 상향하십시오."
+        )
+    if "dc_margin_insufficient" in codes:
+        recs.append(
+            "안전여유(D/C < 0.95) 미달: 일부 설계안이 D/C 0.95~1.00 구간에 머물렀습니다. 기초판 두께·폭 또는 말뚝 본수/지지력을 소폭 상향해 5% 이상 여유를 확보하십시오."
         )
 
     return summary, recs
@@ -312,21 +318,24 @@ def _build_bottleneck_diagnosis(
 def _structural_sort_key(
     d: SingleDesignEvaluation,
     has_5pile_pass: bool = True,
-) -> tuple[int, int, float, float, float]:
+) -> tuple[int, int, float, float, float, float]:
     """Pure structural & geometric optimality ranking (no cost):
     - When 5-pile passes: 5본 > 9본 > 7본 > 11본 > 13본 priority
     - When 5-pile fails (5본 과소): 7본 > 9본 > 11본 > 13본 priority
-    Within same pile count: minimum concrete volume -> smaller pile diameter -> lower D/C ratio.
+    Within same pile count (already constrained by B/H <= 5.0 and D/C < 0.95):
+    minimum concrete volume -> smaller footprint width -> smaller pile diameter -> lower D/C ratio.
     """
     n = d.geometry.n_piles
     if has_5pile_pass:
         tier_map = {5: 0, 9: 1, 7: 2, 11: 3, 13: 4}
     else:
         tier_map = {5: 0, 7: 1, 9: 2, 11: 3, 13: 4}
+    max_b = max(d.geometry.cap_width_x_m, d.geometry.cap_width_y_m)
     return (
         tier_map.get(n, 99),
         n,
         round(d.concrete_volume_m3, 4),
+        round(max_b, 4),
         round(d.pile.diameter_m, 4),
         round(d.max_dc_ratio, 6),
     )
@@ -350,6 +359,8 @@ def run_auto_optimization(
     thicknesses = _generate_cap_thicknesses(constraints, consts)
     spacing_step = consts.optimization_rules.pile_spacing_step_m
     width_ceil_step = consts.optimization_rules.cap_width_ceil_step_m
+    max_rec_dc = consts.optimization_rules.max_recommended_dc_ratio
+    max_aspect = consts.optimization_rules.max_cap_width_to_thickness_ratio
     pref_edge_ratio = max(
         constraints.min_edge_distance_ratio_D,
         consts.optimization_rules.preferred_edge_distance_ratio_D,
@@ -443,6 +454,12 @@ def run_auto_optimization(
 
                     for H_cap in thicknesses:
                         total_explored += 1
+                        if max(chosen_Bx, chosen_By) / H_cap > max_aspect + 1e-6:
+                            geom_filtered += 1
+                            rejection_counts["cap_slenderness"] += 1
+                            group_rejections[group_key]["cap_slenderness"] += 1
+                            continue
+
                         geometry = DesignGeometry(
                             pattern_name=pattern_name,
                             n_piles=n_piles,
@@ -466,8 +483,11 @@ def run_auto_optimization(
                             store_angle_states=False,
                         )
 
-                        if ev.is_all_ok:
+                        if ev.is_all_ok and ev.max_dc_ratio < max_rec_dc - 1e-9:
                             passed_designs.append(ev)
+                        elif ev.is_all_ok:
+                            rejection_counts["dc_margin_insufficient"] += 1
+                            group_rejections[group_key]["dc_margin_insufficient"] += 1
                         else:
                             for f_code in ev.failed_codes:
                                 rejection_counts[f_code] += 1
@@ -475,7 +495,7 @@ def run_auto_optimization(
 
     # Stage 1: 5본 → 9본 우선 탐색
     _explore_counts(stage1_counts)
-    stage_note = "1차 우선 탐색 (5본·9본 위주 · 폭 0.2m 단위 · 두께 1.0/1.2/1.5/1.8/2.0m)"
+    stage_note = f"1차 우선 탐색 (5본·9본 위주 · 폭 0.2m · B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
 
     passed_5 = [d for d in passed_designs if d.geometry.n_piles == 5]
     distinct_stage1_groups = {(d.pile.name, d.geometry.pattern_name) for d in passed_designs}
@@ -484,14 +504,14 @@ def run_auto_optimization(
     if stage2_counts and (len(passed_5) == 0 or len(distinct_stage1_groups) < 3):
         _explore_counts(stage2_counts)
         if len(passed_5) == 0:
-            stage_note = "2차 보완 탐색 (5본 과소/불가 → 7본·9본 비교 · 폭 0.2m 단위 · 표준두께 5종)"
+            stage_note = f"2차 보완 탐색 (5본 과소/불가 → 7본·9본 비교 · B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
         else:
-            stage_note = "2차 보완 탐색 (5본·9본 + 7본 비교 · 폭 0.2m 단위 · 표준두께 5종)"
+            stage_note = f"2차 보완 탐색 (5본·9본 + 7본 비교 · B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
 
     # Stage 3: 5·7·9본 모두 통과안이 없을 때만 11·13본 확장 탐색
     if stage3_counts and len(passed_designs) == 0:
         _explore_counts(stage3_counts)
-        stage_note = "3차 확장 탐색 (5·7·9본 불가 → 11본·13본 확장 · 폭 0.2m 단위 · 표준두께 5종)"
+        stage_note = f"3차 확장 탐색 (5·7·9본 불가 → 11본·13본 확장 · B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
 
     has_5_pass = any(d.geometry.n_piles == 5 for d in passed_designs)
     passed_designs.sort(key=lambda d: _structural_sort_key(d, has_5pile_pass=has_5_pass))
