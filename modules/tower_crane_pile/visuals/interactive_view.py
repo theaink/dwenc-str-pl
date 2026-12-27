@@ -415,6 +415,7 @@ def build_interactive_3d_slew_html(
   .tc3d-card {{
     background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px;
     padding: 10px 12px 11px 12px; display: flex; flex-direction: column; gap: 8px;
+    height: 100%;
   }}
   .tc3d-head {{
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
@@ -442,36 +443,55 @@ def build_interactive_3d_slew_html(
   .tc-btn.play.running {{ background: #16a34a; color: #ffffff; border-color: #16a34a; }}
 
   .tc3d-stage {{
-    display: grid; grid-template-columns: 1.32fr 1fr; gap: 10px; align-items: stretch;
+    display: grid; grid-template-columns: 1.28fr 1fr; gap: 10px; align-items: stretch;
+    flex: 1; min-height: 0;
   }}
   .tc3d-canvas-wrap {{
     position: relative; background: linear-gradient(180deg, #f8fbff 0%, #f1f5f9 100%);
-    border: 1px solid #dbeafe; border-radius: 9px; overflow: hidden; height: 378px;
+    border: 1px solid #dbeafe; border-radius: 9px; overflow: hidden; height: 100%; min-height: 430px;
     cursor: grab; user-select: none;
   }}
   .tc3d-canvas-wrap:active {{ cursor: grabbing; }}
   #cv_{safe_id} {{ width: 100%; height: 100%; display: block; }}
   .tc3d-hint {{
     position: absolute; left: 8px; bottom: 7px; font-size: 9.8px; font-weight: 700;
-    color: #475569; background: rgba(255,255,255,0.86); padding: 2px 7px;
+    color: #475569; background: rgba(255,255,255,0.88); padding: 2px 7px;
     border-radius: 5px; border: 1px solid #e2e8f0; pointer-events: none;
   }}
-  .tc3d-legend-ov {{
-    position: absolute; right: 8px; top: 8px; font-size: 9.6px; font-weight: 700;
-    background: rgba(255,255,255,0.92); border: 1px solid #e2e8f0; border-radius: 6px;
-    padding: 4px 7px; line-height: 1.45; color: #334155; pointer-events: none;
+  .tc3d-cbar {{
+    position: absolute; right: 10px; top: 10px; width: 146px;
+    background: rgba(255,255,255,0.93); border: 1px solid #e2e8f0; border-radius: 7px;
+    padding: 6px 8px; pointer-events: none; box-shadow: 0 2px 6px rgba(15,23,42,0.05);
   }}
-  .dot {{ display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }}
+  .tc3d-cbar-title {{
+    font-size: 9.3px; font-weight: 800; color: #1e293b; margin-bottom: 4px;
+    display: flex; justify-content: space-between;
+  }}
+  .tc3d-cbar-grad {{
+    height: 9px; border-radius: 99px; border: 1px solid rgba(15,23,42,0.12);
+    background: linear-gradient(90deg,
+      #b91c1c 0%, #ef4444 18%, #fb923c 34%, #fde047 45%,
+      #d1fae5 50%, #67e8f9 62%, #38bdf8 78%, #1d4ed8 100%);
+  }}
+  .tc3d-cbar-ticks {{
+    display: flex; justify-content: space-between; margin-top: 3px;
+    font-size: 8.6px; font-weight: 800; color: #475569;
+  }}
+  .tc3d-cbar-jib {{
+    margin-top: 4px; padding-top: 3px; border-top: 1px dashed #e2e8f0;
+    font-size: 8.8px; font-weight: 700; color: #9a3412; display: flex; align-items: center; gap: 4px;
+  }}
+  .dot {{ display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; }}
 
   .tc3d-right {{
-    display: flex; flex-direction: column; gap: 7px; height: 378px;
+    display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 430px;
   }}
   .polar-box {{
     flex: 1; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 9px;
-    padding: 5px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    min-height: 235px;
+    padding: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 290px;
   }}
-  #polar_{safe_id} {{ width: 100%; height: 100%; max-height: 245px; display: block; }}
+  #polar_{safe_id} {{ width: 100%; height: 100%; max-height: 350px; display: block; }}
   .kpi-mini-grid {{
     display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
   }}
@@ -520,10 +540,11 @@ def build_interactive_3d_slew_html(
   <div class="tc3d-stage">
     <div class="tc3d-canvas-wrap" id="wrap_{safe_id}">
       <canvas id="cv_{safe_id}"></canvas>
-      <div class="tc3d-legend-ov">
-        <div><span class="dot" style="background:#1d4ed8;"></span>압축 말뚝 (+N)</div>
-        <div><span class="dot" style="background:#dc2626;"></span>인발 말뚝 (-Uplift)</div>
-        <div><span class="dot" style="background:#f59e0b;"></span>지브 방향 (θ)</div>
+      <div class="tc3d-cbar">
+        <div class="tc3d-cbar-title"><span>축력 컨투어</span><span>허용치 대비</span></div>
+        <div class="tc3d-cbar-grad"></div>
+        <div class="tc3d-cbar-ticks"><span style="color:#b91c1c;">인발 -100%</span><span>0</span><span style="color:#1d4ed8;">+100% 압축</span></div>
+        <div class="tc3d-cbar-jib"><span class="dot" style="background:#f59e0b;"></span>주황 화살표: 타워 지브 방향 (θ)</div>
       </div>
       <div class="tc3d-hint">🖱️ 드래그: 3D 시점 회전 · 더블클릭: 기본 시점 복원</div>
     </div>
@@ -741,39 +762,67 @@ def build_interactive_3d_slew_html(
     ctx.fillText("90° (+Y)", pY.sx + 4, pY.sy + 3);
     ctx.restore();
 
+    // Smooth 8-stop diverging FEM contour colormap (t in [-1.0 uplift .. 0.0 neutral .. +1.0 compression])
+    const CONTOUR_STOPS = [
+      {{ t: -1.00, r: 185, g:  28, b:  28 }}, // Deep crimson (100% uplift)
+      {{ t: -0.60, r: 239, g:  68, b:  68 }}, // Coral red (60% uplift)
+      {{ t: -0.30, r: 251, g: 146, b:  60 }}, // Warm orange (30% uplift)
+      {{ t: -0.10, r: 253, g: 224, b:  71 }}, // Soft amber (10% uplift)
+      {{ t:  0.00, r: 209, g: 250, b: 229 }}, // Neutral mint (0 axial)
+      {{ t:  0.25, r: 103, g: 232, b: 249 }}, // Soft cyan (25% comp)
+      {{ t:  0.60, r:  56, g: 189, b: 248 }}, // Sky blue (60% comp)
+      {{ t:  1.00, r:  29, g:  78, b: 216 }}  // Deep cobalt (100% comp)
+    ];
+    function contourColor(tVal) {{
+      const t = Math.max(-1.0, Math.min(1.0, tVal));
+      for (let i = 0; i < CONTOUR_STOPS.length - 1; i++) {{
+        const a = CONTOUR_STOPS[i], b = CONTOUR_STOPS[i + 1];
+        if (t >= a.t && t <= b.t) {{
+          const u = (t - a.t) / Math.max(b.t - a.t, 1e-6);
+          const r = Math.round(a.r + (b.r - a.r) * u);
+          const g = Math.round(a.g + (b.g - a.g) * u);
+          const bl = Math.round(a.b + (b.b - a.b) * u);
+          return {{ rgb: `rgb(${{r}},${{g}},${{bl}})`, dark: `rgb(${{Math.round(r*0.62)}},${{Math.round(g*0.62)}},${{Math.round(bl*0.62)}})`, lum: 0.299*r + 0.587*g + 0.114*bl }};
+        }}
+      }}
+      const last = CONTOUR_STOPS[CONTOUR_STOPS.length - 1];
+      return {{ rgb: `rgb(${{last.r}},${{last.g}},${{last.b}})`, dark: "#1e3a8a", lum: 90 }};
+    }}
+
     // 2. Collect all 3D primitives (piles first, then translucent cap, then tower mast + rotating jib)
-    const pL = Math.min(DATA.pileL, maxDim * 0.58);
+    const pL = Math.min(DATA.pileL, maxDim * 0.62);
     const pileDraws = DATA.piles.map((pl, idx) => {{
       const ax = frame.axials[idx] || 0;
       const isUp = ax < -0.5;
-      const ratio = isUp
-        ? Math.min(1.0, Math.abs(ax) / Math.max(DATA.allowUplift, 1))
-        : Math.min(1.0, Math.max(0, ax) / Math.max(DATA.allowComp, 1));
+      const tNorm = ax < 0
+        ? -Math.min(1.0, Math.abs(ax) / Math.max(DATA.allowUplift, 1))
+        : Math.min(1.0, ax / Math.max(DATA.allowComp, 1));
       const pTop = project3D(pl.x, pl.y, 0.08, W, H, scale);
       const pBot = project3D(pl.x, pl.y, -pL, W, H, scale);
-      const col = isUp
-        ? `rgb(${{Math.round(220)}}, ${{Math.round(65 - 35*ratio)}}, ${{Math.round(65 - 35*ratio)}})`
-        : `rgb(${{Math.round(147 - 118*ratio)}}, ${{Math.round(197 - 119*ratio)}}, ${{Math.round(253 - 37*ratio)}})`;
-      return {{ pl, ax, isUp, pTop, pBot, col, depth: (pTop.depth + pBot.depth) * 0.5 }};
+      const cInfo = contourColor(tNorm);
+      return {{ pl, ax, isUp, tNorm, pTop, pBot, col: cInfo.rgb, borderCol: cInfo.dark, lum: cInfo.lum, depth: (pTop.depth + pBot.depth) * 0.5 }};
     }});
     pileDraws.sort((a, b) => b.depth - a.depth);
 
-    // Draw piles (below cap)
-    const pileW = Math.max(DATA.pileD * scale * 0.92, 6.5);
+    // Draw piles (below cap) with smooth contour gradient along pile shaft
+    const pileW = Math.max(DATA.pileD * scale * 0.96, 7.2);
     pileDraws.forEach(pd => {{
       ctx.save();
-      ctx.strokeStyle = pd.col;
+      const grad = ctx.createLinearGradient(pd.pTop.sx, pd.pTop.sy, pd.pBot.sx, pd.pBot.sy);
+      grad.addColorStop(0.0, pd.col);
+      grad.addColorStop(1.0, pd.borderCol);
+      ctx.strokeStyle = grad;
       ctx.lineWidth = pileW;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(pd.pTop.sx, pd.pTop.sy);
       ctx.lineTo(pd.pBot.sx, pd.pBot.sy);
       ctx.stroke();
-      // Crisp outline
-      ctx.strokeStyle = pd.isUp ? "#991b1b" : "#1e3a8a";
-      ctx.lineWidth = 1.0;
+      // Crisp pile head ring
+      ctx.strokeStyle = pd.borderCol;
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(pd.pTop.sx, pd.pTop.sy, pileW * 0.5, 0, Math.PI * 2);
+      ctx.arc(pd.pTop.sx, pd.pTop.sy, pileW * 0.52, 0, Math.PI * 2);
       ctx.fillStyle = pd.col; ctx.fill(); ctx.stroke();
       ctx.restore();
     }});
@@ -863,19 +912,22 @@ def build_interactive_3d_slew_html(
     ctx.beginPath(); ctx.arc(pDirB.sx, pDirB.sy, 4.2, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
 
-    // 6. Floating reaction labels on pile heads (sharp & always readable)
+    // 6. Floating reaction labels on pile tips (smoothly tinted by contour color)
     pileDraws.forEach(pd => {{
       const txt = `P${{pd.pl.id}} ${{pd.ax >= 0 ? "+" : ""}}${{Math.round(pd.ax)}}`;
       ctx.save();
-      ctx.font = "800 9.5px Pretendard, sans-serif";
-      const tw = ctx.measureText(txt).width + 8;
+      ctx.font = "800 9.6px Pretendard, sans-serif";
+      const tw = ctx.measureText(txt).width + 9;
       const lx = pd.pBot.sx;
-      const ly = pd.pBot.sy + 13;
-      ctx.fillStyle = pd.isUp ? "rgba(220,38,38,0.92)" : "rgba(15,23,42,0.78)";
+      const ly = pd.pBot.sy + 14;
+      ctx.fillStyle = pd.col;
+      ctx.strokeStyle = pd.borderCol;
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.roundRect(lx - tw * 0.5, ly - 9, tw, 13.5, 3.5);
+      ctx.roundRect(lx - tw * 0.5, ly - 9.5, tw, 14.5, 4);
       ctx.fill();
-      ctx.fillStyle = "#ffffff";
+      ctx.stroke();
+      ctx.fillStyle = pd.lum > 168 ? "#0f172a" : "#ffffff";
       ctx.textAlign = "center";
       ctx.fillText(txt, lx, ly + 1);
       ctx.restore();
@@ -985,3 +1037,103 @@ def build_interactive_3d_slew_html(
 </script>
 </body>
 </html>"""
+
+
+def build_combined_plan_and_3d_html(
+    evaluation: SingleDesignEvaluation,
+    design_input: AutoDesignInput,
+    constants: Optional[DesignConstants] = None,
+    unit_sys: Optional[UnitSystem] = None,
+    widget_id: str = "tc_pair",
+    panel_height_px: int = 580,
+) -> str:
+    """좌측 CAD 평면도(mm 치수 SVG)와 우측 3D 선회·포락도 뷰어를 동일 높이(상·하단선 100% 일치)로 통합 렌더링."""
+    cad_svg = build_cad_plan_svg(
+        evaluation=evaluation,
+        design_input=design_input,
+        constants=constants,
+        unit_sys=unit_sys,
+        uid=f"{widget_id}_plan",
+    )
+    right_full = build_interactive_3d_slew_html(
+        evaluation=evaluation,
+        design_input=design_input,
+        constants=constants,
+        unit_sys=unit_sys,
+        widget_id=f"{widget_id}_3d",
+    )
+    # Extract <style>...</style> and <body>...</body> from right_full so both live in one unified flex/grid frame
+    s_start = right_full.index("<style>") + len("<style>")
+    s_end = right_full.index("</style>")
+    right_css = right_full[s_start:s_end]
+
+    b_start = right_full.index("<body>") + len("<body>")
+    b_end = right_full.index("</body>")
+    right_body = right_full[b_start:b_end]
+
+    h_px = max(int(panel_height_px), 480)
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+{right_css}
+  html, body {{
+    height: {h_px}px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: transparent;
+  }}
+  .tc-unified-grid {{
+    display: grid;
+    grid-template-columns: 1.0fr 1.56fr;
+    gap: 14px;
+    align-items: stretch;
+    height: {h_px}px;
+    width: 100%;
+  }}
+  .tc-plan-card {{
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 6px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }}
+  .tc-plan-card svg {{
+    width: 100% !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    border: none !important;
+    border-radius: 0 !important;
+  }}
+  .tc-right-slot {{
+    height: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }}
+  .tc-right-slot > .tc3d-card {{
+    flex: 1;
+    height: 100%;
+  }}
+  @media (max-width: 960px) {{
+    html, body {{ height: auto; overflow: visible; }}
+    .tc-unified-grid {{ grid-template-columns: 1fr; height: auto; }}
+    .tc-plan-card {{ height: 480px; }}
+    .tc-right-slot {{ height: 540px; }}
+  }}
+</style>
+</head>
+<body>
+<div class="tc-unified-grid">
+  <div class="tc-plan-card">{cad_svg}</div>
+  <div class="tc-right-slot">{right_body}</div>
+</div>
+</body>
+</html>"""
+

@@ -67,6 +67,7 @@ from modules.tower_crane_pile.reports.opinion_report import (
 )
 from modules.tower_crane_pile.visuals.interactive_view import (
     build_cad_plan_svg,
+    build_combined_plan_and_3d_html,
     build_interactive_3d_slew_html,
 )
 from modules.tower_crane_pile.visuals.plotter import (
@@ -491,27 +492,17 @@ def _render_design_detail(
 
     render_section_header(
         "CAD 평면 배치도 (mm 치수) 및 인터랙티브 3D 타워 선회 · 360° 포락도",
-        right_badge=f"중심 1본 필수 · 외곽 연단 {design_input.design_constraints.min_edge_distance_ratio_D:.2f}D · 선회각 실시간 연동",
+        right_badge=f"중심 1본 필수 · 외곽 연단 {design_input.design_constraints.min_edge_distance_ratio_D:.2f}D · 선회각 실시간 컨투어 연동",
     )
-    col_p1, col_p2 = st.columns([1.0, 1.52], gap="medium")
-    with col_p1:
-        cad_svg = build_cad_plan_svg(
-            design,
-            design_input,
-            consts,
-            unit_sys,
-            uid=f"tc_plan_{key_prefix}",
-        )
-        st.markdown(cad_svg, unsafe_allow_html=True)
-    with col_p2:
-        slew_3d_html = build_interactive_3d_slew_html(
-            design,
-            design_input,
-            consts,
-            unit_sys,
-            widget_id=f"tc3d_{key_prefix}",
-        )
-        render_html_preview(slew_3d_html, height=492)
+    combined_html = build_combined_plan_and_3d_html(
+        design,
+        design_input,
+        consts,
+        unit_sys,
+        widget_id=f"tc_pair_{key_prefix}",
+        panel_height_px=580,
+    )
+    render_html_preview(combined_html, height=590)
 
     _render_excel_download_gate(
         design=design,
