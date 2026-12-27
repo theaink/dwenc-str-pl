@@ -183,6 +183,11 @@ PLATFORM_CSS = """
     }
 
     /* 상단 헤더 바 및 페이지 타이틀 */
+    [data-testid="InputInstructions"],
+    div[data-testid="InputInstructions"] {
+        display: none !important;
+        visibility: hidden !important;
+    }
     .dw-topbar {
         background: #ffffff;
         border: 1px solid #e2e8f0;

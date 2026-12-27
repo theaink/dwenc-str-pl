@@ -90,6 +90,11 @@ def require_authentication() -> None:
             font-size: 0.74rem;
             font-weight: 700;
         }
+        [data-testid="InputInstructions"],
+        div[data-testid="InputInstructions"] {
+            display: none !important;
+            visibility: hidden !important;
+        }
     </style>
     <div class="dw-auth-card">
         <div class="dw-auth-brand">DAEWOO E&amp;C</div>
