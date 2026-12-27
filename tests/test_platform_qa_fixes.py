@@ -131,17 +131,18 @@ def test_shell_navigation_persistence_admin_reset_and_independent_project_metada
     at.selectbox(key="tc_unit_dist").set_value("M").run()
     assert len(at.exception) == 0
 
+    # Run calc + unlock expert mode (Tab 2 hosts manual layout + MIDAS + Excel)
+    at.button(key="tc_btn_run_auto_calc_top").click().run()
+    at.text_input(key="tc_expert_sec_code_in").set_value(ADMIN_SECURITY_CODE)
+    at.button(key="tc_expert_sec_unlock_btn").click().run()
+    assert len(at.exception) == 0
+    assert at.session_state["precision_unlocked"] is True
+    assert at.session_state["excel_export_unlocked"] is True
+
     # Manual pile switch D500 (idx=0) -> D600 (idx=1) updates tc_man_comp_user from 2100 to 2800 (P0-3)
     at.selectbox(key="tc_man_pile_idx").set_value(1).run()
     assert len(at.exception) == 0
     assert at.session_state["tc_man_comp_user"] == pytest.approx(2800.0, rel=1e-3)
-
-    # Run calc + unlock admin
-    at.button(key="tc_btn_run_auto_calc_top").click().run()
-    at.text_input(key="tc_auto_tab_sec_code_in").set_value(ADMIN_SECURITY_CODE)
-    at.button(key="tc_auto_tab_sec_unlock_btn").click().run()
-    assert at.session_state["precision_unlocked"] is True
-    assert at.session_state["excel_export_unlocked"] is True
 
     # P0-2: Lock screen -> re-login with general access code -> admin privileges MUST be False
     at.button(key="platform_logout_btn").click().run()

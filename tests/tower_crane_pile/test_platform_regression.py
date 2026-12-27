@@ -87,28 +87,42 @@ def test_platform_apptest_all_three_modules_and_specialist_security_gate() -> No
     assert "tc_auto_calc_snapshot" in at.session_state
     assert len(at.session_state["tc_auto_calc_snapshot"]["opt_result"].top_designs) == 3
 
+    # 5b. Verify pure SVG 1D Winkler FEM lateral profile generator produces crisp Korean SVG
+    from modules.tower_crane_pile.visuals.interactive_view import build_lateral_fem_svg
+
+    snap = at.session_state["tc_auto_calc_snapshot"]
+    fem_svg = build_lateral_fem_svg(
+        snap["opt_result"].top_designs[0], snap["design_input"], snap["unit_sys"]
+    )
+    assert "<svg" in fem_svg and "</svg>" in fem_svg
+    assert "다층 지반 1D Winkler FEM 수평거동 해석" in fem_svg
+    assert "수평변위 분포" in fem_svg and "휨모멘트 분포" in fem_svg and "전단력 분포" in fem_svg
+
     # 6. Specialist security gate check (BEFORE unlock):
-    # Neither Excel report download button nor MIDAS Dry-Run / Live buttons may be exposed!
+    # Basic mode must NOT expose manual layout, Excel report download, or MIDAS GEN NX controls!
     assert at.session_state["precision_unlocked"] is False
     exposed_btn_keys_locked = {getattr(b, "key", "") for b in at.button}
+    assert "tc_btn_run_manual_calc" not in exposed_btn_keys_locked
     assert "tc_midas_live_btn" not in exposed_btn_keys_locked
     assert "tc_midas_ping_btn" not in exposed_btn_keys_locked
+    assert "tc_auto_tab_sec_unlock_btn" not in exposed_btn_keys_locked
 
-    # 7. Wrong specialist code must be rejected and remain locked
-    at.text_input(key="tc_auto_tab_sec_code_in").set_value("wrong_code")
-    at.button(key="tc_auto_tab_sec_unlock_btn").click().run()
+    # 7. Wrong specialist code in Tab 2 (전문가 모드) must be rejected and remain locked
+    at.text_input(key="tc_expert_sec_code_in").set_value("wrong_code")
+    at.button(key="tc_expert_sec_unlock_btn").click().run()
     assert len(at.exception) == 0
     assert at.session_state["precision_unlocked"] is False
     assert any("보안코드가 일치하지 않습니다" in e.value for e in at.error)
 
-    # 8. Valid specialist code (ADMIN_SECURITY_CODE) unlocks BOTH Excel download AND MIDAS GEN NX tab!
-    at.text_input(key="tc_auto_tab_sec_code_in").set_value(ADMIN_SECURITY_CODE)
-    at.button(key="tc_auto_tab_sec_unlock_btn").click().run()
+    # 8. Valid specialist code (ADMIN_SECURITY_CODE) unlocks Manual layout + MIDAS GEN NX + Excel inside Tab 2!
+    at.text_input(key="tc_expert_sec_code_in").set_value(ADMIN_SECURITY_CODE)
+    at.button(key="tc_expert_sec_unlock_btn").click().run()
     assert len(at.exception) == 0
     assert at.session_state["precision_unlocked"] is True
     assert at.session_state["excel_export_unlocked"] is True
 
     exposed_btn_keys_unlocked = {getattr(b, "key", "") for b in at.button}
+    assert "tc_btn_run_manual_calc" in exposed_btn_keys_unlocked
     assert "tc_midas_live_btn" in exposed_btn_keys_unlocked
     assert "tc_midas_ping_btn" in exposed_btn_keys_unlocked
-    assert "tc_auto_tab_sec_relock_btn" in exposed_btn_keys_unlocked
+    assert "tc_expert_sec_relock_btn" in exposed_btn_keys_unlocked

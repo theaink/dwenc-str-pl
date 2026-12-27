@@ -11,6 +11,7 @@ import json
 import math
 from typing import Any, Dict, List, Optional
 
+from modules.tower_crane_pile.engine.analyzer import resolve_allowable_lateral_disp_mm
 from modules.tower_crane_pile.engine.constants import DesignConstants, load_design_constants
 from modules.tower_crane_pile.engine.units import UnitSystem
 from modules.tower_crane_pile.models.schemas import (
@@ -1143,4 +1144,366 @@ def build_combined_plan_and_3d_html(
 </div>
 </body>
 </html>"""
+
+
+def _nice_axis_step(span: float, target_ticks: int = 5) -> float:
+    """Compute a clean human-readable axis tick step (1, 2, 2.5, 5 * 10^k)."""
+    if span <= 1e-9:
+        return 1.0
+    raw = span / max(target_ticks, 2)
+    exp = math.floor(math.log10(raw))
+    base = 10.0 ** exp
+    frac = raw / base
+    if frac <= 1.0:
+        nice = 1.0
+    elif frac <= 2.0:
+        nice = 2.0
+    elif frac <= 2.5:
+        nice = 2.5
+    elif frac <= 5.0:
+        nice = 5.0
+    else:
+        nice = 10.0
+    return nice * base
+
+
+def _generate_ticks(vmin: float, vmax: float, target_ticks: int = 5) -> List[float]:
+    step = _nice_axis_step(vmax - vmin, target_ticks)
+    start = math.ceil((vmin - 1e-9) / step) * step
+    ticks: List[float] = []
+    cur = start
+    guard = 0
+    while cur <= vmax + 1e-9 and guard < 30:
+        val = 0.0 if abs(cur) < step * 1e-6 else round(cur, 6)
+        ticks.append(val)
+        cur += step
+        guard += 1
+    if not ticks:
+        ticks = [vmin, vmax]
+    return ticks
+
+
+def _fmt_tick(val: float, max_abs: float) -> str:
+    if abs(val) < 1e-9:
+        return "0"
+    if max_abs >= 100.0:
+        return f"{val:,.0f}"
+    if max_abs >= 10.0:
+        return f"{val:,.1f}" if abs(val - round(val)) > 1e-3 else f"{val:,.0f}"
+    return f"{val:,.1f}"
+
+
+def build_lateral_fem_svg(
+    evaluation: SingleDesignEvaluation,
+    design_input: AutoDesignInput,
+    unit_sys: Optional[UnitSystem] = None,
+    svg_width: int = 1120,
+    svg_height: int = 475,
+) -> str:
+    """다층 지반 1D Winkler FEM 수평거동 3분할(수평변위 · 휨모멘트 · 전단력) 순수 벡터 SVG 생성.
+
+    - Matplotlib 한글 폰트 깨짐 원천 차단 (시스템 한글 Sans-Serif 벡터 텍스트)
+    - 지층 배경 음영 + 비충돌 지층 라벨 + 허용 기준 점선 + 최대값 마커 포함
+    """
+    us = unit_sys or UnitSystem(force="KN", dist="M")
+    f_unit = us.force_label
+    m_unit = us.moment_label
+
+    fem = evaluation.fem_result
+    pile = evaluation.pile
+    z_vals = [float(v) for v in fem.depths_m]
+    disp_vals = [float(v) for v in fem.disp_mm]
+    mom_vals = [float(us.kNm_to_moment(v)) for v in fem.moment_kNm]
+    shr_vals = [float(us.kN_to_force(v)) for v in fem.shear_kN]
+
+    if not z_vals:
+        return ""
+
+    z_max = max(z_vals[-1], 1.0)
+    allow_d, _ = resolve_allowable_lateral_disp_mm(design_input, pile)
+    allow_m = float(us.kNm_to_moment(pile.allowable_moment_kNm))
+    allow_v = float(us.kN_to_force(pile.allowable_shear_kN))
+
+    max_d_disp = float(fem.max_disp_mm)
+    max_m_disp = float(us.kNm_to_moment(fem.max_moment_kNm))
+    max_v_disp = float(us.kN_to_force(fem.max_shear_kN))
+    h_applied_disp = float(us.kN_to_force(fem.applied_H_kN))
+
+    W = float(svg_width)
+    H = float(svg_height)
+    header_h = 46.0
+    subhead_h = 40.0
+    pad_l = 64.0
+    pad_r = 22.0
+    pad_b = 46.0
+    panel_gap = 26.0
+
+    plot_y0 = header_h + subhead_h
+    plot_y1 = H - pad_b
+    plot_h = plot_y1 - plot_y0
+    panel_w = (W - pad_l - pad_r - 2.0 * panel_gap) / 3.0
+
+    def map_y(z_m: float) -> float:
+        return plot_y0 + (z_m / z_max) * plot_h
+
+    # Y ticks (depth 0 .. z_max)
+    y_step = _nice_axis_step(z_max, target_ticks=6)
+    y_ticks: List[float] = []
+    cy_t = 0.0
+    while cy_t <= z_max + 1e-9:
+        y_ticks.append(round(cy_t, 4))
+        cy_t += y_step
+    if abs(y_ticks[-1] - z_max) > 0.15 * y_step:
+        y_ticks.append(round(z_max, 2))
+
+    # Panel specifications
+    d_min_raw = min(min(disp_vals), 0.0)
+    d_max_raw = max(max(disp_vals), allow_d)
+    d_pad = max((d_max_raw - d_min_raw) * 0.08, 0.25)
+    d_lo = min(-d_pad * 0.5, d_min_raw - d_pad * 0.4)
+    d_hi = d_max_raw + d_pad
+
+    m_lim = max(max(abs(v) for v in mom_vals), allow_m, 1.0) * 1.12
+    v_lim = max(max(abs(v) for v in shr_vals), allow_v, 1.0) * 1.12
+
+    panels = [
+        {
+            "title": "수평변위 분포",
+            "x_label": "수평변위 δ (mm)",
+            "vals": disp_vals,
+            "xmin": d_lo,
+            "xmax": d_hi,
+            "color": "#2563EB",
+            "fill": "rgba(37, 99, 235, 0.13)",
+            "allow_pos": allow_d,
+            "allow_neg": None,
+            "legend_val": f"변위 δ (최대 {max_d_disp:.2f} mm)",
+            "legend_allow": f"허용 ({allow_d:.1f} mm)",
+            "peak_fmt": lambda v: f"{v:.2f}",
+            "show_soil_labels": True,
+        },
+        {
+            "title": "휨모멘트 분포",
+            "x_label": f"휨모멘트 M ({m_unit})",
+            "vals": mom_vals,
+            "xmin": -m_lim,
+            "xmax": m_lim,
+            "color": "#7C3AED",
+            "fill": "rgba(124, 58, 237, 0.12)",
+            "allow_pos": allow_m,
+            "allow_neg": -allow_m,
+            "legend_val": f"휨모멘트 M (최대 {max_m_disp:,.1f} {m_unit})",
+            "legend_allow": f"±허용 ({allow_m:,.1f} {m_unit})",
+            "peak_fmt": lambda v: f"{v:,.1f}",
+            "show_soil_labels": False,
+        },
+        {
+            "title": "전단력 분포",
+            "x_label": f"전단력 V ({f_unit})",
+            "vals": shr_vals,
+            "xmin": -v_lim,
+            "xmax": v_lim,
+            "color": "#059669",
+            "fill": "rgba(5, 150, 105, 0.12)",
+            "allow_pos": allow_v,
+            "allow_neg": -allow_v,
+            "legend_val": f"전단력 V (최대 {max_v_disp:,.1f} {f_unit})",
+            "legend_allow": f"±허용 ({allow_v:,.1f} {f_unit})",
+            "peak_fmt": lambda v: f"{v:,.1f}",
+            "show_soil_labels": False,
+        },
+    ]
+
+    layer_colors = ["#FEF3C7", "#DBEAFE", "#DCFCE7", "#F3E8FF", "#FFE4E6"]
+    head_kr = "고정 (Fixed)" if fem.head_condition == "fixed" else "힌지 (Pinned)"
+
+    parts: List[str] = []
+    parts.append(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(W)} {int(H)}" '
+        f'style="width:100%; height:auto; display:block; background:#ffffff; '
+        f'border:1px solid #e2e8f0; border-radius:10px; '
+        f"font-family:Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;\">"
+    )
+    parts.append(f'<rect x="0" y="0" width="{W:.0f}" height="{H:.0f}" fill="#ffffff" rx="10"/>')
+
+    # Top title bar
+    parts.append(
+        f'<rect x="0" y="0" width="{W:.0f}" height="{header_h:.0f}" fill="#f8fafc" rx="10"/>'
+    )
+    parts.append(
+        f'<line x1="0" y1="{header_h:.0f}" x2="{W:.0f}" y2="{header_h:.0f}" stroke="#e2e8f0" stroke-width="1"/>'
+    )
+    parts.append(
+        f'<text x="18" y="28" font-size="13.5" font-weight="800" fill="#0f172a">'
+        f'다층 지반 1D Winkler FEM 수평거동 해석</text>'
+    )
+    meta_txt = (
+        f"H_max = {h_applied_disp:,.2f} {f_unit}   ·   두부: {head_kr}   ·   "
+        f"군말뚝 저감 η = {fem.kh_reduction_factor:.2f}   ·   말뚝 길이 L = {z_max:.1f} m"
+    )
+    parts.append(
+        f'<text x="{W - 18:.0f}" y="27.5" text-anchor="end" font-size="11.2" font-weight="700" fill="#334155">'
+        f'{escape(meta_txt)}</text>'
+    )
+
+    # Shared Y-axis label on far left
+    y_mid = 0.5 * (plot_y0 + plot_y1)
+    parts.append(
+        f'<text x="18" y="{y_mid:.1f}" text-anchor="middle" font-size="11" font-weight="700" fill="#334155" '
+        f'transform="rotate(-90 18 {y_mid:.1f})">말뚝 두부 기준 심도 z (m)</text>'
+    )
+
+    for p_idx, p in enumerate(panels):
+        px0 = pad_l + p_idx * (panel_w + panel_gap)
+        px1 = px0 + panel_w
+        xmin = float(p["xmin"])
+        xmax = float(p["xmax"])
+        xspan = max(xmax - xmin, 1e-6)
+
+        def map_x(val: float, _px0: float = px0, _xmin: float = xmin, _xspan: float = xspan) -> float:
+            return _px0 + ((val - _xmin) / _xspan) * panel_w
+
+        # Panel title + clean 1-line legend strip directly above plot area (zero overlap with curves/soil)
+        parts.append(
+            f'<text x="{px0 + panel_w * 0.5:.1f}" y="{header_h + 17:.1f}" text-anchor="middle" '
+            f'font-size="12" font-weight="800" fill="#0f172a">{escape(p["title"])}</text>'
+        )
+        # Legend items centered under panel title
+        leg_y = header_h + 32.0
+        parts.append(
+            f'<line x1="{px0 + 8:.1f}" y1="{leg_y - 3:.1f}" x2="{px0 + 22:.1f}" y2="{leg_y - 3:.1f}" '
+            f'stroke="{p["color"]}" stroke-width="2.5"/>'
+        )
+        parts.append(
+            f'<text x="{px0 + 26:.1f}" y="{leg_y:.1f}" font-size="9.6" font-weight="700" fill="#1e293b">'
+            f'{escape(p["legend_val"])}</text>'
+        )
+        parts.append(
+            f'<line x1="{px1 - 122:.1f}" y1="{leg_y - 3:.1f}" x2="{px1 - 108:.1f}" y2="{leg_y - 3:.1f}" '
+            f'stroke="#DC2626" stroke-width="1.6" stroke-dasharray="4,2"/>'
+        )
+        parts.append(
+            f'<text x="{px1 - 104:.1f}" y="{leg_y:.1f}" font-size="9.5" font-weight="700" fill="#b91c1c">'
+            f'{escape(p["legend_allow"])}</text>'
+        )
+
+        # Soil layer background shading bands
+        for idx_l, layer in enumerate(design_input.soil_profile.layers):
+            if layer.z_top_m >= z_max:
+                continue
+            z_t = max(0.0, float(layer.z_top_m))
+            z_b = min(float(layer.z_bottom_m), z_max)
+            if z_b <= z_t:
+                continue
+            yt = map_y(z_t)
+            yb = map_y(z_b)
+            col = layer_colors[idx_l % len(layer_colors)]
+            parts.append(
+                f'<rect x="{px0:.1f}" y="{yt:.1f}" width="{panel_w:.1f}" height="{yb - yt:.1f}" '
+                f'fill="{col}" fill-opacity="0.42"/>'
+            )
+            if p["show_soil_labels"] and (yb - yt) >= 18.0:
+                ym = 0.5 * (yt + yb)
+                lbl_txt = f"{layer.name} (kh={layer.kh_kN_m3:,.0f})"
+                box_w = min(panel_w - 18.0, max(122.0, len(lbl_txt) * 5.8 + 14.0))
+                bx = px1 - box_w - 8.0
+                parts.append(
+                    f'<rect x="{bx:.1f}" y="{ym - 9.5:.1f}" width="{box_w:.1f}" height="19" '
+                    f'rx="4" fill="#ffffff" fill-opacity="0.86" stroke="#cbd5e1" stroke-width="0.7"/>'
+                )
+                parts.append(
+                    f'<text x="{bx + box_w * 0.5:.1f}" y="{ym + 3.5:.1f}" text-anchor="middle" '
+                    f'font-size="9.0" font-weight="700" fill="#334155">{escape(lbl_txt)}</text>'
+                )
+
+        # Horizontal depth gridlines & Y ticks
+        for zt in y_ticks:
+            yy = map_y(zt)
+            parts.append(
+                f'<line x1="{px0:.1f}" y1="{yy:.1f}" x2="{px1:.1f}" y2="{yy:.1f}" '
+                f'stroke="#cbd5e1" stroke-width="0.8" stroke-dasharray="2,3"/>'
+            )
+            if p_idx == 0:
+                parts.append(
+                    f'<text x="{px0 - 8:.1f}" y="{yy + 3.5:.1f}" text-anchor="end" '
+                    f'font-size="10" font-weight="600" fill="#475569">{zt:g}</text>'
+                )
+
+        # Vertical X gridlines & ticks
+        x_ticks = _generate_ticks(xmin, xmax, target_ticks=5)
+        max_abs_x = max(abs(xmin), abs(xmax))
+        for xt in x_ticks:
+            xx = map_x(xt)
+            if xx < px0 - 1.0 or xx > px1 + 1.0:
+                continue
+            parts.append(
+                f'<line x1="{xx:.1f}" y1="{plot_y0:.1f}" x2="{xx:.1f}" y2="{plot_y1:.1f}" '
+                f'stroke="#cbd5e1" stroke-width="0.8" stroke-dasharray="2,3"/>'
+            )
+            parts.append(
+                f'<text x="{xx:.1f}" y="{plot_y1 + 15:.1f}" text-anchor="middle" '
+                f'font-size="9.8" font-weight="600" fill="#475569">{_fmt_tick(xt, max_abs_x)}</text>'
+            )
+
+        # Zero vertical reference line
+        if xmin <= 0.0 <= xmax:
+            x0 = map_x(0.0)
+            parts.append(
+                f'<line x1="{x0:.1f}" y1="{plot_y0:.1f}" x2="{x0:.1f}" y2="{plot_y1:.1f}" '
+                f'stroke="#64748b" stroke-width="1.2"/>'
+            )
+        else:
+            x0 = map_x(xmin)
+
+        # Allowable limit dashed red lines
+        for lim_val in (p["allow_pos"], p["allow_neg"]):
+            if lim_val is not None and xmin <= lim_val <= xmax:
+                xl = map_x(lim_val)
+                parts.append(
+                    f'<line x1="{xl:.1f}" y1="{plot_y0:.1f}" x2="{xl:.1f}" y2="{plot_y1:.1f}" '
+                    f'stroke="#DC2626" stroke-width="1.5" stroke-dasharray="6,4"/>'
+                )
+
+        # Shaded area polygon between curve and x=0 + smooth polyline
+        pts = [(map_x(val), map_y(zz)) for val, zz in zip(p["vals"], z_vals)]
+        poly_coords = [f"{x0:.1f},{pts[0][1]:.1f}"] + [f"{x:.1f},{y:.1f}" for x, y in pts] + [f"{x0:.1f},{pts[-1][1]:.1f}"]
+        parts.append(
+            f'<polygon points="{" ".join(poly_coords)}" fill="{p["fill"]}" stroke="none"/>'
+        )
+        line_coords = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+        parts.append(
+            f'<polyline points="{line_coords}" fill="none" stroke="{p["color"]}" '
+            f'stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>'
+        )
+
+        # Highlight peak value dot + small callout
+        peak_idx = max(range(len(p["vals"])), key=lambda i: abs(p["vals"][i]))
+        pk_x, pk_y = pts[peak_idx]
+        pk_val = p["vals"][peak_idx]
+        parts.append(
+            f'<circle cx="{pk_x:.1f}" cy="{pk_y:.1f}" r="4.0" fill="{p["color"]}" stroke="#ffffff" stroke-width="1.6"/>'
+        )
+        lbl_anchor = "start" if pk_x < px0 + panel_w * 0.72 else "end"
+        lbl_dx = 7.0 if lbl_anchor == "start" else -7.0
+        lbl_y = max(plot_y0 + 13.0, min(plot_y1 - 6.0, pk_y + 3.5))
+        parts.append(
+            f'<text x="{pk_x + lbl_dx:.1f}" y="{lbl_y:.1f}" text-anchor="{lbl_anchor}" '
+            f'font-size="9.6" font-weight="800" fill="{p["color"]}">{p["peak_fmt"](pk_val)}</text>'
+        )
+
+        # Crisp plot border frame
+        parts.append(
+            f'<rect x="{px0:.1f}" y="{plot_y0:.1f}" width="{panel_w:.1f}" height="{plot_h:.1f}" '
+            f'fill="none" stroke="#94a3b8" stroke-width="1.15"/>'
+        )
+
+        # X-axis label
+        parts.append(
+            f'<text x="{px0 + panel_w * 0.5:.1f}" y="{H - 11:.1f}" text-anchor="middle" '
+            f'font-size="10.8" font-weight="700" fill="#1e293b">{escape(p["x_label"])}</text>'
+        )
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
 

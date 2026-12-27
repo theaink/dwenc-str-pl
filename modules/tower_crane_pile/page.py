@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Literal
 
-import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
@@ -69,11 +68,7 @@ from modules.tower_crane_pile.visuals.interactive_view import (
     build_cad_plan_svg,
     build_combined_plan_and_3d_html,
     build_interactive_3d_slew_html,
-)
-from modules.tower_crane_pile.visuals.plotter import (
-    plot_lateral_fem_profiles,
-    plot_plan_layout,
-    plot_polar_reactions,
+    build_lateral_fem_svg,
 )
 
 
@@ -339,69 +334,6 @@ def _render_kpi_card(label: str, val_html: str, foot_text: str, foot_color: str 
     )
 
 
-def _render_excel_download_gate(
-    design: SingleDesignEvaluation,
-    design_input: AutoDesignInput,
-    opt_result: OptimizationResult | None,
-    unit_sys: UnitSystem,
-    consts: DesignConstants,
-    key_prefix: str,
-) -> None:
-    """담당자(전문가) 보안코드 인증 기반 엑셀(.xlsx) 리포트 다운로드 바."""
-    geom = design.geometry
-    if not is_admin_unlocked():
-        st.markdown(
-            '<div class="dw-lock-box">'
-            "🔒 <b>원본 엑셀(.xlsx) 상세 계산서 다운로드 및 MIDAS GEN NX 연동</b>은 구조기술지원 담당자(전문가 모드) 전용 기능입니다. "
-            "일반 검토용 A4 HTML 의견서는 상단 <b>`4. 구조검토의견서(갑지)`</b> 탭에서 보안코드 없이 바로 인쇄·저장할 수 있습니다."
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        c_in, c_btn, _ = st.columns([1.6, 1.0, 2.2], gap="small")
-        with c_in:
-            sec_code = st.text_input(
-                "담당자 보안코드",
-                type="password",
-                label_visibility="collapsed",
-                placeholder="🔒 담당자 보안코드 입력 (엑셀 · MIDAS 전문가 모드)",
-                max_chars=24,
-                key=f"{key_prefix}_sec_code_in",
-            )
-        with c_btn:
-            if st.button("🔓 전문가 모드 전환", width="stretch", key=f"{key_prefix}_sec_unlock_btn"):
-                if verify_admin_security_code(sec_code):
-                    unlock_admin_mode()
-                    st.toast("🔓 전문가 모드 활성화 — 엑셀 리포트 다운로드 및 MIDAS GEN NX 연동이 열렸습니다.", icon="✅")
-                    st.rerun()
-                else:
-                    st.error("담당자 보안코드가 일치하지 않습니다.")
-    else:
-        excel_bytes = generate_excel_report(
-            design_input=design_input,
-            selected_design=design,
-            opt_result=opt_result,
-            constants=consts,
-            unit_sys=unit_sys,
-        )
-        c_dl, c_lock, c_info = st.columns([1.8, 0.85, 2.15], gap="small")
-        with c_dl:
-            st.download_button(
-                label=f"📥 상세 구조검토 리포트 다운로드 (.xlsx | {unit_sys.force}/{unit_sys.dist})",
-                data=excel_bytes,
-                file_name=f"TC_PHC_Foundation_{geom.n_piles}P_{geom.cap_width_x_m:.1f}x{geom.cap_thickness_m:.1f}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key=f"{key_prefix}_excel_dl",
-                type="primary",
-                width="stretch",
-            )
-        with c_lock:
-            if st.button("🔒 전문가 종료", width="stretch", key=f"{key_prefix}_sec_relock_btn"):
-                lock_admin_mode()
-                st.rerun()
-        with c_info:
-            st.caption("🔓 전문가 모드 활성 상태 — `5. MIDAS GEN NX 연동` 및 의견서 문구 편집도 열려 있습니다.")
-
-
 def _render_design_detail(
     design: SingleDesignEvaluation,
     design_input: AutoDesignInput,
@@ -503,15 +435,6 @@ def _render_design_detail(
         panel_height_px=580,
     )
     render_html_preview(combined_html, height=590)
-
-    _render_excel_download_gate(
-        design=design,
-        design_input=design_input,
-        opt_result=opt_result,
-        unit_sys=unit_sys,
-        consts=consts,
-        key_prefix=key_prefix,
-    )
 
     with st.expander(
         "📊 상세 검토 결과 (KDS 구조·지반 체크리스트 · 기초판 상·하부 배근)",
@@ -631,9 +554,13 @@ def _render_design_detail(
         "📈 [참고] 말뚝 수평거동 1D Winkler FEM 그래프 (수평변위 · 휨모멘트 · 전단력)",
         expanded=False,
     ):
-        fig_fem = plot_lateral_fem_profiles(design, design_input, unit_sys)
-        st.pyplot(fig_fem, width="stretch")
-        plt.close(fig_fem)
+        fem_svg = build_lateral_fem_svg(design, design_input, unit_sys)
+        fem_html = (
+            '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">'
+            '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}</style>'
+            f"</head><body>{fem_svg}</body></html>"
+        )
+        render_html_preview(fem_html, height=495)
 
 
 def _cases_to_table_df(cases_si: List[Dict[str, Any]], unit_sys: UnitSystem) -> pd.DataFrame:
@@ -978,7 +905,11 @@ def _render_opinion_report_tab(
     """TAB 4: 타워크레인 PHC 말뚝기초 A4 HTML 구조검토의견서(갑지 + 별첨 도식) 미리보기 · 다운로드."""
     render_section_header(
         "타워크레인 기초 A4 구조검토의견서(갑지 · 별첨 도식)",
-        right_badge="일반 모드 상시 출력 · 담당자 코드 해제 시 의견 문구 편집",
+        right_badge=(
+            "전문가 모드 활성 · 의견 문구 직접 편집 가능"
+            if is_admin_unlocked()
+            else "A4 세로 인쇄 · PDF 저장 지원"
+        ),
     )
 
     # 타워크레인 모듈 전용 독립 문서정보 (보 이어치기/장비하중과 분리!)
@@ -995,7 +926,7 @@ def _render_opinion_report_tab(
             tc_proj["contact"] = st.text_input("연락처", value=tc_proj.get("contact", "T : 02-2288-2788"), key="tc_rep_contact")
 
     if not active_candidates:
-        st.info("📌 먼저 `1. 자동 최적 설계 · 판정` 탭에서 **[🧮 설계 계산 실행]** (또는 `2. 수동 배치 검증`)을 실행해 검토 대상 설계안을 생성해 주세요.")
+        st.info("📌 먼저 `1. 자동 최적 설계 · 판정` 탭에서 **[🧮 설계 계산 실행]** 버튼을 눌러 검토 대상 설계안을 생성해 주세요.")
         return
 
     c_sel, c_opt = st.columns([2.2, 1.2], gap="small")
@@ -1077,305 +1008,312 @@ def _render_opinion_report_tab(
         render_html_preview(html_doc, height=2200 if inc_plots else 1180)
 
 
-def _render_midas_specialist_tab(
+def _render_midas_workspace(
     active_candidates: list[tuple[str, SingleDesignEvaluation, AutoDesignInput, UnitSystem]],
     selected_tip_preset: TipBearingPreset,
     consts: DesignConstants,
 ) -> None:
-    """TAB 5: 담당자 보안코드 인증 시 열리는 MIDAS GEN NX 연동 · Dry-Run · 결과 비교 워크스페이스."""
+    """전문가 모드 내부: MIDAS GEN NX 연동 · Dry-Run · 결과 비교 워크스페이스."""
+    if not active_candidates:
+        st.info(
+            "📌 먼저 `1. 자동 최적 설계 · 판정` 탭에서 **[🧮 설계 계산 실행]** "
+            "또는 위 **`📐 수동 배치 검증`** 탭에서 검토 대상 설계안을 생성해 주세요."
+        )
+        return
+
     render_section_header(
-        "MIDAS GEN NX 해석 모델 자동 생성 및 1D FEM 비교 검증",
-        right_badge="구조기술지원 담당자(전문가 모드) 전용",
-        step_label="PHASE 2",
+        "연동 대상 설계안 및 말뚝 선단 경계조건 설정",
+        right_badge="풍화암 1m 근입 기본: 선단 연직 구속(/db/CONS Dz) · 비암반 시 연직 스프링 Kv 선택",
+        step_label="STEP 1",
+    )
+    with st.container(border=False, key="dw_step_box_tc_midas_1"):
+        cand_labels = [item[0] for item in active_candidates]
+        sel_cand_idx = st.selectbox(
+            "MIDAS GEN NX로 변환할 설계안 선택",
+            options=list(range(len(cand_labels))),
+            format_func=lambda i: cand_labels[i],
+            key="tc_midas_target_sel",
+        )
+        _, design, design_input, unit_sys = active_candidates[sel_cand_idx]
+        geom = design.geometry
+
+        bc_c1, bc_c2 = st.columns([1.4, 1.6], gap="medium")
+        with bc_c1:
+            default_tip_mode = selected_tip_preset.recommended_tip_support_mode
+            tip_mode: Literal["cons", "spring"] = st.radio(
+                "말뚝 선단 연직 지지 방식 (선단 지지층 조건 연동)",
+                options=["cons", "spring"],
+                index=0 if default_tip_mode == "cons" else 1,
+                format_func=lambda m: (
+                    "선단 연직 구속 (/db/CONS Dz) — 암반 근입 권장"
+                    if m == "cons"
+                    else "선단 연직 스프링 (SDz — KDS 약산식 Kv)"
+                ),
+                key=f"tc_midas_tip_mode_{selected_tip_preset.key}",
+            )
+            restrain_rz = st.checkbox(
+                "선단 Rz 구속 (비틀림 강체 불안정 방지)",
+                value=consts.midas_options.default_restrain_tip_torsion_Rz,
+                key="tc_midas_restrain_rz",
+            )
+        with bc_c2:
+            tip_sdz_kN_per_m: float | None = None
+            if tip_mode == "spring":
+                a_coeff, default_kv_kN_m = compute_phc_vertical_spring_kv(
+                    design.pile, geom.pile_length_m, consts
+                )
+                default_kv_user = round(unit_sys.kN_per_m_to_spring(default_kv_kN_m), 2)
+                tip_sdz_user = st.number_input(
+                    f"선단 연직 스프링 SDz ({unit_sys.spring_trans_label})",
+                    min_value=0.0,
+                    value=default_kv_user,
+                    key=f"tc_midas_tip_sdz_{design.pile.name}_{geom.pile_length_m:.1f}_{unit_sys.force}_{unit_sys.dist}",
+                )
+                st.caption(
+                    f"KDS/도로교 PHC 타격말뚝 약산식 ({design.pile.name}, L={geom.pile_length_m:.1f}m): "
+                    f"$K_v = a \\cdot E_p A_p / L$, $a = 0.014(L/D)+0.72 = {a_coeff:.3f}$ → "
+                    f"**{default_kv_user:,.1f} {unit_sys.spring_trans_label}**"
+                )
+                tip_sdz_kN_per_m = unit_sys.spring_to_kN_per_m(tip_sdz_user)
+            else:
+                st.info(
+                    f"📌 **{selected_tip_preset.layer_name or '암반 근입'}** 기준: 말뚝 선단 절점에 `/db/CONS` `Dz` 연직 구속을 적용합니다."
+                )
+
+        midas_bc = MidasBoundaryConfig(
+            tip_support_mode=tip_mode,
+            tip_vertical_spring_SDz_kN_per_m=tip_sdz_kN_per_m,
+            shaft_vertical_spring_SDz_kN_per_m=0.0,
+            restrain_tip_torsion_Rz=restrain_rz,
+        )
+
+    render_section_header(
+        "MIDAS GEN NX API 연결 및 모델 전송 / Dry-Run",
+        right_badge=".env 자동 로드 및 화면 직접 키 입력 지원",
+        step_label="STEP 2",
+    )
+    with st.container(border=False, key="dw_step_box_tc_midas_2"):
+        env_adapter = MidasGenNxAdapter(constants=consts)
+        default_url = env_adapter.base_url or "https://moa-engineers.midasit.com:443/gen"
+        default_key = env_adapter.api_key if env_adapter.is_live_configured else ""
+
+        col_api1, col_api2 = st.columns([1.2, 1.8], gap="small")
+        with col_api1:
+            ui_base_url = st.text_input(
+                "MIDAS Base URL",
+                value=st.session_state.get("tc_midas_ui_base_url", default_url),
+                key="tc_midas_base_url_in",
+            )
+            st.session_state["tc_midas_ui_base_url"] = ui_base_url.strip()
+        with col_api2:
+            ui_api_key = st.text_input(
+                "MAPI-Key (MIDAS GEN NX → Apps → API Settings에서 복사)",
+                value=st.session_state.get("tc_midas_ui_api_key", default_key),
+                type="password",
+                placeholder="여기에 영문/숫자 MAPI-Key를 붙여넣으세요",
+                key="tc_midas_api_key_in",
+            )
+            st.session_state["tc_midas_ui_api_key"] = ui_api_key.strip()
+
+        adapter = MidasGenNxAdapter(
+            base_url=st.session_state["tc_midas_ui_base_url"],
+            api_key=st.session_state["tc_midas_ui_api_key"],
+            constants=consts,
+        )
+        bundle = adapter.build_model_bundle(
+            design_input=design_input,
+            evaluation=design,
+            unit_sys=unit_sys,
+            boundary_config=midas_bc,
+        )
+
+        mc1, mc2, mc3, mc4 = st.columns(4, gap="small")
+        with mc1:
+            _render_kpi_card("MIDAS 단위계 (/db/UNIT)", f"{unit_sys.force} / {unit_sys.dist}", "자동 단위 매핑")
+        with mc2:
+            _render_kpi_card(
+                "생성 요소 (Beam / Plate)",
+                f"{len(bundle.pile_beam_elem_ids)} / {len(bundle.cap_plate_elem_ids)}",
+                f"말뚝 모델링 길이 L={geom.pile_length_m:.1f} m",
+                foot_color="#137fec",
+            )
+        with mc3:
+            _render_kpi_card(
+                "선단 경계 / 두부 조건",
+                f"{midas_bc.tip_support_mode.upper()}",
+                f"Rz={'ON' if midas_bc.restrain_tip_torsion_Rz else 'OFF'} | 두부: {geom.pile_head_condition}",
+            )
+        with mc4:
+            _render_kpi_card(
+                "API 요청 스텝 / 하중조합",
+                f"{len(bundle.steps)} 스텝",
+                f"/db/LCOM-GEN {len(bundle.load_combo_names)}건",
+            )
+
+        col_test, col_live, col_dl = st.columns(3, gap="small")
+        with col_test:
+            if st.button(
+                "🔌 GEN NX 연결 테스트",
+                width="stretch",
+                disabled=not adapter.is_live_configured,
+                key="tc_midas_ping_btn",
+            ):
+                ok_ping, msg_ping = adapter.test_connection()
+                if ok_ping:
+                    st.success(msg_ping)
+                else:
+                    st.error(msg_ping)
+
+        live_tables_key = f"tc_midas_live_tables_{sel_cand_idx}"
+        with col_live:
+            if st.button(
+                "🚀 MIDAS 모델 생성 및 해석 실행",
+                type="primary",
+                width="stretch",
+                disabled=not adapter.is_live_configured,
+                key="tc_midas_live_btn",
+            ):
+                try:
+                    with st.spinner("MIDAS GEN NX REST API 모델 생성(.mgbx 저장) 및 해석 실행 중..."):
+                        live_out = adapter.execute_live_workflow(bundle)
+                    st.session_state[live_tables_key] = live_out["table_responses"]
+                    st.success(f"MIDAS GEN NX 해석 완료 ({len(live_out['step_logs'])}개 API 호출 성공)")
+                except Exception as exc:
+                    st.error(f"MIDAS GEN NX API 통신 오류: {exc}")
+
+        with col_dl:
+            dry_run_json = bundle.to_dry_run_json(indent=2)
+            st.download_button(
+                label="📦 JSON Dry-Run 다운로드",
+                data=dry_run_json.encode("utf-8"),
+                file_name=f"MIDAS_GEN_NX_DryRun_{geom.n_piles}P_{unit_sys.force}_{unit_sys.dist}.json",
+                mime="application/json",
+                width="stretch",
+                key="tc_midas_dryrun_dl",
+            )
+
+        with st.expander("📋 생성된 REST API 단계별 요청 페이로드 미리보기 (Dry-Run)", expanded=False):
+            step_df = pd.DataFrame([
+                {"순서": s.step_no, "Method": s.method, "Endpoint": s.endpoint, "설명": s.description}
+                for s in bundle.steps
+            ])
+            st.dataframe(step_df, width="stretch", hide_index=True)
+
+    render_section_header(
+        "Phase 1 (Python 1D FEM) vs Phase 2 (MIDAS GEN NX) 해석 결과 비교",
+        right_badge="/post/TABLE (SVC 사용하중 조합 필터링 · 절대차·허용치 비율 병기)",
+        step_label="STEP 3",
+    )
+    with st.container(border=False, key="dw_step_box_tc_midas_3"):
+        live_tables = st.session_state.get(live_tables_key, {})
+        disp_resp = live_tables.get("DISPLACEMENTG")
+        bf_resp = live_tables.get("BEAMFORCE")
+
+        with st.expander("🔍 오프라인 /post/TABLE 응답 JSON 업로드로 비교 테이블 검증 (선택)", expanded=False):
+            up_c1, up_c2 = st.columns(2, gap="small")
+            with up_c1:
+                up_disp = st.file_uploader("DISPLACEMENTG 응답 JSON", type=["json"], key="tc_up_disp")
+                if up_disp is not None:
+                    try:
+                        disp_resp = json.loads(up_disp.getvalue().decode("utf-8"))
+                    except Exception as exc:
+                        st.error(f"DISPLACEMENTG JSON 파싱 오류: {exc}")
+            with up_c2:
+                up_bf = st.file_uploader("BEAMFORCE 응답 JSON", type=["json"], key="tc_up_bf")
+                if up_bf is not None:
+                    try:
+                        bf_resp = json.loads(up_bf.getvalue().decode("utf-8"))
+                    except Exception as exc:
+                        st.error(f"BEAMFORCE JSON 파싱 오류: {exc}")
+
+        comp_df = build_phase1_vs_midas_comparison(
+            evaluation=design,
+            unit_sys=unit_sys,
+            displacement_resp=disp_resp,
+            beamforce_resp=bf_resp,
+        )
+        st.dataframe(comp_df, width="stretch", hide_index=True)
+
+
+def _render_kds_criteria_tab(consts: DesignConstants) -> None:
+    """TAB 5: 타워크레인 PHC 말뚝기초 KDS 구조·지반 설계기준 및 산정식 안내."""
+    render_section_header(
+        f"타워크레인 PHC 말뚝기초 KDS 구조·지반 설계기준 안내 ({consts.design_code})",
+        right_badge="KDS 11 50 15 · KDS 14 20 20 · KDS 14 20 22 · KDS 41 12 00",
     )
 
-    if not is_admin_unlocked():
-        st.markdown(
-            '<div class="dw-lock-box">'
-            "🔒 <b>MIDAS GEN NX REST API 자동 모델링 · 실서버 해석 · Dry-Run JSON 추출</b>은 담당자(전문가 모드) 전용 기능입니다.<br/>"
-            "아래에 담당자 보안코드를 입력해 전문가 모드로 전환하면 MIDAS 연동 및 원본 엑셀(.xlsx) 리포트 다운로드가 함께 활성화됩니다."
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        c1, c2, _ = st.columns([1.6, 1.0, 2.2], gap="small")
-        with c1:
-            code_in = st.text_input(
-                "담당자 보안코드",
-                type="password",
-                label_visibility="collapsed",
-                placeholder="🔒 담당자 보안코드 입력",
-                max_chars=24,
-                key="tc_midas_tab_sec_in",
-            )
-        with c2:
-            if st.button("🔓 전문가 모드 전환", type="primary", width="stretch", key="tc_midas_tab_unlock_btn"):
-                if verify_admin_security_code(code_in):
-                    unlock_admin_mode()
-                    st.toast("🔓 전문가 모드 활성화 완료 — MIDAS GEN NX 연동이 열렸습니다.", icon="✅")
-                    st.rerun()
-                else:
-                    st.error("담당자 보안코드가 일치하지 않습니다.")
-    else:
-        top_u1, top_u2 = st.columns([4.2, 1.0], gap="small")
-        with top_u1:
-            st.markdown(
-                '<div class="dw-unlock-box">'
-                "🔓 <b>전문가 모드 활성화됨:</b> 선택된 설계안을 MIDAS GEN NX 모델(Plate 기초판 + 0.5m Beam 말뚝 + 지반스프링 + 수직/수평 분리 하중조합)로 자동 변환합니다."
-                "</div>",
-                unsafe_allow_html=True,
-            )
-        with top_u2:
-            st.markdown('<div style="height:0.5rem;"></div>', unsafe_allow_html=True)
-            if st.button("🔒 전문가 종료", width="stretch", key="tc_midas_tab_relock_btn"):
-                lock_admin_mode()
-                st.rerun()
+    criteria_rows = [
+        {
+            "검토 구분": "360° 선회 말뚝 축력 · 수평력",
+            "적용 산정식 / 원리": "강체 기초판 가정: N_i(θ) = P_tot/n + M_y(θ)·x_i/Σx² + M_x(θ)·y_i/Σy² (M_base = M + H·H_cap), 수평력 벡터합 H_i = H/n + T×r_i/Σr²",
+            "설계기준 / 기본값": "5° 간격(0°/45°/90° 필수 포함) 전 방향 포락",
+            "비고": "사용하중 기준 압축(Ra) 및 인발(0.10·Ra) 판정",
+        },
+        {
+            "검토 구분": "다층 지반 1D 말뚝 수평거동",
+            "적용 산정식 / 원리": "0.5m 간격 1D Euler-Bernoulli Beam + 지층별 수평지반반력계수(kh) 및 군말뚝 저감계수(S/D 보간) Winkler Spring FEM",
+            "설계기준 / 기본값": "KDS 11 50 15 보수적 상시 허용변위 min(0.01·D, 15mm)",
+            "비고": "PHC D500=5.0mm, D600=6.0mm 기본 적용",
+        },
+        {
+            "검토 구분": "말뚝 배치 · 기하 및 형상비 기준",
+            "적용 산정식 / 원리": "중심 1본 필수 + 외곽 연단 1.25D 기준(최소 간격 2.5D), 자동 최적화 5본→9본 우선(과소 시 7본), 최소 5% 안전여유(D/C < 0.95)",
+            "설계기준 / 기본값": "기초판 폭 0.2m 단위 · 표준두께 1.0/1.2/1.5/1.8/2.0m · 폭/두께 ≤ 6.0",
+            "비고": "강체 기초판 거동 확보 및 시공성 반영",
+        },
+        {
+            "검토 구분": "말뚝 길이 L 및 선단 지지 조건",
+            "적용 산정식 / 원리": "현장 위치별 예상길이 L 입력 (기본 12.0m), 하부 1m 풍화암(kh=120,000 kN/m³) 근입 기본 구성",
+            "설계기준 / 기본값": "풍화암/연암 근입 시 선단 연직 구속 · 비암반 시 Kv = a·Ep·Ap/L (a=0.014(L/D)+0.72)",
+            "비고": "풍화암/연암/풍화토/단일지반 4종 선택 가능",
+        },
+        {
+            "검토 구분": "기초판 1·2방향 전단 및 휨 배근",
+            "적용 산정식 / 원리": "계수하중 기준 마스트·외곽말뚝 2방향 펀칭전단(φ=0.75), 1방향 전단(λs 선택 가능), 상·하부 복배근(φ=0.85, 2단 자동 확장)",
+            "설계기준 / 기본값": "KDS 14 20 20 · KDS 14 20 22 (fck=24 MPa, fy=600 MPa 기본)",
+            "비고": "인발·들뜸 시 상부 인장철근 및 마스트 외곽 최소 폭 자동 검토",
+        },
+    ]
+    st.dataframe(pd.DataFrame(criteria_rows), width="stretch", hide_index=True)
 
-        if not active_candidates:
-            st.info("📌 먼저 `1. 자동 최적 설계 · 판정` 탭에서 **[🧮 설계 계산 실행]** (또는 `2. 수동 배치 검증` 탭)을 눌러 검토 대상 설계안을 생성해 주세요.")
-        else:
-            render_section_header(
-                "연동 대상 설계안 및 말뚝 선단 경계조건 설정",
-                right_badge="풍화암 1m 근입 기본: 선단 연직 구속(/db/CONS Dz) · 비암반 시 연직 스프링 Kv 선택",
-                step_label="STEP 1",
-            )
-            with st.container(border=False, key="dw_step_box_tc_midas_1"):
-                cand_labels = [item[0] for item in active_candidates]
-                sel_cand_idx = st.selectbox(
-                    "MIDAS GEN NX로 변환할 설계안 선택",
-                    options=list(range(len(cand_labels))),
-                    format_func=lambda i: cand_labels[i],
-                    key="tc_midas_target_sel",
-                )
-                _, design, design_input, unit_sys = active_candidates[sel_cand_idx]
-                geom = design.geometry
+    st.markdown('<div style="height:0.4rem;"></div>', unsafe_allow_html=True)
+    k_c1, k_c2 = st.columns(2, gap="medium")
+    with k_c1:
+        st.markdown("##### ① 적용 하중조합 (KDS 41 12 00)")
+        lc_rows = []
+        for lc_name, lf in consts.service_load_factors.items():
+            st_lbl = "가동시" if lf.resolved_load_state(lc_name) == "in_service" else "비가동시"
+            lc_rows.append({
+                "구분": "사용하중 (말뚝 지지력·변위)",
+                "조합명": lc_name,
+                "기초판 자중": f"{lf.dead_cap:.2f} D",
+                "타워 하중": f"{st_lbl} (P×{lf.crane_P:.2f}, M×{lf.crane_M:.2f}, H×{lf.crane_H:.2f})",
+            })
+        for lc_name, lf in consts.ultimate_load_factors.items():
+            st_lbl = "가동시" if lf.resolved_load_state(lc_name) == "in_service" else "비가동시"
+            lc_rows.append({
+                "구분": "계수하중 (기초판 전단·휨)",
+                "조합명": lc_name,
+                "기초판 자중": f"{lf.dead_cap:.2f} D",
+                "타워 하중": f"{st_lbl} (P×{lf.crane_P:.2f}, M×{lf.crane_M:.2f}, H×{lf.crane_H:.2f})",
+            })
+        st.dataframe(pd.DataFrame(lc_rows), width="stretch", hide_index=True)
 
-                bc_c1, bc_c2 = st.columns([1.4, 1.6], gap="medium")
-                with bc_c1:
-                    default_tip_mode = selected_tip_preset.recommended_tip_support_mode
-                    tip_mode: Literal["cons", "spring"] = st.radio(
-                        "말뚝 선단 연직 지지 방식 (선단 지지층 조건 연동)",
-                        options=["cons", "spring"],
-                        index=0 if default_tip_mode == "cons" else 1,
-                        format_func=lambda m: (
-                            "선단 연직 구속 (/db/CONS Dz) — 암반 근입 권장"
-                            if m == "cons"
-                            else "선단 연직 스프링 (SDz — KDS 약산식 Kv)"
-                        ),
-                        key=f"tc_midas_tip_mode_{selected_tip_preset.key}",
-                    )
-                    restrain_rz = st.checkbox(
-                        "선단 Rz 구속 (비틀림 강체 불안정 방지)",
-                        value=consts.midas_options.default_restrain_tip_torsion_Rz,
-                        key="tc_midas_restrain_rz",
-                    )
-                with bc_c2:
-                    tip_sdz_kN_per_m: float | None = None
-                    if tip_mode == "spring":
-                        a_coeff, default_kv_kN_m = compute_phc_vertical_spring_kv(
-                            design.pile, geom.pile_length_m, consts
-                        )
-                        default_kv_user = round(unit_sys.kN_per_m_to_spring(default_kv_kN_m), 2)
-                        tip_sdz_user = st.number_input(
-                            f"선단 연직 스프링 SDz ({unit_sys.spring_trans_label})",
-                            min_value=0.0,
-                            value=default_kv_user,
-                            key=f"tc_midas_tip_sdz_{design.pile.name}_{geom.pile_length_m:.1f}_{unit_sys.force}_{unit_sys.dist}",
-                        )
-                        st.caption(
-                            f"KDS/도로교 PHC 타격말뚝 약산식 ({design.pile.name}, L={geom.pile_length_m:.1f}m): "
-                            f"$K_v = a \\cdot E_p A_p / L$, $a = 0.014(L/D)+0.72 = {a_coeff:.3f}$ → "
-                            f"**{default_kv_user:,.1f} {unit_sys.spring_trans_label}**"
-                        )
-                        tip_sdz_kN_per_m = unit_sys.spring_to_kN_per_m(tip_sdz_user)
-                    else:
-                        st.info(
-                            f"📌 **{selected_tip_preset.layer_name or '암반 근입'}** 기준: 말뚝 선단 절점에 `/db/CONS` `Dz` 연직 구속을 적용합니다."
-                        )
-
-                midas_bc = MidasBoundaryConfig(
-                    tip_support_mode=tip_mode,
-                    tip_vertical_spring_SDz_kN_per_m=tip_sdz_kN_per_m,
-                    shaft_vertical_spring_SDz_kN_per_m=0.0,
-                    restrain_tip_torsion_Rz=restrain_rz,
-                )
-
-            render_section_header(
-                "MIDAS GEN NX API 연결 및 모델 전송 / Dry-Run",
-                right_badge=".env 자동 로드 및 화면 직접 키 입력 지원",
-                step_label="STEP 2",
-            )
-            with st.container(border=False, key="dw_step_box_tc_midas_2"):
-                env_adapter = MidasGenNxAdapter(constants=consts)
-                default_url = env_adapter.base_url or "https://moa-engineers.midasit.com:443/gen"
-                default_key = env_adapter.api_key if env_adapter.is_live_configured else ""
-
-                col_api1, col_api2 = st.columns([1.2, 1.8], gap="small")
-                with col_api1:
-                    ui_base_url = st.text_input(
-                        "MIDAS Base URL",
-                        value=st.session_state.get("tc_midas_ui_base_url", default_url),
-                        key="tc_midas_base_url_in",
-                    )
-                    st.session_state["tc_midas_ui_base_url"] = ui_base_url.strip()
-                with col_api2:
-                    ui_api_key = st.text_input(
-                        "MAPI-Key (MIDAS GEN NX → Apps → API Settings에서 복사)",
-                        value=st.session_state.get("tc_midas_ui_api_key", default_key),
-                        type="password",
-                        placeholder="여기에 영문/숫자 MAPI-Key를 붙여넣으세요",
-                        key="tc_midas_api_key_in",
-                    )
-                    st.session_state["tc_midas_ui_api_key"] = ui_api_key.strip()
-
-                adapter = MidasGenNxAdapter(
-                    base_url=st.session_state["tc_midas_ui_base_url"],
-                    api_key=st.session_state["tc_midas_ui_api_key"],
-                    constants=consts,
-                )
-                bundle = adapter.build_model_bundle(
-                    design_input=design_input,
-                    evaluation=design,
-                    unit_sys=unit_sys,
-                    boundary_config=midas_bc,
-                )
-
-                mc1, mc2, mc3, mc4 = st.columns(4, gap="small")
-                with mc1:
-                    _render_kpi_card("MIDAS 단위계 (/db/UNIT)", f"{unit_sys.force} / {unit_sys.dist}", "자동 단위 매핑")
-                with mc2:
-                    _render_kpi_card(
-                        "생성 요소 (Beam / Plate)",
-                        f"{len(bundle.pile_beam_elem_ids)} / {len(bundle.cap_plate_elem_ids)}",
-                        f"말뚝 모델링 길이 L={geom.pile_length_m:.1f} m",
-                        foot_color="#137fec",
-                    )
-                with mc3:
-                    _render_kpi_card(
-                        "선단 경계 / 두부 조건",
-                        f"{midas_bc.tip_support_mode.upper()}",
-                        f"Rz={'ON' if midas_bc.restrain_tip_torsion_Rz else 'OFF'} | 두부: {geom.pile_head_condition}",
-                    )
-                with mc4:
-                    _render_kpi_card(
-                        "API 요청 스텝 / 하중조합",
-                        f"{len(bundle.steps)} 스텝",
-                        f"/db/LCOM-GEN {len(bundle.load_combo_names)}건",
-                    )
-
-                col_test, col_live, col_dl = st.columns(3, gap="small")
-                with col_test:
-                    if st.button(
-                        "🔌 GEN NX 연결 테스트",
-                        width="stretch",
-                        disabled=not adapter.is_live_configured,
-                        key="tc_midas_ping_btn",
-                    ):
-                        ok_ping, msg_ping = adapter.test_connection()
-                        if ok_ping:
-                            st.success(msg_ping)
-                        else:
-                            st.error(msg_ping)
-
-                live_tables_key = f"tc_midas_live_tables_{sel_cand_idx}"
-                with col_live:
-                    if st.button(
-                        "🚀 MIDAS 모델 생성 및 해석 실행",
-                        type="primary",
-                        width="stretch",
-                        disabled=not adapter.is_live_configured,
-                        key="tc_midas_live_btn",
-                    ):
-                        try:
-                            with st.spinner("MIDAS GEN NX REST API 모델 생성(.mgbx 저장) 및 해석 실행 중..."):
-                                live_out = adapter.execute_live_workflow(bundle)
-                            st.session_state[live_tables_key] = live_out["table_responses"]
-                            st.success(f"MIDAS GEN NX 해석 완료 ({len(live_out['step_logs'])}개 API 호출 성공)")
-                        except Exception as exc:
-                            st.error(f"MIDAS GEN NX API 통신 오류: {exc}")
-
-                with col_dl:
-                    dry_run_json = bundle.to_dry_run_json(indent=2)
-                    st.download_button(
-                        label="📦 JSON Dry-Run 다운로드",
-                        data=dry_run_json.encode("utf-8"),
-                        file_name=f"MIDAS_GEN_NX_DryRun_{geom.n_piles}P_{unit_sys.force}_{unit_sys.dist}.json",
-                        mime="application/json",
-                        width="stretch",
-                        key="tc_midas_dryrun_dl",
-                    )
-
-                with st.expander("📋 생성된 REST API 단계별 요청 페이로드 미리보기 (Dry-Run)", expanded=False):
-                    step_df = pd.DataFrame([
-                        {"순서": s.step_no, "Method": s.method, "Endpoint": s.endpoint, "설명": s.description}
-                        for s in bundle.steps
-                    ])
-                    st.dataframe(step_df, width="stretch", hide_index=True)
-
-            render_section_header(
-                "Phase 1 (Python 1D FEM) vs Phase 2 (MIDAS GEN NX) 해석 결과 비교",
-                right_badge="/post/TABLE (SVC 사용하중 조합 필터링 · 절대차·허용치 비율 병기)",
-                step_label="STEP 3",
-            )
-            with st.container(border=False, key="dw_step_box_tc_midas_3"):
-                live_tables = st.session_state.get(live_tables_key, {})
-                disp_resp = live_tables.get("DISPLACEMENTG")
-                bf_resp = live_tables.get("BEAMFORCE")
-
-                with st.expander("🔍 오프라인 /post/TABLE 응답 JSON 업로드로 비교 테이블 검증 (선택)", expanded=False):
-                    up_c1, up_c2 = st.columns(2, gap="small")
-                    with up_c1:
-                        up_disp = st.file_uploader("DISPLACEMENTG 응답 JSON", type=["json"], key="tc_up_disp")
-                        if up_disp is not None:
-                            try:
-                                disp_resp = json.loads(up_disp.getvalue().decode("utf-8"))
-                            except Exception as exc:
-                                st.error(f"DISPLACEMENTG JSON 파싱 오류: {exc}")
-                    with up_c2:
-                        up_bf = st.file_uploader("BEAMFORCE 응답 JSON", type=["json"], key="tc_up_bf")
-                        if up_bf is not None:
-                            try:
-                                bf_resp = json.loads(up_bf.getvalue().decode("utf-8"))
-                            except Exception as exc:
-                                st.error(f"BEAMFORCE JSON 파싱 오류: {exc}")
-
-                comp_df = build_phase1_vs_midas_comparison(
-                    evaluation=design,
-                    unit_sys=unit_sys,
-                    displacement_resp=disp_resp,
-                    beamforce_resp=bf_resp,
-                )
-                st.dataframe(comp_df, width="stretch", hide_index=True)
-
-    # KDS 산정기준 참고표 (전문가 모드 여부와 무관하게 하단 참고용 상시 표시)
-    st.markdown('<div style="height:0.6rem;"></div>', unsafe_allow_html=True)
-    with st.expander("📐 타워크레인 PHC 말뚝기초 KDS 구조·지반 산정기준 참고표", expanded=False):
-        criteria_rows = [
-            {
-                "검토 구분": "360° 선회 말뚝 축력 · 수평력",
-                "적용 산정식 / 원리": "강체 기초판 가정: N_i(θ) = P_tot/n + M_y(θ)·x_i/Σx² + M_x(θ)·y_i/Σy² (M_base = M + H·H_cap), 수평력 벡터합 H_i = H/n + T×r_i/Σr²",
-                "설계기준 / 기본값": "5° 간격(0°/45°/90° 필수 포함) 전 방향 포락",
-                "비고": "사용하중 기준 압축(Ra) 및 인발(0.10·Ra) 판정",
-            },
-            {
-                "검토 구분": "다층 지반 1D 말뚝 수평거동",
-                "적용 산정식 / 원리": "0.5m 간격 1D Euler-Bernoulli Beam + 지층별 수평지반반력계수(kh) 및 군말뚝 저감계수(S/D 보간) Winkler Spring FEM",
-                "설계기준 / 기본값": "KDS 11 50 15 보수적 상시 허용변위 min(0.01·D, 15mm)",
-                "비고": "PHC D500=5.0mm, D600=6.0mm 기본 적용",
-            },
-            {
-                "검토 구분": "말뚝 길이 L 및 선단 지지 조건",
-                "적용 산정식 / 원리": "모델링 길이 L 사용자 지정 (기본 12.0m), 하부 1m 풍화암(kh=120,000 kN/m³) 근입 기본 구성",
-                "설계기준 / 기본값": "암반 근입 시 /db/CONS Dz 구속 기본 · 비암반 시 Kv = a·Ep·Ap/L (a=0.014(L/D)+0.72)",
-                "비고": "풍화암/연암/풍화토/단일지반 4종 선택 가능",
-            },
-            {
-                "검토 구분": "기초판 1·2방향 전단 및 휨 배근",
-                "적용 산정식 / 원리": "계수하중(1.2D+1.4L, 1.2D+1.3W, 0.9D+1.3W) 기준 마스트·외곽말뚝 2방향 펀칭전단(φ=0.75), 1방향 전단(λs 선택 가능), 상·하부 복배근(φ=0.85, 2단 자동 확장)",
-                "설계기준 / 기본값": "KDS 14 20 20 · KDS 14 20 22 (fck=24 MPa, fy=600 MPa 기본)",
-                "비고": "인발·들뜸 시 상부 인장철근 및 마스트 외곽 최소 폭 자동 검토",
-            },
+    with k_c2:
+        st.markdown("##### ② 강도감소계수(φ) 및 PHC 표준 단면 제원")
+        phi = consts.strength_reduction_factors
+        phi_rows = [
+            {"항목": "기초판 휨모멘트 (인장지배)", "적용값": f"φ = {phi.flexure_tension_controlled:.2f}", "비고": "KDS 14 20 20"},
+            {"항목": "기초판 1·2방향 전단 (펀칭)", "적용값": f"φ = {phi.shear_and_punching:.2f}", "비고": "KDS 14 20 22"},
+            {"항목": "허용 인발지지력 비율", "적용값": f"{consts.phc_pile_catalog.uplift_to_compression_ratio * 100:.0f}% × Ra", "비고": "입력 허용압축지지력 연동"},
         ]
-        st.dataframe(pd.DataFrame(criteria_rows), width="stretch", hide_index=True)
+        for sz in consts.phc_pile_catalog.specs.values():
+            phi_rows.append({
+                "항목": sz.name,
+                "적용값": f"D={int(sz.diameter_m*1000)}mm, t={int(sz.thickness_m*1000)}mm",
+                "비고": f"기본 Ra={sz.default_allowable_compression_kN:,.0f} kN · Ma={sz.allowable_moment_kNm:,.0f} kN·m · Va={sz.allowable_shear_kN:,.0f} kN",
+            })
+        st.dataframe(pd.DataFrame(phi_rows), width="stretch", hide_index=True)
 
 
 def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, Any]) -> tuple[
@@ -1858,8 +1796,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
             st.caption(
                 "💡 자동 최적화 추천 기준: **5본 → 9본 우선** (5본 과소 시 7본 보완) · "
                 "**최소 5% 안전여유 (`D/C < 0.95`)** · **강체 형상비 (`폭/두께 ≤ 6.0`)**  \n"
-                "**폭 0.2m 단위 · 두께 1.0 / 1.2 / 1.5 / 1.8 / 2.0m** "
-                "(임의 치수는 `2. 수동 배치 검증` 탭에서 자유 입력)"
+                "**폭 0.2m 단위 · 두께 1.0 / 1.2 / 1.5 / 1.8 / 2.0m**"
             )
         with act_c2:
             run_calc_top = st.button(
@@ -1895,21 +1832,22 @@ def render() -> None:
     with st.container():
         header_slot = st.container()
 
-        midas_tab_lbl = (
-            "5. MIDAS GEN NX · KDS 기준 (🔓 전문가)"
+        expert_tab_lbl = (
+            "2. 전문가 모드 (🔓 수동배치 · 엑셀 · MIDAS)"
             if is_admin_unlocked()
-            else "5. MIDAS GEN NX · KDS 기준 (🔒 전문가)"
+            else "2. 전문가 모드 (🔒 수동배치 · 엑셀 · MIDAS)"
         )
-        tab_auto, tab_manual, tab_crane_db, tab_opinion, tab_midas = st.tabs([
+        tab_auto, tab_expert, tab_crane_db, tab_opinion, tab_kds = st.tabs([
             "1. 자동 최적 설계 · 판정",
-            "2. 수동 배치 검증",
+            expert_tab_lbl,
             f"3. 타워 기종 DB 관리 ({crane_cnt}종)",
             "4. 구조검토의견서(갑지)",
-            midas_tab_lbl,
+            "5. KDS 설계기준 안내",
         ])
 
         ng_statuses_for_helper: list[str] = []
         midas_candidates: list[tuple[str, SingleDesignEvaluation, AutoDesignInput, UnitSystem]] = []
+        excel_candidates: list[tuple[str, SingleDesignEvaluation, AutoDesignInput, OptimizationResult | None, UnitSystem]] = []
 
         # =====================================================================
         # TAB 1: STEP 0 (기종·단위·말뚝) → STEP 1 (하중표·기초판·지반) → STEP 2 (Top 3 결과)
@@ -1932,7 +1870,7 @@ def render() -> None:
                 )
                 render_page_header(
                     title="타워크레인 PHC 말뚝기초 구조검토 시스템",
-                    subtitle="PHC D500·D600 중심 1본 + 외곽 1.25D 자동 최적 설계 · 고유 기종 DB · A4 의견서 · MIDAS GEN NX 연동",
+                    subtitle="PHC D500·D600 중심 1본 + 외곽 1.25D 자동 최적 설계 · 고유 기종 DB · A4 구조검토의견서",
                     right_pill_html=(
                         f'모델링 길이: <span style="color:#137fec; font-weight:900;">L={lp_disp:.1f}m</span> '
                         f'| 선단: <b>{escape(selected_tip_preset.layer_name or "상부동일")}</b>'
@@ -2077,13 +2015,12 @@ def render() -> None:
                     )
                     chosen_auto = opt_result.top_designs[sel_idx]
                     for d in opt_result.top_designs:
-                        midas_candidates.append((
+                        cand_title = (
                             f"[자동 Top {d.rank}] {d.pile.name} | {d.geometry.pattern_name} "
-                            f"({d.geometry.cap_width_x_m:.1f}×{d.geometry.cap_width_y_m:.1f}×{d.geometry.cap_thickness_m:.1f}m)",
-                            d,
-                            snap_input,
-                            snap_unit,
-                        ))
+                            f"({d.geometry.cap_width_x_m:.1f}×{d.geometry.cap_width_y_m:.1f}×{d.geometry.cap_thickness_m:.1f}m)"
+                        )
+                        midas_candidates.append((cand_title, d, snap_input, snap_unit))
+                        excel_candidates.append((cand_title, d, snap_input, opt_result, snap_unit))
                     _render_design_detail(
                         design=chosen_auto,
                         design_input=snap_input,
@@ -2093,183 +2030,273 @@ def render() -> None:
                     )
 
         # =====================================================================
-        # TAB 2: 수동 배치 검증 모드
+        # TAB 2: 전문가 모드 (보안코드 잠금 → 수동 배치 검증 · MIDAS GEN NX · 엑셀 리포트)
         # =====================================================================
-        with tab_manual:
-            if design_input is None:
-                st.warning("`1. 자동 최적 설계 · 판정` 탭의 STEP 0~1 입력 조건을 먼저 유효하게 설정해 주세요.")
+        with tab_expert:
+            if not is_admin_unlocked():
+                render_section_header(
+                    "구조기술지원 전문가 모드 인증 (수동 배치 검증 · MIDAS GEN NX · 원본 엑셀)",
+                    right_badge="구조기술지원 담당자 전용",
+                )
+                st.markdown(
+                    '<div class="dw-lock-box">'
+                    "🔒 <b>수동 배치 검증(임의 치수·좌표 편집) · MIDAS GEN NX REST API 자동 모델링/해석 · 원본 엑셀(.xlsx) 상세 계산서 다운로드</b>는 "
+                    "구조기술지원 담당자(전문가 모드) 전용 기능입니다.<br/>"
+                    "아래에 담당자 보안코드를 입력하면 전문가 워크스페이스가 열립니다."
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+                ec1, ec2, _ = st.columns([1.6, 1.0, 2.2], gap="small")
+                with ec1:
+                    exp_code_in = st.text_input(
+                        "담당자 보안코드",
+                        type="password",
+                        label_visibility="collapsed",
+                        placeholder="🔒 담당자 보안코드 입력",
+                        max_chars=24,
+                        key="tc_expert_sec_code_in",
+                    )
+                with ec2:
+                    if st.button("🔓 전문가 모드 전환", type="primary", width="stretch", key="tc_expert_sec_unlock_btn"):
+                        if verify_admin_security_code(exp_code_in):
+                            unlock_admin_mode()
+                            st.toast("🔓 전문가 모드 활성화 — 수동 배치 · MIDAS 연동 · 엑셀 다운로드가 열렸습니다.", icon="✅")
+                            st.rerun()
+                        else:
+                            st.error("담당자 보안코드가 일치하지 않습니다.")
             else:
-                render_section_header(
-                    "수동 PHC 말뚝 규격 · 기초판 치수 · 프리셋 설정 (자유 치수 입력)",
-                    right_badge="기초판 폭·두께 0.1m 자유 입력 · 중심 1본 + 외곽 1.25D 프리셋",
-                    step_label="STEP 1",
-                )
-                f_lbl_man = unit_sys.force_label
-                default_lp = resolve_lateral_model_pile_length(design_input, consts)
-
-                with st.container(border=False, key="dw_step_box_tc_man_1"):
-                    cm1, cm2, cm3 = st.columns(3, gap="medium")
-                    with cm1:
-                        pile_names = [p.name for p in design_input.candidate_piles]
-                        if st.session_state.get("tc_man_pile_idx", 0) >= len(pile_names):
-                            st.session_state["tc_man_pile_idx"] = 0
-                        sel_pile_idx = st.selectbox(
-                            "PHC 말뚝 규격 선택",
-                            options=list(range(len(pile_names))),
-                            format_func=lambda i: pile_names[i],
-                            key="tc_man_pile_idx",
-                        )
-                        base_pile = design_input.candidate_piles[sel_pile_idx]
-                        # 말뚝 규격(D500 ↔ D600) 변경 시 해당 규격 허용압축지지력으로 즉시 동기화 (P0-3)
-                        if st.session_state.get("tc_man_last_pile_name") != base_pile.name:
-                            st.session_state["tc_man_last_pile_name"] = base_pile.name
-                            state_si["man_comp_kN"] = base_pile.allowable_compression_kN
-                            st.session_state["tc_man_comp_user"] = round(
-                                unit_sys.kN_to_force(base_pile.allowable_compression_kN), 2
-                            )
-                        man_comp_user = st.number_input(
-                            f"수동 허용압축지지력 ({f_lbl_man})",
-                            min_value=1.0,
-                            key="tc_man_comp_user",
-                        )
-                        state_si["man_comp_kN"] = unit_sys.force_to_kN(float(man_comp_user))
-                        man_up_user = round(man_comp_user * consts.phc_pile_catalog.uplift_to_compression_ratio, 2)
-                        st.caption(f"↳ 허용인발지지력 (10% 자동): **{man_up_user:,.2f} {f_lbl_man}**")
-
-                    with cm2:
-                        man_bx = st.number_input("기초판 가로 폭 Bx (m)", min_value=2.0, step=0.1, key="tc_man_bx")
-                        man_by = st.number_input("기초판 세로 폭 By (m)", min_value=2.0, step=0.1, key="tc_man_by")
-                        man_hc = st.number_input("기초판 두께 H_cap (m)", min_value=0.5, step=0.1, key="tc_man_hc")
-                        state_si["man_bx"] = float(man_bx)
-                        state_si["man_by"] = float(man_by)
-                        state_si["man_hc"] = float(man_hc)
-
-                    with cm3:
-                        preset_pat = st.selectbox(
-                            "배치 좌표 프리셋 (중심 1본 + 외곽 1.25D 이격)",
-                            options=[p[0] for p in PATTERN_ORDER],
-                            key="tc_man_preset_pat",
-                        )
-                        state_si["man_preset_pat"] = preset_pat
-                        edge_ratio_pref = max(
-                            design_input.design_constraints.min_edge_distance_ratio_D,
-                            consts.optimization_rules.preferred_edge_distance_ratio_D,
-                        )
-                        edge_offset_m = round(edge_ratio_pref * base_pile.diameter_m, 4)
-                        half_x_edge = round(max(0.5, 0.5 * man_bx - edge_offset_m), 4)
-                        half_y_edge = round(max(0.5, 0.5 * man_by - edge_offset_m), 4)
-                        preset_coords = generate_pattern_coordinates_from_half_spans(
-                            preset_pat, half_x=half_x_edge, half_y=half_y_edge
-                        )
-                        min_pair_sp = min(
-                            ((p1.x_m - p2.x_m) ** 2 + (p1.y_m - p2.y_m) ** 2) ** 0.5
-                            for i, p1 in enumerate(preset_coords)
-                            for p2 in preset_coords[i + 1 :]
-                        )
-                        min_sp_ratio = design_input.design_constraints.min_pile_spacing_ratio_D
-                        min_req_sp = min_sp_ratio * base_pile.diameter_m
-                        st.caption(
-                            f"외곽 연단거리: **{edge_offset_m:.3f} m ({edge_ratio_pref:.2f}D)** | "
-                            f"외곽 좌표 `±{half_x_edge:.3f}m, ±{half_y_edge:.3f}m` | 최소 말뚝간격 **{min_pair_sp:.2f} m**"
-                        )
-                        if min_pair_sp < min_req_sp - 1e-6:
-                            st.warning(
-                                f"최소 말뚝간격({min_pair_sp:.2f}m)이 기준 {min_req_sp:.2f}m({min_sp_ratio:.1f}D) 미만입니다. 기초판 폭(Bx, By) 확대를 권장합니다."
-                            )
-
-                render_section_header(
-                    "말뚝 좌표 편집 및 수동 배치 검증 실행",
-                    right_badge="행 추가/삭제 자유 편집 가능",
-                    step_label="STEP 2",
-                )
-                with st.container(border=False, key="dw_step_box_tc_man_2"):
-                    init_coord_df = pd.DataFrame(
-                        [{"x_m": c.x_m, "y_m": c.y_m, "is_center_pile": c.is_center_pile} for c in preset_coords]
+                top_u1, top_u2 = st.columns([4.2, 1.0], gap="small")
+                with top_u1:
+                    st.markdown(
+                        '<div class="dw-unlock-box">'
+                        "🔓 <b>전문가 모드 활성화됨:</b> 자유 치수·좌표 수동 배치 검증, MIDAS GEN NX 자동 모델링·해석 비교, 원본 엑셀(.xlsx) 상세 계산서 및 의견서 문구 편집을 사용할 수 있습니다."
+                        "</div>",
+                        unsafe_allow_html=True,
                     )
-                    edited_df = st.data_editor(
-                        init_coord_df,
-                        num_rows="dynamic",
-                        width="stretch",
-                        key=f"tc_coord_editor_{preset_pat}_{base_pile.name}_{man_bx:.2f}_{man_by:.2f}",
-                    )
-                    run_manual_calc = st.button(
-                        "🧮 수동 배치 검증 실행",
-                        type="primary",
-                        key="tc_btn_run_manual_calc",
-                    )
+                with top_u2:
+                    st.markdown('<div style="height:0.5rem;"></div>', unsafe_allow_html=True)
+                    if st.button("🔒 전문가 종료", width="stretch", key="tc_expert_sec_relock_btn"):
+                        lock_admin_mode()
+                        st.rerun()
 
-                if run_manual_calc:
-                    clean_df = edited_df.dropna(subset=["x_m", "y_m"])
-                    if len(clean_df) < 3:
-                        st.error("최소 3본 이상의 유효한 말뚝 좌표를 입력해야 합니다.")
+                sub_manual, sub_midas, sub_excel = st.tabs([
+                    "📐 수동 배치 검증",
+                    "🏗️ MIDAS GEN NX 연동",
+                    "📥 원본 엑셀(.xlsx) 상세 계산서",
+                ])
+
+                with sub_manual:
+                    if design_input is None:
+                        st.warning("`1. 자동 최적 설계 · 판정` 탭의 STEP 0~1 입력 조건을 먼저 유효하게 설정해 주세요.")
                     else:
-                        manual_coords = [
-                            PileCoordinate(
-                                id=idx + 1,
-                                x_m=float(row["x_m"]),
-                                y_m=float(row["y_m"]),
-                                is_center_pile=bool(row.get("is_center_pile", False)),
-                            )
-                            for idx, (_, row) in enumerate(clean_df.iterrows())
-                        ]
-                        man_comp_kN = unit_sys.force_to_kN(man_comp_user)
-                        manual_pile = base_pile.model_copy(
-                            update={
-                                "allowable_compression_kN": man_comp_kN,
-                                "allowable_uplift_kN": round(
-                                    man_comp_kN * consts.phc_pile_catalog.uplift_to_compression_ratio, 4
-                                ),
-                            }
+                        render_section_header(
+                            "수동 PHC 말뚝 규격 · 기초판 치수 · 프리셋 설정 (자유 치수 입력)",
+                            right_badge="기초판 폭·두께 0.1m 자유 입력 · 중심 1본 + 외곽 1.25D 프리셋",
+                            step_label="STEP 1",
                         )
-                        manual_geom = DesignGeometry(
-                            pattern_name=f"수동 배치 ({len(manual_coords)}본)",
-                            n_piles=len(manual_coords),
-                            spacing_x_m=0.0,
-                            spacing_y_m=0.0,
-                            cap_width_x_m=man_bx,
-                            cap_width_y_m=man_by,
-                            cap_thickness_m=man_hc,
-                            pile_length_m=default_lp,
-                            coordinates=manual_coords,
-                            pile_head_condition=head_cond,
-                        )
-                        try:
-                            with st.spinner("수동 배치 360° 선회 해석 및 KDS 구조검토 중..."):
-                                man_eval = evaluate_single_design(
-                                    design_input=design_input,
-                                    pile=manual_pile,
-                                    geometry=manual_geom,
-                                    constants=consts,
-                                )
-                            st.session_state["tc_manual_calc_snapshot"] = {
-                                "eval": man_eval,
-                                "design_input": design_input,
-                                "unit_sys": unit_sys,
-                            }
-                        except Exception as exc:
-                            st.error(f"수동 배치 해석 오류: {exc}")
+                        f_lbl_man = unit_sys.force_label
+                        default_lp = resolve_lateral_model_pile_length(design_input, consts)
 
-                man_snap = st.session_state.get("tc_manual_calc_snapshot")
-                if man_snap is not None:
-                    man_ev: SingleDesignEvaluation = man_snap["eval"]
-                    if not man_ev.is_all_ok:
-                        ng_statuses_for_helper.extend(man_ev.failed_reasons)
-                    midas_candidates.append((
-                        f"[수동 검증안] {man_ev.pile.name} | {man_ev.geometry.pattern_name} "
-                        f"({man_ev.geometry.cap_width_x_m:.1f}×{man_ev.geometry.cap_width_y_m:.1f}×{man_ev.geometry.cap_thickness_m:.1f}m)",
-                        man_ev,
-                        man_snap["design_input"],
-                        man_snap["unit_sys"],
-                    ))
-                    _render_design_detail(
-                        design=man_ev,
-                        design_input=man_snap["design_input"],
-                        opt_result=None,
-                        unit_sys=man_snap["unit_sys"],
-                        key_prefix="tc_manual_tab",
+                        with st.container(border=False, key="dw_step_box_tc_man_1"):
+                            cm1, cm2, cm3 = st.columns(3, gap="medium")
+                            with cm1:
+                                pile_names = [p.name for p in design_input.candidate_piles]
+                                if st.session_state.get("tc_man_pile_idx", 0) >= len(pile_names):
+                                    st.session_state["tc_man_pile_idx"] = 0
+                                sel_pile_idx = st.selectbox(
+                                    "PHC 말뚝 규격 선택",
+                                    options=list(range(len(pile_names))),
+                                    format_func=lambda i: pile_names[i],
+                                    key="tc_man_pile_idx",
+                                )
+                                base_pile = design_input.candidate_piles[sel_pile_idx]
+                                if st.session_state.get("tc_man_last_pile_name") != base_pile.name:
+                                    st.session_state["tc_man_last_pile_name"] = base_pile.name
+                                    state_si["man_comp_kN"] = base_pile.allowable_compression_kN
+                                    st.session_state["tc_man_comp_user"] = round(
+                                        unit_sys.kN_to_force(base_pile.allowable_compression_kN), 2
+                                    )
+                                man_comp_user = st.number_input(
+                                    f"수동 허용압축지지력 ({f_lbl_man})",
+                                    min_value=1.0,
+                                    key="tc_man_comp_user",
+                                )
+                                state_si["man_comp_kN"] = unit_sys.force_to_kN(float(man_comp_user))
+                                man_up_user = round(man_comp_user * consts.phc_pile_catalog.uplift_to_compression_ratio, 2)
+                                st.caption(f"↳ 허용인발지지력 (10% 자동): **{man_up_user:,.2f} {f_lbl_man}**")
+
+                            with cm2:
+                                man_bx = st.number_input("기초판 가로 폭 Bx (m)", min_value=2.0, step=0.1, key="tc_man_bx")
+                                man_by = st.number_input("기초판 세로 폭 By (m)", min_value=2.0, step=0.1, key="tc_man_by")
+                                man_hc = st.number_input("기초판 두께 H_cap (m)", min_value=0.5, step=0.1, key="tc_man_hc")
+                                state_si["man_bx"] = float(man_bx)
+                                state_si["man_by"] = float(man_by)
+                                state_si["man_hc"] = float(man_hc)
+
+                            with cm3:
+                                preset_pat = st.selectbox(
+                                    "배치 좌표 프리셋 (중심 1본 + 외곽 1.25D 이격)",
+                                    options=[p[0] for p in PATTERN_ORDER],
+                                    key="tc_man_preset_pat",
+                                )
+                                state_si["man_preset_pat"] = preset_pat
+                                edge_ratio_pref = max(
+                                    design_input.design_constraints.min_edge_distance_ratio_D,
+                                    consts.optimization_rules.preferred_edge_distance_ratio_D,
+                                )
+                                edge_offset_m = round(edge_ratio_pref * base_pile.diameter_m, 4)
+                                half_x_edge = round(max(0.5, 0.5 * man_bx - edge_offset_m), 4)
+                                half_y_edge = round(max(0.5, 0.5 * man_by - edge_offset_m), 4)
+                                preset_coords = generate_pattern_coordinates_from_half_spans(
+                                    preset_pat, half_x=half_x_edge, half_y=half_y_edge
+                                )
+                                min_pair_sp = min(
+                                    ((p1.x_m - p2.x_m) ** 2 + (p1.y_m - p2.y_m) ** 2) ** 0.5
+                                    for i, p1 in enumerate(preset_coords)
+                                    for p2 in preset_coords[i + 1 :]
+                                )
+                                min_sp_ratio = design_input.design_constraints.min_pile_spacing_ratio_D
+                                min_req_sp = min_sp_ratio * base_pile.diameter_m
+                                st.caption(
+                                    f"외곽 연단거리: **{edge_offset_m:.3f} m ({edge_ratio_pref:.2f}D)** | "
+                                    f"외곽 좌표 `±{half_x_edge:.3f}m, ±{half_y_edge:.3f}m` | 최소 말뚝간격 **{min_pair_sp:.2f} m**"
+                                )
+                                if min_pair_sp < min_req_sp - 1e-6:
+                                    st.warning(
+                                        f"최소 말뚝간격({min_pair_sp:.2f}m)이 기준 {min_req_sp:.2f}m({min_sp_ratio:.1f}D) 미만입니다. 기초판 폭(Bx, By) 확대를 권장합니다."
+                                    )
+
+                        render_section_header(
+                            "말뚝 좌표 편집 및 수동 배치 검증 실행",
+                            right_badge="행 추가/삭제 자유 편집 가능",
+                            step_label="STEP 2",
+                        )
+                        with st.container(border=False, key="dw_step_box_tc_man_2"):
+                            init_coord_df = pd.DataFrame(
+                                [{"x_m": c.x_m, "y_m": c.y_m, "is_center_pile": c.is_center_pile} for c in preset_coords]
+                            )
+                            edited_df = st.data_editor(
+                                init_coord_df,
+                                num_rows="dynamic",
+                                width="stretch",
+                                key=f"tc_coord_editor_{preset_pat}_{base_pile.name}_{man_bx:.2f}_{man_by:.2f}",
+                            )
+                            run_manual_calc = st.button(
+                                "🧮 수동 배치 검증 실행",
+                                type="primary",
+                                key="tc_btn_run_manual_calc",
+                            )
+
+                        if run_manual_calc:
+                            clean_df = edited_df.dropna(subset=["x_m", "y_m"])
+                            if len(clean_df) < 3:
+                                st.error("최소 3본 이상의 유효한 말뚝 좌표를 입력해야 합니다.")
+                            else:
+                                manual_coords = [
+                                    PileCoordinate(
+                                        id=idx + 1,
+                                        x_m=float(row["x_m"]),
+                                        y_m=float(row["y_m"]),
+                                        is_center_pile=bool(row.get("is_center_pile", False)),
+                                    )
+                                    for idx, (_, row) in enumerate(clean_df.iterrows())
+                                ]
+                                man_comp_kN = unit_sys.force_to_kN(man_comp_user)
+                                manual_pile = base_pile.model_copy(
+                                    update={
+                                        "allowable_compression_kN": man_comp_kN,
+                                        "allowable_uplift_kN": round(
+                                            man_comp_kN * consts.phc_pile_catalog.uplift_to_compression_ratio, 4
+                                        ),
+                                    }
+                                )
+                                manual_geom = DesignGeometry(
+                                    pattern_name=f"수동 배치 ({len(manual_coords)}본)",
+                                    n_piles=len(manual_coords),
+                                    spacing_x_m=0.0,
+                                    spacing_y_m=0.0,
+                                    cap_width_x_m=man_bx,
+                                    cap_width_y_m=man_by,
+                                    cap_thickness_m=man_hc,
+                                    pile_length_m=default_lp,
+                                    coordinates=manual_coords,
+                                    pile_head_condition=head_cond,
+                                )
+                                try:
+                                    with st.spinner("수동 배치 360° 선회 해석 및 KDS 구조검토 중..."):
+                                        man_eval = evaluate_single_design(
+                                            design_input=design_input,
+                                            pile=manual_pile,
+                                            geometry=manual_geom,
+                                            constants=consts,
+                                        )
+                                    st.session_state["tc_manual_calc_snapshot"] = {
+                                        "eval": man_eval,
+                                        "design_input": design_input,
+                                        "unit_sys": unit_sys,
+                                    }
+                                except Exception as exc:
+                                    st.error(f"수동 배치 해석 오류: {exc}")
+
+                        man_snap = st.session_state.get("tc_manual_calc_snapshot")
+                        if man_snap is not None:
+                            man_ev: SingleDesignEvaluation = man_snap["eval"]
+                            if not man_ev.is_all_ok:
+                                ng_statuses_for_helper.extend(man_ev.failed_reasons)
+                            man_title = (
+                                f"[수동 검증안] {man_ev.pile.name} | {man_ev.geometry.pattern_name} "
+                                f"({man_ev.geometry.cap_width_x_m:.1f}×{man_ev.geometry.cap_width_y_m:.1f}×{man_ev.geometry.cap_thickness_m:.1f}m)"
+                            )
+                            midas_candidates.append((man_title, man_ev, man_snap["design_input"], man_snap["unit_sys"]))
+                            excel_candidates.append((man_title, man_ev, man_snap["design_input"], None, man_snap["unit_sys"]))
+                            _render_design_detail(
+                                design=man_ev,
+                                design_input=man_snap["design_input"],
+                                opt_result=None,
+                                unit_sys=man_snap["unit_sys"],
+                                key_prefix="tc_manual_tab",
+                            )
+                        else:
+                            st.info("말뚝 좌표와 기초판 치수를 확인한 뒤 **[🧮 수동 배치 검증 실행]** 버튼을 눌러주세요.")
+
+                with sub_midas:
+                    _render_midas_workspace(
+                        active_candidates=midas_candidates,
+                        selected_tip_preset=selected_tip_preset,
+                        consts=consts,
                     )
-                else:
-                    st.info("말뚝 좌표와 기초판 치수를 확인한 뒤 **[🧮 수동 배치 검증 실행]** 버튼을 눌러주세요.")
+
+                with sub_excel:
+                    render_section_header(
+                        "원본 엑셀(.xlsx) 상세 구조검토 리포트 다운로드",
+                        right_badge="입력 요약 · Top 3 비교 · 360° 반력 · KDS OK/NG 조건부 서식 포함",
+                    )
+                    if not excel_candidates:
+                        st.info("📌 먼저 `1. 자동 최적 설계 · 판정` 탭에서 **[🧮 설계 계산 실행]** (또는 `📐 수동 배치 검증`)을 실행해 주세요.")
+                    else:
+                        ex_idx = st.selectbox(
+                            "엑셀(.xlsx)로 내보낼 설계안 선택",
+                            options=list(range(len(excel_candidates))),
+                            format_func=lambda i: excel_candidates[i][0],
+                            key="tc_expert_excel_sel",
+                        )
+                        _, ex_design, ex_input, ex_opt, ex_unit = excel_candidates[ex_idx]
+                        ex_geom = ex_design.geometry
+                        excel_bytes = generate_excel_report(
+                            design_input=ex_input,
+                            selected_design=ex_design,
+                            opt_result=ex_opt,
+                            constants=consts,
+                            unit_sys=ex_unit,
+                        )
+                        st.download_button(
+                            label=f"📥 상세 구조검토 리포트 다운로드 (.xlsx | {ex_unit.force}/{ex_unit.dist})",
+                            data=excel_bytes,
+                            file_name=f"TC_PHC_Foundation_{ex_geom.n_piles}P_{ex_geom.cap_width_x_m:.1f}x{ex_geom.cap_thickness_m:.1f}.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            key="tc_expert_excel_dl",
+                            type="primary",
+                        )
 
         # =====================================================================
         # TAB 3: 타워 기종 DB 관리
@@ -2289,14 +2316,10 @@ def render() -> None:
             )
 
         # =====================================================================
-        # TAB 5: MIDAS GEN NX 연동 · KDS 기준
+        # TAB 5: KDS 설계기준 안내 (순수 기준 설명 전용)
         # =====================================================================
-        with tab_midas:
-            _render_midas_specialist_tab(
-                active_candidates=midas_candidates,
-                selected_tip_preset=selected_tip_preset,
-                consts=consts,
-            )
+        with tab_kds:
+            _render_kds_criteria_tab(consts=consts)
 
         _render_disclaimer_banner(consts.disclaimer_text)
 
