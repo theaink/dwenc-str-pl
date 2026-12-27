@@ -71,7 +71,7 @@ def test_auto_optimization_phc_center_mandatory_2_5d_edge_and_structural_top3(
     assert default_input.design_constraints.fck_MPa == pytest.approx(24.0)
     assert default_input.design_constraints.fy_MPa == pytest.approx(600.0)
     assert default_input.design_constraints.max_cap_width_m == pytest.approx(9.0)
-    assert default_input.design_constraints.max_pile_spacing_m == pytest.approx(5.5)
+    assert default_input.design_constraints.max_pile_spacing_m == pytest.approx(6.5)
     assert default_input.design_constraints.min_pile_spacing_ratio_D == pytest.approx(2.5)
     assert default_input.design_constraints.min_edge_distance_ratio_D == pytest.approx(1.25)
 

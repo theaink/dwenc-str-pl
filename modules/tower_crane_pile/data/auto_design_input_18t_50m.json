@@ -26,7 +26,7 @@
     "fck_MPa": 24.0,
     "fy_MPa": 600.0,
     "min_pile_spacing_ratio_D": 2.5,
-    "max_pile_spacing_m": 5.5,
+    "max_pile_spacing_m": 6.5,
     "min_edge_distance_ratio_D": 1.25
   },
   "candidate_piles": [
