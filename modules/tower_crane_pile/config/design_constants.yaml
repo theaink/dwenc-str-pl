@@ -139,7 +139,11 @@ pile_cap_design:
 # 자동 최적화 기하 탐색 규칙
 optimization_rules:
   pile_spacing_step_m: 0.25
-  cap_width_ceil_step_m: 0.10                     # 기초판 폭(Bx, By) 현장 시공성 올림 단위 (0.1m)
+  cap_width_ceil_step_m: 0.20                     # 기초판 폭(Bx, By) 현장 시공성 올림 단위 (0.2m)
+  standard_cap_thicknesses_m: [1.0, 1.2, 1.5, 1.8, 2.0]  # 자동 최적화 우선 검토 표준 두께 5종 (m)
+  primary_pile_counts: [5, 9]                     # 1차 우선 검토 말뚝 본수 (5본 → 9본)
+  secondary_pile_counts: [7]                      # 5본 과소 / 9본 과다 시 보완 검토 본수 (7본)
+  extended_pile_counts: [11, 13]                  # 5·7·9본 모두 불가 시 확장 검토 본수
   preferred_edge_distance_ratio_D: 1.25           # 외곽 말뚝 우선 연단거리 비 (1.25D = 중심간격 2.5D의 1/2)
   mandatory_angles_deg: [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]
 

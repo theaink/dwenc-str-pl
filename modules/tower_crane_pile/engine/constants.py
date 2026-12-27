@@ -115,7 +115,11 @@ class PileCapDesignConstants(BaseModel):
 
 class OptimizationRules(BaseModel):
     pile_spacing_step_m: float
-    cap_width_ceil_step_m: float = 0.10
+    cap_width_ceil_step_m: float = 0.20
+    standard_cap_thicknesses_m: list[float] = Field(default_factory=lambda: [1.0, 1.2, 1.5, 1.8, 2.0])
+    primary_pile_counts: list[int] = Field(default_factory=lambda: [5, 9])
+    secondary_pile_counts: list[int] = Field(default_factory=lambda: [7])
+    extended_pile_counts: list[int] = Field(default_factory=lambda: [11, 13])
     preferred_edge_distance_ratio_D: float = 1.25
     mandatory_angles_deg: list[float]
 

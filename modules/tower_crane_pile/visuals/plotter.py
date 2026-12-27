@@ -42,12 +42,13 @@ def plot_plan_layout(
 
     Bx = geom.cap_width_x_m
     By = geom.cap_width_y_m
-    Wm = design_input.crane_loads.mast_base_width_m
+    Wmx, Wmy = design_input.crane_loads.effective_mast_dims_m()
     D = pile.diameter_m
 
     Bx_u = us.m_to_dist(Bx)
     By_u = us.m_to_dist(By)
-    Wm_u = us.m_to_dist(Wm)
+    Wmx_u = us.m_to_dist(Wmx)
+    Wmy_u = us.m_to_dist(Wmy)
     D_u = us.m_to_dist(D)
     d_lbl = us.dist_label
     coord_fmt = ",.0f" if us.dist == "MM" else (", .1f".replace(" ", "") if us.dist == "CM" else "+.2f")
@@ -72,14 +73,14 @@ def plot_plan_layout(
 
     # 2. Tower crane mast base footprint (reference face for KDS flexure & shear critical sections)
     mast_rect = patches.Rectangle(
-        (-0.5 * Wm_u, -0.5 * Wm_u),
-        Wm_u,
-        Wm_u,
+        (-0.5 * Wmx_u, -0.5 * Wmy_u),
+        Wmx_u,
+        Wmy_u,
         linewidth=2.0,
         edgecolor="#374151",
         facecolor="#D1D5DB",
         alpha=0.85,
-        label=f"마스트 외곽 ({Wm_u:,.2f} × {Wm_u:,.2f} {d_lbl})",
+        label=f"마스트 외곽 ({Wmx_u:,.2f} × {Wmy_u:,.2f} {d_lbl})",
     )
     ax.add_patch(mast_rect)
 

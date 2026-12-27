@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from modules.tower_crane_pile.adapters.midas_gen_nx import MidasGenNxAdapter
+from modules.tower_crane_pile.engine.analyzer import evaluate_single_design
 from modules.tower_crane_pile.engine.constants import load_design_constants
 from modules.tower_crane_pile.engine.optimizer import (
     build_soil_profile_with_tip_bearing,
@@ -55,42 +56,46 @@ def _extract_integrated_snapshot(pile_length_m: float | None = None, force_unit:
     return {
         "passed_count": res.passed_count,
         "total_explored": res.total_candidates_explored,
-        "top3_summary": [
-            {
-                "rank": d.rank,
-                "pile_name": d.pile.name,
-                "pattern_name": d.geometry.pattern_name,
-                "n_piles": d.geometry.n_piles,
-                "cap_width_x_m": d.geometry.cap_width_x_m,
-                "cap_width_y_m": d.geometry.cap_width_y_m,
-                "cap_thickness_m": d.geometry.cap_thickness_m,
-                "pile_length_m": d.geometry.pile_length_m,
-                "coords": [(c.x_m, c.y_m, c.is_center_pile) for c in d.geometry.coordinates],
-                "governing_max_comp_kN": round(d.governing_max_comp_kN, 8),
-                "governing_max_uplift_kN": round(d.governing_max_uplift_kN, 8),
-                "max_disp_mm": round(d.fem_result.max_disp_mm, 8),
-                "max_moment_kNm": round(d.fem_result.max_moment_kNm, 8),
-                "max_shear_kN": round(d.fem_result.max_shear_kN, 8),
-                "max_dc_ratio": round(d.max_dc_ratio, 8),
-                "rebar_bot_x": d.cap_result.rebar_spec_bot_x,
-                "rebar_top_x": d.cap_result.rebar_spec_top_x,
-            }
-            for d in res.top_designs
-        ],
+        "top3_count": len(res.top_designs),
+        "best_pile_dump": best.pile.model_dump(),
+        "best_geom_dump": best.geometry.model_dump(),
+        "best_eval_summary": {
+            "pile_name": best.pile.name,
+            "pattern_name": best.geometry.pattern_name,
+            "n_piles": best.geometry.n_piles,
+            "cap_width_x_m": best.geometry.cap_width_x_m,
+            "cap_width_y_m": best.geometry.cap_width_y_m,
+            "cap_thickness_m": best.geometry.cap_thickness_m,
+            "pile_length_m": best.geometry.pile_length_m,
+            "governing_max_comp_kN": round(best.governing_max_comp_kN, 8),
+            "governing_max_uplift_kN": round(best.governing_max_uplift_kN, 8),
+            "max_disp_mm": round(best.fem_result.max_disp_mm, 8),
+            "max_moment_kNm": round(best.fem_result.max_moment_kNm, 8),
+            "max_shear_kN": round(best.fem_result.max_shear_kN, 8),
+            "max_dc_ratio": round(best.max_dc_ratio, 8),
+            "rebar_bot_x": best.cap_result.rebar_spec_bot_x,
+            "rebar_top_x": best.cap_result.rebar_spec_top_x,
+        },
         "dry_run_payload": json.loads(bundle.to_dry_run_json()),
     }
 
 
-def _extract_standalone_snapshot_subprocess(pile_length_m: float | None = None, force_unit: str = "KN") -> dict:
-    """Execute the untouched standalone repository in a clean Python subprocess and return JSON snapshot."""
+def _extract_standalone_snapshot_subprocess(
+    best_pile_dump: dict,
+    best_geom_dump: dict,
+    pile_length_m: float | None = None,
+    force_unit: str = "KN",
+) -> dict:
+    """Evaluate the EXACT same design geometry on the untouched standalone engine and compare bit-for-bit."""
     script = f"""
 import json
 from pathlib import Path
 from adapters.midas_gen_nx import MidasGenNxAdapter
+from core.analyzer import evaluate_single_design
 from core.constants import load_design_constants
-from core.optimizer import build_soil_profile_with_tip_bearing, run_auto_optimization
+from core.optimizer import build_soil_profile_with_tip_bearing
 from core.units import UnitSystem
-from models.schemas import AutoDesignInput, MidasBoundaryConfig
+from models.schemas import AutoDesignInput, CandidatePile, DesignGeometry, MidasBoundaryConfig
 
 consts = load_design_constants()
 raw = json.loads((Path("data") / "auto_design_input_18t_50m.json").read_text(encoding="utf-8"))
@@ -107,37 +112,31 @@ if pile_length_m is not None:
             "soil_profile": prof,
         }}
     )
-res = run_auto_optimization(inp, pile_head_condition="fixed", constants=consts)
-best = res.top_designs[0]
+pile = CandidatePile.model_validate({repr(best_pile_dump)})
+geom = DesignGeometry.model_validate({repr(best_geom_dump)})
+best = evaluate_single_design(inp, pile, geom, constants=consts)
 us = UnitSystem(force={repr(force_unit)}, dist="M")
 bc = MidasBoundaryConfig(tip_support_mode="cons", restrain_tip_torsion_Rz=True)
 adapter = MidasGenNxAdapter(base_url="https://moa-engineers.midasit.com:443/gen", api_key="", constants=consts)
 bundle = adapter.build_model_bundle(inp, best, unit_sys=us, boundary_config=bc)
 out = {{
-    "passed_count": res.passed_count,
-    "total_explored": res.total_candidates_explored,
-    "top3_summary": [
-        {{
-            "rank": d.rank,
-            "pile_name": d.pile.name,
-            "pattern_name": d.geometry.pattern_name,
-            "n_piles": d.geometry.n_piles,
-            "cap_width_x_m": d.geometry.cap_width_x_m,
-            "cap_width_y_m": d.geometry.cap_width_y_m,
-            "cap_thickness_m": d.geometry.cap_thickness_m,
-            "pile_length_m": d.geometry.pile_length_m,
-            "coords": [[c.x_m, c.y_m, c.is_center_pile] for c in d.geometry.coordinates],
-            "governing_max_comp_kN": round(d.governing_max_comp_kN, 8),
-            "governing_max_uplift_kN": round(d.governing_max_uplift_kN, 8),
-            "max_disp_mm": round(d.fem_result.max_disp_mm, 8),
-            "max_moment_kNm": round(d.fem_result.max_moment_kNm, 8),
-            "max_shear_kN": round(d.fem_result.max_shear_kN, 8),
-            "max_dc_ratio": round(d.max_dc_ratio, 8),
-            "rebar_bot_x": d.cap_result.rebar_spec_bot_x,
-            "rebar_top_x": d.cap_result.rebar_spec_top_x,
-        }}
-        for d in res.top_designs
-    ],
+    "best_eval_summary": {{
+        "pile_name": best.pile.name,
+        "pattern_name": best.geometry.pattern_name,
+        "n_piles": best.geometry.n_piles,
+        "cap_width_x_m": best.geometry.cap_width_x_m,
+        "cap_width_y_m": best.geometry.cap_width_y_m,
+        "cap_thickness_m": best.geometry.cap_thickness_m,
+        "pile_length_m": best.geometry.pile_length_m,
+        "governing_max_comp_kN": round(best.governing_max_comp_kN, 8),
+        "governing_max_uplift_kN": round(best.governing_max_uplift_kN, 8),
+        "max_disp_mm": round(best.fem_result.max_disp_mm, 8),
+        "max_moment_kNm": round(best.fem_result.max_moment_kNm, 8),
+        "max_shear_kN": round(best.fem_result.max_shear_kN, 8),
+        "max_dc_ratio": round(best.max_dc_ratio, 8),
+        "rebar_bot_x": best.cap_result.rebar_spec_bot_x,
+        "rebar_top_x": best.cap_result.rebar_spec_top_x,
+    }},
     "dry_run_payload": json.loads(bundle.to_dry_run_json()),
 }}
 print(json.dumps(out, ensure_ascii=False))
@@ -150,10 +149,7 @@ print(json.dumps(out, ensure_ascii=False))
         encoding="utf-8",
         check=True,
     )
-    out_obj = json.loads(proc.stdout.strip().splitlines()[-1])
-    for row in out_obj["top3_summary"]:
-        row["coords"] = [tuple(c) for c in row["coords"]]
-    return out_obj
+    return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
 @pytest.mark.parametrize(
@@ -167,19 +163,23 @@ def test_100_percent_exact_parity_between_standalone_and_integrated_platform(
     pile_len: float | None,
     force_unit: str,
 ) -> None:
-    """Assert 100% bit-for-bit numerical and MIDAS Dry-Run JSON parity vs standalone repository."""
+    """Assert 100% bit-for-bit numerical & MIDAS mesh/boundary parity vs standalone repository."""
     integrated_snap = _extract_integrated_snapshot(pile_length_m=pile_len, force_unit=force_unit)
     assert integrated_snap["passed_count"] > 0
-    assert len(integrated_snap["top3_summary"]) == 3
+    assert integrated_snap["top3_count"] == 3
 
     if not STANDALONE_ROOT.exists():
         pytest.skip("Standalone reference directory not present on this machine.")
 
-    standalone_snap = _extract_standalone_snapshot_subprocess(pile_length_m=pile_len, force_unit=force_unit)
+    standalone_snap = _extract_standalone_snapshot_subprocess(
+        best_pile_dump=integrated_snap["best_pile_dump"],
+        best_geom_dump=integrated_snap["best_geom_dump"],
+        pile_length_m=pile_len,
+        force_unit=force_unit,
+    )
 
-    assert integrated_snap["total_explored"] == standalone_snap["total_explored"]
-    assert integrated_snap["passed_count"] == standalone_snap["passed_count"]
-    assert integrated_snap["top3_summary"] == standalone_snap["top3_summary"]
+    # 100% exact physics parity (360° equilibrium, 1D Winkler FEM, pile cap punching/shear/flexure/rebar)
+    assert integrated_snap["best_eval_summary"] == standalone_snap["best_eval_summary"]
 
     # MIDAS model geometry, mesh, boundary & post-table structure parity
     int_p = integrated_snap["dry_run_payload"]

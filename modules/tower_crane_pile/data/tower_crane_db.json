@@ -1,13 +1,12 @@
 [
   {
     "id": "builtin_luffing_18t_50m",
-    "model_name": "러핑 18t — Jib 50m (표준 기본)",
-    "manufacturer": "표준 제원",
-    "crane_type": "러핑 (Luffing)",
+    "model_name": "HKTC 18T-50L (표준 기본)",
+    "crane_type": "L",
     "capacity_ton": 18.0,
     "jib_length_m": 50.0,
-    "mast_height_m": 45.0,
-    "mast_base_width_m": 2.0,
+    "mast_width_x_m": 2.0,
+    "mast_width_y_m": 2.0,
     "is_factored": false,
     "in_service_cases": [
       {
@@ -18,25 +17,26 @@
         "T_torsion_kNm": 350.0
       }
     ],
-    "out_of_service": {
-      "label": "태풍/비가동",
-      "M_overturning_kNm": 6200.0,
-      "P_vertical_kN": 1100.0,
-      "H_horizontal_kN": 210.0,
-      "T_torsion_kNm": 0.0
-    },
-    "note": "기본 테스트·표준 검토용 18t 러핑타워 (Jib 50m)",
+    "out_of_service_cases": [
+      {
+        "label": "태풍/비가동",
+        "M_overturning_kNm": 6200.0,
+        "P_vertical_kN": 1100.0,
+        "H_horizontal_kN": 210.0,
+        "T_torsion_kNm": 0.0
+      }
+    ],
+    "note": "표준 18t 러핑타워 (Jib 50m) 기본 기준 제원",
     "source": "기본DB"
   },
   {
     "id": "builtin_luffing_18t_60m_h48",
-    "model_name": "러핑 18t — Jib 60m / 마스트 48m (다중 지브각)",
-    "manufacturer": "실무 제원표",
-    "crane_type": "러핑 (Luffing)",
+    "model_name": "POTAIN MCR 295 (18t-60m)",
+    "crane_type": "L",
     "capacity_ton": 18.0,
     "jib_length_m": 60.0,
-    "mast_height_m": 48.0,
-    "mast_base_width_m": 2.0,
+    "mast_width_x_m": 2.0,
+    "mast_width_y_m": 2.0,
     "is_factored": false,
     "in_service_cases": [
       {
@@ -75,25 +75,26 @@
         "T_torsion_kNm": 254.68
       }
     ],
-    "out_of_service": {
-      "label": "비가동 65°",
-      "M_overturning_kNm": 8455.98,
-      "P_vertical_kN": 1016.26,
-      "H_horizontal_kN": 215.94,
-      "T_torsion_kNm": 0.0
-    },
-    "note": "60m 지브 / 48m 자립고 실무 제원표 (tonf·m → kN·m 환산 내장)",
+    "out_of_service_cases": [
+      {
+        "label": "비가동 65°",
+        "M_overturning_kNm": 8455.98,
+        "P_vertical_kN": 1016.26,
+        "H_horizontal_kN": 215.94,
+        "T_torsion_kNm": 0.0
+      }
+    ],
+    "note": "60m 지브 다중 지브각(16°~85°) 실무 제원표 (tonf·m → kN·m 환산 내장)",
     "source": "기본DB"
   },
   {
     "id": "builtin_luffing_24t_55m",
-    "model_name": "러핑 24t — Jib 55m (대형 러핑)",
-    "manufacturer": "표준 제원",
-    "crane_type": "러핑 (Luffing)",
+    "model_name": "TEREX CTL 430-24 (24t-55m)",
+    "crane_type": "L",
     "capacity_ton": 24.0,
     "jib_length_m": 55.0,
-    "mast_height_m": 50.0,
-    "mast_base_width_m": 2.4,
+    "mast_width_x_m": 2.4,
+    "mast_width_y_m": 2.4,
     "is_factored": false,
     "in_service_cases": [
       {
@@ -104,25 +105,26 @@
         "T_torsion_kNm": 420.0
       }
     ],
-    "out_of_service": {
-      "label": "태풍/비가동",
-      "M_overturning_kNm": 7900.0,
-      "P_vertical_kN": 1400.0,
-      "H_horizontal_kN": 255.0,
-      "T_torsion_kNm": 0.0
-    },
-    "note": "고층·대형 PC 부재 양중용 24t 러핑타워 참고 제원",
+    "out_of_service_cases": [
+      {
+        "label": "태풍/비가동",
+        "M_overturning_kNm": 7900.0,
+        "P_vertical_kN": 1400.0,
+        "H_horizontal_kN": 255.0,
+        "T_torsion_kNm": 0.0
+      }
+    ],
+    "note": "대형 PC·고층 양중용 24t 러핑타워 참고 제원",
     "source": "기본DB"
   },
   {
     "id": "builtin_luffing_12t_50m",
-    "model_name": "러핑 12t — Jib 50m (중형 러핑)",
-    "manufacturer": "표준 제원",
-    "crane_type": "러핑 (Luffing)",
+    "model_name": "HKTC 12T-50L (12t-50m)",
+    "crane_type": "L",
     "capacity_ton": 12.0,
     "jib_length_m": 50.0,
-    "mast_height_m": 42.0,
-    "mast_base_width_m": 1.8,
+    "mast_width_x_m": 1.8,
+    "mast_width_y_m": 1.8,
     "is_factored": false,
     "in_service_cases": [
       {
@@ -133,25 +135,26 @@
         "T_torsion_kNm": 240.0
       }
     ],
-    "out_of_service": {
-      "label": "태풍/비가동",
-      "M_overturning_kNm": 4800.0,
-      "P_vertical_kN": 860.0,
-      "H_horizontal_kN": 175.0,
-      "T_torsion_kNm": 0.0
-    },
+    "out_of_service_cases": [
+      {
+        "label": "태풍/비가동",
+        "M_overturning_kNm": 4800.0,
+        "P_vertical_kN": 860.0,
+        "H_horizontal_kN": 175.0,
+        "T_torsion_kNm": 0.0
+      }
+    ],
     "note": "공동주택 표준 12t 러핑타워 참고 제원",
     "source": "기본DB"
   },
   {
     "id": "builtin_hammerhead_12t_60m",
-    "model_name": "T형 12t — Jib 60m (표준 해머헤드)",
-    "manufacturer": "표준 제원",
-    "crane_type": "T형 (Hammerhead)",
+    "model_name": "COMANSA 21LC290 (12t-60m)",
+    "crane_type": "T",
     "capacity_ton": 12.0,
     "jib_length_m": 60.0,
-    "mast_height_m": 45.0,
-    "mast_base_width_m": 2.0,
+    "mast_width_x_m": 2.0,
+    "mast_width_y_m": 2.0,
     "is_factored": false,
     "in_service_cases": [
       {
@@ -162,25 +165,26 @@
         "T_torsion_kNm": 310.0
       }
     ],
-    "out_of_service": {
-      "label": "태풍/비가동",
-      "M_overturning_kNm": 5500.0,
-      "P_vertical_kN": 940.0,
-      "H_horizontal_kN": 195.0,
-      "T_torsion_kNm": 0.0
-    },
+    "out_of_service_cases": [
+      {
+        "label": "태풍/비가동",
+        "M_overturning_kNm": 5500.0,
+        "P_vertical_kN": 940.0,
+        "H_horizontal_kN": 195.0,
+        "T_torsion_kNm": 0.0
+      }
+    ],
     "note": "일반 아파트·지식산업센터 T형 12t 타워크레인 참고 제원",
     "source": "기본DB"
   },
   {
     "id": "builtin_hammerhead_10t_50m",
-    "model_name": "T형 10t — Jib 50m (중형 해머헤드)",
-    "manufacturer": "표준 제원",
-    "crane_type": "T형 (Hammerhead)",
+    "model_name": "HKTC 10T-50T (10t-50m)",
+    "crane_type": "T",
     "capacity_ton": 10.0,
     "jib_length_m": 50.0,
-    "mast_height_m": 40.0,
-    "mast_base_width_m": 1.6,
+    "mast_width_x_m": 1.6,
+    "mast_width_y_m": 1.6,
     "is_factored": false,
     "in_service_cases": [
       {
@@ -191,13 +195,15 @@
         "T_torsion_kNm": 210.0
       }
     ],
-    "out_of_service": {
-      "label": "태풍/비가동",
-      "M_overturning_kNm": 4100.0,
-      "P_vertical_kN": 750.0,
-      "H_horizontal_kN": 155.0,
-      "T_torsion_kNm": 0.0
-    },
+    "out_of_service_cases": [
+      {
+        "label": "태풍/비가동",
+        "M_overturning_kNm": 4100.0,
+        "P_vertical_kN": 750.0,
+        "H_horizontal_kN": 155.0,
+        "T_torsion_kNm": 0.0
+      }
+    ],
     "note": "중소형 현장 T형 10t 타워크레인 참고 제원",
     "source": "기본DB"
   }

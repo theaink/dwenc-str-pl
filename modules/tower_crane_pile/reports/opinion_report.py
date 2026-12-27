@@ -1,4 +1,8 @@
-"""[모듈 3] 타워크레인 PHC 말뚝기초 A4 구조검토의견서(갑지 + 별첨 도식) HTML 빌더.
+"""[모듈 3] 타워크레인 PHC 말뚝기초 A4 구조검토의견서(갑지 + 별첨 1·2) HTML 빌더.
+
+- 갑지 (1페이지): 현장 시공에 즉시 필요한 [기초판 규격 · PHC 파일 본수/배치 · 상/하부 주철근 배근표 · 종합 의견/시공 유의사항]을 최우선 배치
+- 별첨 1 (2페이지): 말뚝 평면 배치도 · 360° 선회 반력 포락도 · 말뚝 좌표표
+- 별첨 2 (3페이지): 타워크레인 작용하중 상세표 · KDS 항목별 OK/NG 검토 근거표 · 기초판 휨철근 산정 근거표
 
 대우건설 건축기술팀 공식 A4 세로 규격·144칸 공통 격자 스타일을 적용하며,
 외부 폰트 CDN 없이 현장 폐쇄망에서도 즉시 렌더링·인쇄/PDF 저장이 가능하다.
@@ -103,6 +107,21 @@ def _common_tc_report_css() -> str:
   .doc-brand { font-size: 13px; font-weight: 900; color: #137fec; font-style: italic; letter-spacing: -0.04em; }
   .doc-title { font-size: 21px; font-weight: 900; letter-spacing: 0.24em; color: #14233c; }
 
+  .spec-hero-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    margin: 9px 0 11px 0;
+  }
+  .spec-hero-card {
+    background: #f8fafc; border: 1.4px solid #cbd5e1; border-top: 3px solid #137fec;
+    border-radius: 6px; padding: 7px 9px;
+  }
+  .spec-hero-card.accent {
+    background: #eff6ff; border-color: #93c5fd; border-top-color: #1d4ed8;
+  }
+  .spec-hero-lbl { font-size: 8.2px; font-weight: 800; color: #475569; letter-spacing: 0.01em; }
+  .spec-hero-val { font-size: 12.4px; font-weight: 900; color: #0f172a; margin-top: 3px; line-height: 1.25; }
+  .spec-hero-sub { font-size: 8.1px; font-weight: 600; color: #64748b; margin-top: 2px; }
+
   .report-sec { margin-top: 13px; }
   .keep-together { break-inside: avoid; page-break-inside: avoid; }
   .sec-title {
@@ -118,44 +137,59 @@ def _common_tc_report_css() -> str:
   table { width: 100%; border-collapse: collapse; margin: 0; table-layout: fixed; border: 1px solid #94a3b8; }
   tr { break-inside: avoid; page-break-inside: avoid; }
   th, td {
-    border: 1px solid #cbd5e1; padding: 4.8px 3.5px; text-align: center; vertical-align: middle;
-    word-break: keep-all; overflow-wrap: break-word; font-size: 9.0px;
+    border: 1px solid #cbd5e1; padding: 4.5px 5.5px; text-align: center;
+    vertical-align: middle; word-break: keep-all; overflow-wrap: anywhere;
   }
-  th { background: #e5eaf1; color: #1e293b; font-weight: 800; line-height: 1.24; }
-  .meta-tbl th { background: #e5eaf1; font-size: 9.4px; }
-  .meta-tbl td { text-align: left; padding: 5.5px 8px; font-weight: 600; font-size: 9.5px; }
-  .g-end { border-right: 1px solid #94a3b8 !important; }
-  td.td-ro { background: #f4f7fa; color: #0f274c; font-weight: 700; }
-  td.td-l { text-align: left; padding-left: 6px; padding-right: 6px; }
-  td.st-ok { background: #f0fdf4; color: #15803d; font-weight: 900; }
-  td.st-ng { background: #fef2f2; color: #dc2626; font-weight: 900; }
+  thead th {
+    background: #e2e8f0; color: #0f172a; font-weight: 800; font-size: 8.8px;
+    border-bottom: 1.5px solid #94a3b8;
+  }
+  tbody td { font-size: 8.9px; }
+  .g-end { border-right: 1.4px solid #94a3b8 !important; }
+  .td-l { text-align: left !important; padding-left: 7px !important; }
+  .td-ro { background: #f8fafc; font-weight: 700; color: #334155; }
+  .td-emph { background: #eff6ff; font-weight: 900; color: #1e3a8a; font-size: 9.8px !important; }
 
-  .opinion-box th { background: #e5eaf1; font-size: 9.4px; }
-  .opinion-box td { text-align: left; padding: 7px 9px; line-height: 1.55; font-size: 9.4px; }
-  .notes {
-    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px;
-    padding: 8px 11px; font-size: 9.1px; color: #334155; line-height: 1.56;
-    margin-top: 8px;
+  .meta-tbl th { background: #f1f5f9; font-weight: 800; color: #1e293b; font-size: 9.2px; }
+  .meta-tbl td { text-align: left; padding: 5px 8px; font-size: 9.4px; }
+
+  .st-ok { background: #dcfce7; color: #15803d; font-weight: 900; }
+  .st-ng { background: #fee2e2; color: #dc2626; font-weight: 900; }
+
+  .opinion-box { width: 100%; border-collapse: collapse; border: 1.3px solid #94a3b8; }
+  .opinion-box th {
+    background: #f1f5f9; font-weight: 800; color: #14233c; font-size: 9.2px;
+    text-align: center; padding: 6.5px 6px; border: 1px solid #cbd5e1;
   }
+  .opinion-box td {
+    text-align: left; padding: 7px 9px; font-size: 9.3px; line-height: 1.55;
+    border: 1px solid #cbd5e1; color: #0f172a;
+  }
+  .notes {
+    margin-top: 8px; padding: 8px 10px; background: #f8fafc;
+    border: 1px solid #cbd5e1; border-radius: 6px; font-size: 8.7px; line-height: 1.52; color: #334155;
+  }
+
   .fig-grid {
     display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px;
   }
   .fig-box {
-    border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; background: #fff; text-align: center;
+    border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; text-align: center; background: #ffffff;
   }
-  .fig-box img { width: 100%; height: auto; max-height: 92mm; object-fit: contain; display: block; margin: 0 auto; }
-  .fig-cap { font-size: 8.8px; font-weight: 700; color: #334155; margin-top: 4px; }
+  .fig-box img { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+  .fig-cap { font-size: 8.5px; font-weight: 800; color: #475569; margin-top: 4px; }
 
   @media print {
-    body { background: #fff; padding: 0; }
-    .print-bar { display: none; }
-    .sheet { width: 100%; border: none; box-shadow: none; padding: 0; border-radius: 0; }
+    body { background: #ffffff; padding: 0; }
+    .print-bar { display: none !important; }
+    .sheet { border: none; border-radius: 0; box-shadow: none; padding: 0; width: 100%; }
     .sheet.appendix-sheet { margin-top: 0; }
   }
 """
 
 
-_IFRAME_AUTOFIT_SCRIPT = """<script>
+_IFRAME_AUTOFIT_SCRIPT = """
+<script>
 (function() {
   function fitIframe() {
     try {
@@ -184,7 +218,12 @@ def build_tower_crane_opinion_report(
     custom_opinion: Optional[str] = None,
     custom_notes: Optional[str] = None,
 ) -> str:
-    """타워크레인 PHC 말뚝기초 A4 구조검토의견서(갑지 + 별첨 배치/극좌표 도식) HTML 생성."""
+    """타워크레인 PHC 말뚝기초 A4 구조검토의견서 HTML 생성.
+
+    - 갑지(1p): 기초판 규격 · 파일 본수/배치 · 상/하부 주철근 배근표 최우선 요약 + 종합 의견/유의사항
+    - 별첨 1(2p): 평면 배치도 · 360° 반력 포락도 · 말뚝 좌표표
+    - 별첨 2(3p): 타워크레인 작용하중표 · KDS 항목별 OK/NG 상세 검토 근거표 · 휨철근 산정근거표
+    """
     consts = constants or load_design_constants()
     us = unit_sys
     f_lbl = us.force_label
@@ -195,6 +234,7 @@ def build_tower_crane_opinion_report(
     cap = evaluation.cap_result
     dc = design_input.design_constraints
     cl = design_input.crane_loads
+    mx_m, my_m = cl.effective_mast_dims_m()
 
     now_str = str(project.get("review_date") or datetime.now().strftime("%Y-%m-%d"))
     site_name = str(project.get("site_name") or design_input.project_info.name or "(현장명 입력)")
@@ -203,8 +243,10 @@ def build_tower_crane_opinion_report(
     contact = str(project.get("contact") or "T : 02-2288-2788")
     doc_title = str(project.get("doc_title") or "타워크레인 PHC 말뚝기초 구조안전성 검토")
     crane_desc = crane_label or design_input.project_info.name
+    tip_desc = tip_bearing_label or "풍화암 1m 근입"
+    head_desc = "두부 고정 (Fixed)" if geom.pile_head_condition == "fixed" else "두부 힌지 (Pinned)"
 
-    # 1. 크레인 작용하중 표
+    # 1. 크레인 작용하중 상세표 (별첨 2 수록용)
     load_rows_html: List[str] = []
     for idx_i, c_in in enumerate(cl.active_in_service_cases(), start=1):
         tag = f" ({c_in.label})" if c_in.label else (f" #{idx_i}" if len(cl.active_in_service_cases()) > 1 else "")
@@ -227,11 +269,11 @@ def build_tower_crane_opinion_report(
             f"<td>{us.kN_to_force(c_out.P_vertical_kN):,.1f}</td>"
             f"<td>{us.kN_to_force(c_out.H_horizontal_kN):,.1f}</td>"
             f"<td class='g-end'>{us.kNm_to_moment(c_out.T_torsion_kNm):,.1f}</td>"
-            f"<td>마스트 폭 {us.m_to_dist(cl.mast_base_width_m):,.2f} {escape(d_lbl)}</td>"
+            f"<td>마스트 {us.m_to_dist(mx_m):,.2f}×{us.m_to_dist(my_m):,.2f} {escape(d_lbl)}</td>"
             f"</tr>"
         )
 
-    # 2. KDS 항목별 구조·지반 검토 결과표
+    # 2. KDS 항목별 상세 검토표 (별첨 2 수록용)
     check_rows_html: List[str] = []
     for ck in evaluation.checks:
         dem, cap_val, u_str = ck.demand, ck.capacity, ck.unit
@@ -255,18 +297,18 @@ def build_tower_crane_opinion_report(
             f"</tr>"
         )
 
-    # 3. 종합 의견
+    # 3. 종합 의견 (갑지 수록)
     if custom_opinion and str(custom_opinion).strip():
         opinion_html = "<br>".join(escape(ln.strip()) for ln in str(custom_opinion).splitlines() if ln.strip())
     elif evaluation.is_all_ok:
         opinion_html = (
-            f"• <b>{escape(crane_desc)}</b>의 기초로 <b>{escape(pile.name)} {geom.n_piles}본 ({escape(geom.pattern_name)})</b> 및 "
-            f"기초판 <b>{geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</b> "
-            f"(fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa)를 적용하여 360° 전 방향 선회 검토를 수행한 결과, "
-            f"말뚝 최대 압축력({us.kN_to_force(evaluation.governing_max_comp_kN):,.1f} {escape(f_lbl)}), "
-            f"최대 인발력({us.kN_to_force(evaluation.governing_max_uplift_kN):,.1f} {escape(f_lbl)}), "
-            f"두부 수평변위({evaluation.fem_result.max_disp_mm:.2f} mm) 및 기초판 전단·휨 강도가 모두 KDS 기준을 충족하여 "
-            f"<b style='color:#15803d;'>구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})</b>합니다."
+            f"• <b>{escape(crane_desc)}</b> 기초로 <b>기초판 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</b> "
+            f"(fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa) 및 <b>{escape(pile.name)} {geom.n_piles}본 ({escape(geom.pattern_name)})</b>, "
+            f"하부 주철근 <b>{escape(cap.rebar_spec_bot_x)} / {escape(cap.rebar_spec_bot_y)}</b>, "
+            f"상부 주철근 <b>{escape(cap.rebar_spec_top_x)} / {escape(cap.rebar_spec_top_y)}</b> 적용 시 "
+            f"360° 전 방향 선회 말뚝 지지력·수평거동 및 기초판 전단·휨 강도를 모두 만족하여 "
+            f"<b style='color:#15803d;'>구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})</b>합니다. "
+            f"(세부 항목별 검토 근거 및 도식은 별첨 참조)"
         )
     else:
         failed_str = escape(" / ".join(evaluation.failed_reasons))
@@ -274,7 +316,7 @@ def build_tower_crane_opinion_report(
             f"• <b style='color:#dc2626;'>[보강·재설계 필요]</b> 검토 대상 기초안({escape(pile.name)} {geom.n_piles}본, "
             f"{geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m)에서 "
             f"<b>{failed_str}</b> 항목이 기준을 초과(최대 D/C = {evaluation.max_dc_ratio:.3f})합니다. "
-            f"말뚝 규격 상향(PHC D600), 본수 증대 또는 기초판 폭·두께 확대를 검토하십시오."
+            f"말뚝 규격 상향(PHC D600), 본수 증대 또는 기초판 폭·두께 확대를 검토하십시오. (세부 근거 별첨 참조)"
         )
 
     notes_src = (
@@ -284,7 +326,7 @@ def build_tower_crane_opinion_report(
     )
     notes_html = _format_notes_html(notes_src)
 
-    # 4. 별첨 페이지 (배치도 + 360° 극좌표 + 말뚝 좌표표)
+    # 4. 별첨 페이지 구성 (별첨 1: 도식/좌표표 + 별첨 2: KDS 검토 근거표)
     appendix_html = ""
     if include_appendix_plots:
         fig_plan = plot_plan_layout(evaluation, design_input, consts, us)
@@ -302,6 +344,7 @@ def build_tower_crane_opinion_report(
             f"</tr>"
             for c in geom.coordinates
         )
+
         appendix_html = f"""
 <div class="sheet appendix-sheet">
   <div class="disclaimer-strip">⚠️ {escape(consts.disclaimer_text)}</div>
@@ -310,7 +353,7 @@ def build_tower_crane_opinion_report(
       <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
       <div style="font-size:9.8px; color:#64748b; font-weight:700; margin-top:2px;">{escape(site_name)}</div>
     </div>
-    <div style="font-size:13.5px; font-weight:900; color:#14233c;">[별첨] 말뚝 평면 배치도 · 360° 반력 분포 및 좌표표</div>
+    <div style="font-size:13.5px; font-weight:900; color:#14233c;">[별첨 1] 말뚝 평면 배치도 · 360° 반력 분포 및 좌표표</div>
   </div>
   <div class="fig-grid">
     <div class="fig-box">
@@ -334,7 +377,115 @@ def build_tower_crane_opinion_report(
       <tbody>{coord_rows}</tbody>
     </table>
   </div>
+</div>
+
+<div class="sheet appendix-sheet">
+  <div class="disclaimer-strip">⚠️ {escape(consts.disclaimer_text)}</div>
+  <div class="doc-header">
+    <div>
+      <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
+      <div style="font-size:9.8px; color:#64748b; font-weight:700; margin-top:2px;">{escape(site_name)} · {escape(crane_desc)}</div>
+    </div>
+    <div style="font-size:13.5px; font-weight:900; color:#14233c;">[별첨 2] KDS 구조·지반 상세 검토 근거 (OK/NG 판정표)</div>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 1. 적용 타워크레인 작용하중 상세 (단위: {escape(f_lbl)}, {escape(m_lbl)})</div>
+    <table>
+      <colgroup>
+        <col style="width:24%;"><col style="width:15%;"><col style="width:14%;"><col style="width:13%;"><col style="width:14%;"><col style="width:20%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">운전 상태 (지브각)</th>
+          <th>전도 M ({escape(m_lbl)})</th>
+          <th>수직 V ({escape(f_lbl)})</th>
+          <th>수평 H ({escape(f_lbl)})</th>
+          <th class="g-end">비틀림 Mt ({escape(m_lbl)})</th>
+          <th>비고</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(load_rows_html)}</tbody>
+    </table>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 2. KDS 항목별 말뚝 지지력 · 수평거동 · 기초판 단면 검토 결과</div>
+    <table>
+      <colgroup>
+        <col style="width:8%;"><col style="width:27%;"><col style="width:11%;"><col style="width:11%;"><col style="width:8%;"><col style="width:9%;"><col style="width:7%;"><col style="width:19%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>구분</th><th class="g-end">검토 항목</th><th>작용값</th><th>허용/강도</th><th>단위</th><th>D/C 비</th><th>판정</th><th>지배 하중조합</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(check_rows_html)}</tbody>
+    </table>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 3. 기초판 상·하부 휨철근 산정 근거 (KDS 14 20 20)</div>
+    <table>
+      <colgroup>
+        <col style="width:18%;"><col style="width:13%;"><col style="width:13%;"><col style="width:11%;"><col style="width:12%;"><col style="width:12%;"><col style="width:21%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">배근 위치</th>
+          <th>Mu ({escape(m_lbl)})</th>
+          <th>φMn,max ({escape(m_lbl)})</th>
+          <th>d (m)</th>
+          <th>필요 As (mm²)</th>
+          <th>설계 As (mm²)</th>
+          <th>적용 배근</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="td-ro g-end">하부 주철근 (X)</td>
+          <td>{us.kNm_to_moment(cap.Mu_bot_x_kNm):,.1f}</td>
+          <td>{us.kNm_to_moment(cap.phi_Mn_max_bot_x_kNm):,.1f}</td>
+          <td>{cap.d_bot_m:.2f}</td>
+          <td>{cap.As_req_bot_x_mm2:,.0f}</td>
+          <td>{cap.As_design_bot_x_mm2:,.0f}</td>
+          <td class="td-emph">{escape(cap.rebar_spec_bot_x)}</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">하부 주철근 (Y)</td>
+          <td>{us.kNm_to_moment(cap.Mu_bot_y_kNm):,.1f}</td>
+          <td>{us.kNm_to_moment(cap.phi_Mn_max_bot_y_kNm):,.1f}</td>
+          <td>{cap.d_bot_m:.2f}</td>
+          <td>{cap.As_req_bot_y_mm2:,.0f}</td>
+          <td>{cap.As_design_bot_y_mm2:,.0f}</td>
+          <td class="td-emph">{escape(cap.rebar_spec_bot_y)}</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">상부 인장근 (X)</td>
+          <td>{us.kNm_to_moment(cap.Mu_top_x_kNm):,.1f}</td>
+          <td>{us.kNm_to_moment(cap.phi_Mn_max_top_x_kNm):,.1f}</td>
+          <td>{cap.d_top_m:.2f}</td>
+          <td>{cap.As_req_top_x_mm2:,.0f}</td>
+          <td>{cap.As_design_top_x_mm2:,.0f}</td>
+          <td class="td-emph">{escape(cap.rebar_spec_top_x)}</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">상부 인장근 (Y)</td>
+          <td>{us.kNm_to_moment(cap.Mu_top_y_kNm):,.1f}</td>
+          <td>{us.kNm_to_moment(cap.phi_Mn_max_top_y_kNm):,.1f}</td>
+          <td>{cap.d_top_m:.2f}</td>
+          <td>{cap.As_req_top_y_mm2:,.0f}</td>
+          <td>{cap.As_design_top_y_mm2:,.0f}</td>
+          <td class="td-emph">{escape(cap.rebar_spec_top_y)}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 </div>"""
+
+    # 지배 가동/비가동 요약(갑지 1줄 참고용)
+    gov_in = max(cl.active_in_service_cases(), key=lambda c: abs(c.M_overturning_kNm))
+    gov_out = max(cl.active_out_of_service_cases(), key=lambda c: abs(c.M_overturning_kNm))
 
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -345,7 +496,7 @@ def build_tower_crane_opinion_report(
 </head>
 <body>
 <div class="print-bar">
-  <span class="print-hint">📄 구성: 갑지(타워크레인 기초 구조검토 요약){' + 별첨(평면 배치도·360° 극좌표·좌표표) 1페이지' if include_appendix_plots else ''}</span>
+  <span class="print-hint">📄 구성: 갑지(확정 기초판 규격·파일 본수·배근 요약){' + 별첨 1(배치도·극좌표·좌표표) + 별첨 2(KDS 항목별 OK/NG 근거)' if include_appendix_plots else ''}</span>
   <button class="print-btn" onclick="window.print()">🖨️ A4 세로 인쇄 / PDF 저장</button>
 </div>
 
@@ -380,54 +531,121 @@ def build_tower_crane_opinion_report(
     </tr>
   </table>
 
-  <div class="report-sec keep-together">
-    <div class="sec-title">■ 1. 타워크레인 적용 기종 및 기초 설계 조건</div>
-    <div class="cond-bar">
-      • 기종: {escape(crane_desc)}<span class="cond-sep">|</span>말뚝: {escape(pile.name)} {geom.n_piles}본 (L={geom.pile_length_m:.1f}m, 두부 {escape(geom.pile_head_condition)})<span class="cond-sep">|</span>기초판: {geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m (체적 {evaluation.concrete_volume_m3:.1f} m³)<br>
-      • 허용지지력: 압축 {us.kN_to_force(pile.allowable_compression_kN):,.1f} / 인발(10%) {us.kN_to_force(pile.resolved_uplift_kN):,.1f} {escape(f_lbl)}<span class="cond-sep">|</span>재료: fck={dc.fck_MPa:.0f} / fy={dc.fy_MPa:.0f} MPa<span class="cond-sep">|</span>선단 지지: {escape(tip_bearing_label or '풍화암 1m 근입')}
+  <div class="spec-hero-grid">
+    <div class="spec-hero-card accent">
+      <div class="spec-hero-lbl">확정 기초판 규격 (Bx×By×H)</div>
+      <div class="spec-hero-val">{geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</div>
+      <div class="spec-hero-sub">콘크리트 {evaluation.concrete_volume_m3:.1f} m³ (fck={dc.fck_MPa:.0f} MPa)</div>
     </div>
+    <div class="spec-hero-card accent">
+      <div class="spec-hero-lbl">확정 말뚝 규격 · 본수</div>
+      <div class="spec-hero-val">{escape(pile.name)} · {geom.n_piles}본</div>
+      <div class="spec-hero-sub">{escape(geom.pattern_name)}</div>
+    </div>
+    <div class="spec-hero-card">
+      <div class="spec-hero-lbl">기초판 하부 주철근 (X / Y)</div>
+      <div class="spec-hero-val">{escape(cap.rebar_spec_bot_x)}</div>
+      <div class="spec-hero-sub">Y방향: {escape(cap.rebar_spec_bot_y)} (fy={dc.fy_MPa:.0f})</div>
+    </div>
+    <div class="spec-hero-card">
+      <div class="spec-hero-lbl">기초판 상부 인장근 (X / Y)</div>
+      <div class="spec-hero-val">{escape(cap.rebar_spec_top_x)}</div>
+      <div class="spec-hero-sub">Y방향: {escape(cap.rebar_spec_top_y)} (인발·들뜸)</div>
+    </div>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 1. 확정 기초판 규격 · 파일 본수 및 배근 상세</div>
     <table>
       <colgroup>
-        <col style="width:24%;"><col style="width:15%;"><col style="width:14%;"><col style="width:13%;"><col style="width:14%;"><col style="width:20%;">
+        <col style="width:18%;"><col style="width:32%;"><col style="width:18%;"><col style="width:32%;">
+      </colgroup>
+      <tbody>
+        <tr>
+          <th class="td-ro g-end">기초판 치수 (m)</th>
+          <td class="td-emph g-end">가로 {geom.cap_width_x_m:.2f} × 세로 {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m</td>
+          <th class="td-ro g-end">말뚝 규격 / 본수</th>
+          <td class="td-emph">{escape(pile.name)} — 총 {geom.n_piles}본 ({escape(geom.pattern_name)})</td>
+        </tr>
+        <tr>
+          <th class="td-ro g-end">재료 강도</th>
+          <td class="td-l g-end">콘크리트 fck = {dc.fck_MPa:.0f} MPa / 철근 fy = {dc.fy_MPa:.0f} MPa</td>
+          <th class="td-ro g-end">말뚝 지지력 (설계)</th>
+          <td class="td-l">압축 {us.kN_to_force(pile.allowable_compression_kN):,.0f} / 인발(10%) {us.kN_to_force(pile.resolved_uplift_kN):,.0f} {escape(f_lbl)}</td>
+        </tr>
+        <tr>
+          <th class="td-ro g-end">말뚝 배치 · 간격</th>
+          <td class="td-l g-end">중심 1본 + 외곽 연단 1.25D · 최소간격 S = {geom.characteristic_spacing_m:.2f} m</td>
+          <th class="td-ro g-end">선단 지지 · 두부</th>
+          <td class="td-l">{escape(tip_desc)} (L={geom.pile_length_m:.1f}m) / {escape(head_desc)}</td>
+        </tr>
+        <tr>
+          <th class="td-ro g-end">적용 타워크레인</th>
+          <td class="td-l g-end"><b>{escape(crane_desc)}</b> (마스트 {us.m_to_dist(mx_m):,.2f}×{us.m_to_dist(my_m):,.2f} {escape(d_lbl)})</td>
+          <th class="td-ro g-end">지배 작용하중 요약</th>
+          <td class="td-l">가동 M={us.kNm_to_moment(gov_in.M_overturning_kNm):,.0f} / 비가동 M={us.kNm_to_moment(gov_out.M_overturning_kNm):,.0f} {escape(m_lbl)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table style="margin-top:7px;">
+      <colgroup>
+        <col style="width:20%;"><col style="width:28%;"><col style="width:16%;"><col style="width:18%;"><col style="width:18%;">
       </colgroup>
       <thead>
         <tr>
-          <th class="g-end">운전 상태 (지브각)</th>
-          <th>전도 M ({escape(m_lbl)})</th>
-          <th>수직 V ({escape(f_lbl)})</th>
-          <th>수평 H ({escape(f_lbl)})</th>
-          <th class="g-end">비틀림 Mt ({escape(m_lbl)})</th>
+          <th class="g-end">배근 위치</th>
+          <th class="g-end">확정 배근 규격 (fy={dc.fy_MPa:.0f} MPa)</th>
+          <th>유효깊이 d (m)</th>
+          <th>설계 철근량 As (mm²)</th>
           <th>비고</th>
         </tr>
       </thead>
-      <tbody>{''.join(load_rows_html)}</tbody>
-    </table>
-  </div>
-
-  <div class="report-sec keep-together">
-    <div class="sec-title">■ 2. KDS 말뚝 지지력 · 수평거동 · 기초판 단면 검토 결과</div>
-    <table>
-      <colgroup>
-        <col style="width:8%;"><col style="width:27%;"><col style="width:11%;"><col style="width:11%;"><col style="width:8%;"><col style="width:9%;"><col style="width:7%;"><col style="width:19%;">
-      </colgroup>
-      <thead>
+      <tbody>
         <tr>
-          <th>구분</th><th class="g-end">검토 항목</th><th>작용값</th><th>허용/강도</th><th>단위</th><th>D/C 비</th><th>판정</th><th>지배 하중조합</th>
+          <td class="td-ro g-end">하부 주철근 (X방향)</td>
+          <td class="td-emph g-end">{escape(cap.rebar_spec_bot_x)}</td>
+          <td>{cap.d_bot_m:.2f}</td>
+          <td>{cap.As_design_bot_x_mm2:,.0f}</td>
+          <td>정모멘트 (압축 지배)</td>
         </tr>
-      </thead>
-      <tbody>{''.join(check_rows_html)}</tbody>
+        <tr>
+          <td class="td-ro g-end">하부 주철근 (Y방향)</td>
+          <td class="td-emph g-end">{escape(cap.rebar_spec_bot_y)}</td>
+          <td>{cap.d_bot_m:.2f}</td>
+          <td>{cap.As_design_bot_y_mm2:,.0f}</td>
+          <td>정모멘트 (압축 지배)</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">상부 주철근 (X방향)</td>
+          <td class="td-emph g-end">{escape(cap.rebar_spec_top_x)}</td>
+          <td>{cap.d_top_m:.2f}</td>
+          <td>{cap.As_design_top_x_mm2:,.0f}</td>
+          <td>인발·들뜸 (상부 인장)</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">상부 주철근 (Y방향)</td>
+          <td class="td-emph g-end">{escape(cap.rebar_spec_top_y)}</td>
+          <td>{cap.d_top_m:.2f}</td>
+          <td>{cap.As_design_top_y_mm2:,.0f}</td>
+          <td>인발·들뜸 (상부 인장)</td>
+        </tr>
+      </tbody>
     </table>
     <div class="cond-bar" style="margin-top:6px;">
-      • 기초판 추천 배근 (d_bot={cap.d_bot_m:.2f}m, d_top={cap.d_top_m:.2f}m):
-      <b>하부X</b> {escape(cap.rebar_spec_bot_x)} <span class="cond-sep">|</span>
-      <b>하부Y</b> {escape(cap.rebar_spec_bot_y)} <span class="cond-sep">|</span>
-      <b>상부X</b> {escape(cap.rebar_spec_top_x)} <span class="cond-sep">|</span>
-      <b>상부Y</b> {escape(cap.rebar_spec_top_y)}
+      • 말뚝 최대 반력 요약 (사용하중 360° 포락):
+      <b>최대 압축 P_max</b> = {us.kN_to_force(evaluation.governing_max_comp_kN):,.1f} {escape(f_lbl)}
+      <span class="cond-sep">|</span>
+      <b>최대 인발 P_up</b> = {us.kN_to_force(evaluation.governing_max_uplift_kN):,.1f} {escape(f_lbl)}
+      <span class="cond-sep">|</span>
+      <b>두부 수평변위</b> = {evaluation.fem_result.max_disp_mm:.2f} mm
+      <span class="cond-sep">|</span>
+      ※ 항목별 OK/NG 판정표 및 상세 산정근거는 <b>[별첨 1·2]</b> 참조
     </div>
   </div>
 
   <div class="report-sec keep-together">
-    <div class="sec-title">■ 3. 종합 구조검토 의견 및 시공 시 유의사항</div>
+    <div class="sec-title">■ 2. 종합 구조검토 의견 및 시공 시 유의사항</div>
     <table class="opinion-box">
       <colgroup>
         <col style="width:calc(100% * 24 / 144);">
@@ -435,7 +653,7 @@ def build_tower_crane_opinion_report(
       </colgroup>
       <tr>
         <th class="g-end">종합 판정</th>
-        <td><b style="color:{'#15803d' if evaluation.is_all_ok else '#dc2626'};">{'구조 안전성 적합 (OK)' if evaluation.is_all_ok else '보강·재설계 필요 (NG)'}</b> &nbsp;—&nbsp; 최대 D/C = <b>{evaluation.max_dc_ratio:.3f}</b> &nbsp;/&nbsp; {escape(pile.name)} {geom.n_piles}본 &nbsp;/&nbsp; 기초판 {geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m</td>
+        <td><b style="color:{'#15803d' if evaluation.is_all_ok else '#dc2626'};">{'구조 안전성 적합 (OK)' if evaluation.is_all_ok else '보강·재설계 필요 (NG)'}</b> &nbsp;—&nbsp; 최대 D/C = <b>{evaluation.max_dc_ratio:.3f}</b> &nbsp;/&nbsp; 기초판 {geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m &nbsp;/&nbsp; {escape(pile.name)} {geom.n_piles}본</td>
       </tr>
       <tr>
         <th class="g-end">구조검토 의견</th>

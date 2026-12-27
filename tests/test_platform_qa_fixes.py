@@ -467,7 +467,8 @@ def test_tower_crane_midas_mm_factored_table_parser_and_safety_guards() -> None:
     tc_diag = _build_ng_diagnosis("tower_crane_pile", ["말뚝 허용 인발지지력"])
     assert "인발지지력" in tc_diag and "아웃리거" not in tc_diag
 
-    # UX-3: A4 HTML Opinion Report (offline, disclaimer, XSS escaped)
+    # UX-3 + Req #4: A4 HTML Opinion Report — Cover leads with Foundation Specs/Piles/Rebar,
+    # while detailed KDS OK/NG check table moves to Appendix 2!
     html_op = build_tower_crane_opinion_report(
         project={"site_name": "<script>alert(1)</script>현장", "author": "홍길동"},
         design_input=inp,
@@ -479,32 +480,48 @@ def test_tower_crane_midas_mm_factored_table_parser_and_safety_guards() -> None:
     assert "<script>alert(1)</script>" not in html_op
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_op
     assert consts.disclaimer_text in html_op
+    idx_cover_spec = html_op.index("확정 기초판 규격 · 파일 본수 및 배근 상세")
+    idx_appx1 = html_op.index("[별첨 1]")
+    idx_appx2_okng = html_op.index("[별첨 2] KDS 구조·지반 상세 검토 근거 (OK/NG 판정표)")
+    assert idx_cover_spec < idx_appx1 < idx_appx2_okng
 
 
 def test_tower_crane_db_crud_and_favorites(tmp_path: Path) -> None:
     tmp_prefs = tmp_path / "user_tc_prefs.json"
     initial = load_tower_crane_db(prefs_path=tmp_prefs)
-    assert len(initial) >= 6  # built-in presets including 18t 60m multi-angle
+    assert len(initial) >= 6  # built-in presets with unique model names
+    assert all(r["crane_type"] in ("L", "T") for r in initial)
+    assert all("mast_height_m" not in r for r in initial)
+    assert all(r["mast_width_x_m"] > 0 and r["mast_width_y_m"] > 0 for r in initial)
 
-    # Upsert custom crane with multi-angle jib cases
+    # Upsert custom crane with unique model name, T/L code, mast X×Y, and multi-row 가동/비가동 Excel tables
     saved = upsert_custom_crane(
         {
-            "model_name": "CUSTOM-24T-65M",
-            "manufacturer": "테스트크레인",
+            "model_name": "COMANSA 21LC750-24",
+            "crane_type": "T",
             "capacity_ton": 24.0,
             "jib_length_m": 65.0,
-            "mast_height_m": 54.0,
-            "mast_base_width_m": 2.2,
+            "mast_width_x_m": 2.2,
+            "mast_width_y_m": 2.4,
             "in_service_cases": [
                 {"label": "지브 16°", "M_overturning_kNm": 3500.0, "P_vertical_kN": 1200.0, "H_horizontal_kN": 30.0, "T_torsion_kNm": 300.0},
                 {"label": "지브 65°", "M_overturning_kNm": 2600.0, "P_vertical_kN": 1300.0, "H_horizontal_kN": 40.0, "T_torsion_kNm": 300.0},
             ],
-            "out_of_service": {"label": "비가동", "M_overturning_kNm": 9200.0, "P_vertical_kN": 1150.0, "H_horizontal_kN": 250.0, "T_torsion_kNm": 0.0},
+            "out_of_service_cases": [
+                {"label": "비가동 0°", "M_overturning_kNm": 9200.0, "P_vertical_kN": 1150.0, "H_horizontal_kN": 250.0, "T_torsion_kNm": 0.0},
+                {"label": "비가동 45°", "M_overturning_kNm": 8800.0, "P_vertical_kN": 1150.0, "H_horizontal_kN": 240.0, "T_torsion_kNm": 0.0},
+            ],
         },
         prefs_path=tmp_prefs,
     )
     assert saved["source"] == "사용자추가"
+    assert saved["crane_type"] == "T"
+    assert saved["mast_width_x_m"] == pytest.approx(2.2)
+    assert saved["mast_width_y_m"] == pytest.approx(2.4)
+    assert saved["mast_base_width_m"] == pytest.approx(2.4)
+    assert "mast_height_m" not in saved
     assert len(saved["in_service_cases"]) == 2
+    assert len(saved["out_of_service_cases"]) == 2
 
     # Toggle favorite -> must float to index 0
     assert toggle_crane_favorite(saved["id"], prefs_path=tmp_prefs) is True

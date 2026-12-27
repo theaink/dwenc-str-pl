@@ -65,7 +65,9 @@ class CraneLoads(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     is_factored: bool = Field(False, description="입력 크레인 하중의 계수하중 여부")
-    mast_base_width_m: float = Field(..., gt=0.0, description="마스트 베이스 폭 (m, 기초판 위험단면 산정용)")
+    mast_base_width_m: float = Field(..., gt=0.0, description="마스트 베이스 대표 폭 (m, 기초판 위험단면 산정용)")
+    mast_width_x_m: float | None = Field(default=None, gt=0.0, description="마스트 가로 치수 Bx (m, 선택)")
+    mast_width_y_m: float | None = Field(default=None, gt=0.0, description="마스트 세로 치수 By (m, 선택)")
     in_service: CraneLoadCase
     out_of_service: CraneLoadCase
     in_service_cases: list[CraneLoadCase] | None = Field(
@@ -76,6 +78,11 @@ class CraneLoads(BaseModel):
         default=None,
         description="비가동시 다중 제원표 행 리스트 (선택)",
     )
+
+    def effective_mast_dims_m(self) -> tuple[float, float]:
+        mx = float(self.mast_width_x_m) if self.mast_width_x_m is not None else float(self.mast_base_width_m)
+        my = float(self.mast_width_y_m) if self.mast_width_y_m is not None else float(self.mast_base_width_m)
+        return mx, my
 
     @model_validator(mode="before")
     @classmethod
@@ -492,3 +499,4 @@ class OptimizationResult(BaseModel):
     pile_pattern_rejection_reasons: dict[str, list[str]]
     bottleneck_summary: str
     relaxation_recommendations: list[str]
+    search_stage_note: str = ""

@@ -31,8 +31,8 @@ PATTERN_ORDER: list[tuple[str, int]] = [
 ]
 
 
-def ceil_cap_width(raw_width_m: float, step_m: float = 0.1) -> float:
-    """Round foundation cap outer width UP to 0.1m increment (e.g. 5.774 -> 5.80)."""
+def ceil_cap_width(raw_width_m: float, step_m: float = 0.2) -> float:
+    """Round foundation cap outer width UP to step_m increment (default 0.2m: e.g. 5.774 -> 5.80, 5.81 -> 6.00)."""
     if step_m <= 0.0:
         return round(raw_width_m, 4)
     n_steps = math.ceil(round(raw_width_m / step_m, 9) - 1e-12)
@@ -216,15 +216,28 @@ def _generate_spacings(
     return vals
 
 
-def _generate_cap_thicknesses(constraints: DesignConstraints) -> list[float]:
+def _generate_cap_thicknesses(
+    constraints: DesignConstraints,
+    constants: DesignConstants | None = None,
+) -> list[float]:
+    """Return standard discrete cap thicknesses (default: 1.0 / 1.2 / 1.5 / 1.8 / 2.0 m) within [h_min, h_max]."""
     h_min = constraints.min_cap_thickness_m
     h_max = constraints.max_cap_thickness_m
+    std_list = (
+        list(constants.optimization_rules.standard_cap_thicknesses_m)
+        if constants is not None and constants.optimization_rules.standard_cap_thicknesses_m
+        else [1.0, 1.2, 1.5, 1.8, 2.0]
+    )
+    vals = sorted({round(float(h), 4) for h in std_list if h_min - 1e-6 <= float(h) <= h_max + 1e-6})
+    if vals:
+        return vals
+    # Fallback when user narrows [h_min, h_max] so no standard discrete thickness falls inside
     h_step = constraints.cap_thickness_step_m
     n_steps = int(math.floor(round((h_max - h_min) / h_step, 6)))
-    vals = [round(h_min + i * h_step, 4) for i in range(n_steps + 1)]
-    if vals[-1] < h_max - 1e-6:
-        vals.append(round(h_max, 4))
-    return vals
+    fallback = [round(h_min + i * h_step, 4) for i in range(n_steps + 1)]
+    if fallback[-1] < h_max - 1e-6:
+        fallback.append(round(h_max, 4))
+    return fallback
 
 
 _REASON_LABELS_KO: dict[str, str] = {
@@ -296,15 +309,23 @@ def _build_bottleneck_diagnosis(
     return summary, recs
 
 
-def _structural_sort_key(d: SingleDesignEvaluation) -> tuple[int, float, float, float]:
+def _structural_sort_key(
+    d: SingleDesignEvaluation,
+    has_5pile_pass: bool = True,
+) -> tuple[int, int, float, float, float]:
     """Pure structural & geometric optimality ranking (no cost):
-    1) Minimum number of piles
-    2) Minimum foundation concrete volume (most compact foundation)
-    3) Smaller pile diameter
-    4) Lower governing D/C ratio (higher safety margin)
+    - When 5-pile passes: 5본 > 9본 > 7본 > 11본 > 13본 priority
+    - When 5-pile fails (5본 과소): 7본 > 9본 > 11본 > 13본 priority
+    Within same pile count: minimum concrete volume -> smaller pile diameter -> lower D/C ratio.
     """
+    n = d.geometry.n_piles
+    if has_5pile_pass:
+        tier_map = {5: 0, 9: 1, 7: 2, 11: 3, 13: 4}
+    else:
+        tier_map = {5: 0, 7: 1, 9: 2, 11: 3, 13: 4}
     return (
-        d.geometry.n_piles,
+        tier_map.get(n, 99),
+        n,
         round(d.concrete_volume_m3, 4),
         round(d.pile.diameter_m, 4),
         round(d.max_dc_ratio, 6),
@@ -316,21 +337,30 @@ def run_auto_optimization(
     pile_head_condition: Literal["fixed", "pinned"] | None = None,
     constants: DesignConstants | None = None,
 ) -> OptimizationResult:
-    """Explore PHC piles x center-mandatory patterns (5/7/9/11/13) with 2.5D edge priority & 0.1m cap rounding."""
+    """Explore PHC piles with staged priority:
+    1) Stage 1: 5본 → 9본 우선 검토 (기초판 폭 0.2m 단위, 표준 두께 1.0/1.2/1.5/1.8/2.0m)
+    2) Stage 2: 5본 불가(과소) 또는 1차 그룹 < 3개 시 7본 보완 검토
+    3) Stage 3: 5·7·9본 모두 불가 시 11본·13본 확장 검토
+    """
     consts = constants or load_design_constants()
     head_cond = pile_head_condition or consts.analysis_options.default_pile_head_condition
     constraints = design_input.design_constraints
 
     lateral_lp_m = resolve_lateral_model_pile_length(design_input, consts)
-    thicknesses = _generate_cap_thicknesses(constraints)
+    thicknesses = _generate_cap_thicknesses(constraints, consts)
     spacing_step = consts.optimization_rules.pile_spacing_step_m
     width_ceil_step = consts.optimization_rules.cap_width_ceil_step_m
     pref_edge_ratio = max(
         constraints.min_edge_distance_ratio_D,
         consts.optimization_rules.preferred_edge_distance_ratio_D,
     )
-    min_mast_cap_w = ceil_cap_width(
-        design_input.crane_loads.mast_base_width_m + 2.0 * consts.pile_cap_design.min_mast_edge_clearance_m,
+    mast_w_x, mast_w_y = design_input.crane_loads.effective_mast_dims_m()
+    min_mast_cap_x = ceil_cap_width(
+        mast_w_x + 2.0 * consts.pile_cap_design.min_mast_edge_clearance_m,
+        width_ceil_step,
+    )
+    min_mast_cap_y = ceil_cap_width(
+        mast_w_y + 2.0 * consts.pile_cap_design.min_mast_edge_clearance_m,
         width_ceil_step,
     )
 
@@ -343,94 +373,128 @@ def run_auto_optimization(
     passed_designs: list[SingleDesignEvaluation] = []
     unit_fem_cache: dict[tuple[str, float, float, str], PileFEMResult] = {}
 
-    for pile in design_input.candidate_piles:
-        D = pile.diameter_m
-        s_min_pair = constraints.min_pile_spacing_ratio_D * D
-        # Prioritize exact 2.5D outer edge distance; fallback to min_edge_distance_ratio_D only if < 2.5D
-        edge_ratios = [pref_edge_ratio]
-        if constraints.min_edge_distance_ratio_D < pref_edge_ratio - 1e-6:
-            edge_ratios.append(constraints.min_edge_distance_ratio_D)
+    pattern_by_count = {n: pat_name for pat_name, n in PATTERN_ORDER}
+    stage1_counts = [n for n in consts.optimization_rules.primary_pile_counts if n in pattern_by_count]
+    stage2_counts = [n for n in consts.optimization_rules.secondary_pile_counts if n in pattern_by_count]
+    stage3_counts = [n for n in consts.optimization_rules.extended_pile_counts if n in pattern_by_count]
 
-        for pattern_name, n_piles in PATTERN_ORDER:
-            group_key = f"{pile.name} | {pattern_name}"
-            spacings = _generate_spacings(D, constraints, spacing_step, pattern_name)
+    def _explore_counts(target_counts: list[int]) -> None:
+        nonlocal total_explored, geom_filtered, struct_evaluated
+        for pile in design_input.candidate_piles:
+            D = pile.diameter_m
+            s_min_pair = constraints.min_pile_spacing_ratio_D * D
+            edge_ratios = [pref_edge_ratio]
+            if constraints.min_edge_distance_ratio_D < pref_edge_ratio - 1e-6:
+                edge_ratios.append(constraints.min_edge_distance_ratio_D)
 
-            for S in spacings:
-                _, raw_span_x, raw_span_y = generate_pattern_coordinates(pattern_name, S)
+            for n_piles in target_counts:
+                pattern_name = pattern_by_count[n_piles]
+                group_key = f"{pile.name} | {pattern_name}"
+                spacings = _generate_spacings(D, constraints, spacing_step, pattern_name)
 
-                # Choose preferred 2.5D edge ratio first; fall back only if 2.5D exceeds max_cap_width_m
-                chosen_Bx: float | None = None
-                chosen_By: float | None = None
-                chosen_edge_m: float = pref_edge_ratio * D
-                for er in edge_ratios:
-                    edge_m = er * D
-                    cand_Bx = max(ceil_cap_width(raw_span_x + 2.0 * edge_m, width_ceil_step), min_mast_cap_w)
-                    cand_By = max(ceil_cap_width(raw_span_y + 2.0 * edge_m, width_ceil_step), min_mast_cap_w)
-                    if (
-                        cand_Bx <= constraints.max_cap_width_m + 1e-9
-                        and cand_By <= constraints.max_cap_width_m + 1e-9
-                    ):
-                        chosen_Bx = cand_Bx
-                        chosen_By = cand_By
-                        chosen_edge_m = edge_m
-                        break
+                # Deduplicate identical (Bx, By) cap sizes produced by 0.2m ceiling step
+                seen_cap_sizes: set[tuple[float, float, float]] = set()
 
-                if chosen_Bx is None or chosen_By is None:
-                    for _ in thicknesses:
+                for S in spacings:
+                    _, raw_span_x, raw_span_y = generate_pattern_coordinates(pattern_name, S)
+
+                    chosen_Bx: float | None = None
+                    chosen_By: float | None = None
+                    chosen_edge_m: float = pref_edge_ratio * D
+                    for er in edge_ratios:
+                        edge_m = er * D
+                        cand_Bx = max(ceil_cap_width(raw_span_x + 2.0 * edge_m, width_ceil_step), min_mast_cap_x)
+                        cand_By = max(ceil_cap_width(raw_span_y + 2.0 * edge_m, width_ceil_step), min_mast_cap_y)
+                        if (
+                            cand_Bx <= constraints.max_cap_width_m + 1e-9
+                            and cand_By <= constraints.max_cap_width_m + 1e-9
+                        ):
+                            chosen_Bx = cand_Bx
+                            chosen_By = cand_By
+                            chosen_edge_m = edge_m
+                            break
+
+                    if chosen_Bx is None or chosen_By is None:
+                        for _ in thicknesses:
+                            total_explored += 1
+                            geom_filtered += 1
+                            rejection_counts["cap_width_exceeded"] += 1
+                            group_rejections[group_key]["cap_width_exceeded"] += 1
+                        continue
+
+                    size_key = (chosen_Bx, chosen_By, round(chosen_edge_m, 4))
+                    if size_key in seen_cap_sizes:
+                        continue
+                    seen_cap_sizes.add(size_key)
+
+                    half_x = round(0.5 * chosen_Bx - chosen_edge_m, 4)
+                    half_y = round(0.5 * chosen_By - chosen_edge_m, 4)
+                    coords = generate_pattern_coordinates_from_half_spans(pattern_name, half_x, half_y)
+
+                    if _min_pairwise_distance(coords) < s_min_pair - 1e-6:
+                        for _ in thicknesses:
+                            total_explored += 1
+                            geom_filtered += 1
+                            rejection_counts["cap_width_exceeded"] += 1
+                            group_rejections[group_key]["cap_width_exceeded"] += 1
+                        continue
+
+                    eff_sp_min = round(_min_pairwise_distance(coords), 4)
+
+                    for H_cap in thicknesses:
                         total_explored += 1
-                        geom_filtered += 1
-                        rejection_counts["cap_width_exceeded"] += 1
-                        group_rejections[group_key]["cap_width_exceeded"] += 1
-                    continue
+                        geometry = DesignGeometry(
+                            pattern_name=pattern_name,
+                            n_piles=n_piles,
+                            spacing_x_m=eff_sp_min,
+                            spacing_y_m=eff_sp_min,
+                            cap_width_x_m=chosen_Bx,
+                            cap_width_y_m=chosen_By,
+                            cap_thickness_m=H_cap,
+                            pile_length_m=lateral_lp_m,
+                            coordinates=coords,
+                            pile_head_condition=head_cond,
+                        )
 
-                # Place every outer pile at exact 2.5D (chosen_edge_m) inset from the 0.1m-rounded cap edges
-                half_x = round(0.5 * chosen_Bx - chosen_edge_m, 4)
-                half_y = round(0.5 * chosen_By - chosen_edge_m, 4)
-                coords = generate_pattern_coordinates_from_half_spans(pattern_name, half_x, half_y)
+                        struct_evaluated += 1
+                        ev = evaluate_single_design(
+                            design_input=design_input,
+                            pile=pile,
+                            geometry=geometry,
+                            constants=consts,
+                            unit_fem_cache=unit_fem_cache,
+                            store_angle_states=False,
+                        )
 
-                if _min_pairwise_distance(coords) < s_min_pair - 1e-6:
-                    for _ in thicknesses:
-                        total_explored += 1
-                        geom_filtered += 1
-                        rejection_counts["cap_width_exceeded"] += 1
-                        group_rejections[group_key]["cap_width_exceeded"] += 1
-                    continue
+                        if ev.is_all_ok:
+                            passed_designs.append(ev)
+                        else:
+                            for f_code in ev.failed_codes:
+                                rejection_counts[f_code] += 1
+                                group_rejections[group_key][f_code] += 1
 
-                eff_sp_min = round(_min_pairwise_distance(coords), 4)
+    # Stage 1: 5본 → 9본 우선 탐색
+    _explore_counts(stage1_counts)
+    stage_note = "1차 우선 탐색 (5본·9본 위주 · 폭 0.2m 단위 · 두께 1.0/1.2/1.5/1.8/2.0m)"
 
-                for H_cap in thicknesses:
-                    total_explored += 1
-                    geometry = DesignGeometry(
-                        pattern_name=pattern_name,
-                        n_piles=n_piles,
-                        spacing_x_m=eff_sp_min,
-                        spacing_y_m=eff_sp_min,
-                        cap_width_x_m=chosen_Bx,
-                        cap_width_y_m=chosen_By,
-                        cap_thickness_m=H_cap,
-                        pile_length_m=lateral_lp_m,
-                        coordinates=coords,
-                        pile_head_condition=head_cond,
-                    )
+    passed_5 = [d for d in passed_designs if d.geometry.n_piles == 5]
+    distinct_stage1_groups = {(d.pile.name, d.geometry.pattern_name) for d in passed_designs}
 
-                    struct_evaluated += 1
-                    ev = evaluate_single_design(
-                        design_input=design_input,
-                        pile=pile,
-                        geometry=geometry,
-                        constants=consts,
-                        unit_fem_cache=unit_fem_cache,
-                        store_angle_states=False,
-                    )
+    # Stage 2: 5본 불가(과소) 또는 1차 그룹 수 < 3개 시 7본 보완 탐색
+    if stage2_counts and (len(passed_5) == 0 or len(distinct_stage1_groups) < 3):
+        _explore_counts(stage2_counts)
+        if len(passed_5) == 0:
+            stage_note = "2차 보완 탐색 (5본 과소/불가 → 7본·9본 비교 · 폭 0.2m 단위 · 표준두께 5종)"
+        else:
+            stage_note = "2차 보완 탐색 (5본·9본 + 7본 비교 · 폭 0.2m 단위 · 표준두께 5종)"
 
-                    if ev.is_all_ok:
-                        passed_designs.append(ev)
-                    else:
-                        for f_code in ev.failed_codes:
-                            rejection_counts[f_code] += 1
-                            group_rejections[group_key][f_code] += 1
+    # Stage 3: 5·7·9본 모두 통과안이 없을 때만 11·13본 확장 탐색
+    if stage3_counts and len(passed_designs) == 0:
+        _explore_counts(stage3_counts)
+        stage_note = "3차 확장 탐색 (5·7·9본 불가 → 11본·13본 확장 · 폭 0.2m 단위 · 표준두께 5종)"
 
-    passed_designs.sort(key=_structural_sort_key)
+    has_5_pass = any(d.geometry.n_piles == 5 for d in passed_designs)
+    passed_designs.sort(key=lambda d: _structural_sort_key(d, has_5pile_pass=has_5_pass))
 
     best_by_group: list[SingleDesignEvaluation] = []
     seen_groups: set[tuple[str, str]] = set()
@@ -448,7 +512,7 @@ def run_auto_optimization(
     if len(top_candidates) < 3 and leftover_designs:
         needed = 3 - len(top_candidates)
         top_candidates.extend(leftover_designs[:needed])
-        top_candidates.sort(key=_structural_sort_key)
+        top_candidates.sort(key=lambda d: _structural_sort_key(d, has_5pile_pass=has_5_pass))
 
     top_designs = [
         evaluate_single_design(
@@ -487,4 +551,5 @@ def run_auto_optimization(
         pile_pattern_rejection_reasons=pile_pattern_rejection_reasons,
         bottleneck_summary=summary_text,
         relaxation_recommendations=recs,
+        search_stage_note=stage_note,
     )

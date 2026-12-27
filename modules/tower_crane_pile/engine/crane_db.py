@@ -1,4 +1,13 @@
-"""타워크레인 기종별 제원 DB 로드·저장·수정·삭제 (원자적 파일 락 기반 동시성 안전)."""
+"""타워크레인 고유 기종별 제원 DB 로드·저장·수정·삭제 (원자적 파일 락 기반 동시성 안전).
+
+관리 항목:
+- 고유 기종명 (model_name)
+- 형식 (crane_type: "L" 러핑 / "T" T형)
+- 정격 용량 (capacity_ton)
+- JIB 길이 (jib_length_m)
+- 마스트 베이스 가로×세로 치수 (mast_width_x_m, mast_width_y_m)
+- 가동시·비가동시 다중 하중표 (in_service_cases, out_of_service_cases)
+"""
 
 from __future__ import annotations
 
@@ -16,6 +25,24 @@ BUILTIN_CRANE_DB_PATH = _BASE_DIR / "data" / "tower_crane_db.json"
 USER_CRANE_PREFS_PATH = _BASE_DIR.parent.parent / "data" / "user_tower_crane_prefs.json"
 _LOCK_PATH = USER_CRANE_PREFS_PATH.with_suffix(".json.lock")
 _THREAD_LOCK = threading.RLock()
+
+CRANE_TYPE_LABELS: Dict[str, str] = {
+    "L": "L (러핑)",
+    "T": "T (T형)",
+}
+
+
+def normalize_crane_type(raw_type: Any) -> str:
+    """Normalize any crane type label to compact 'L' (Luffing) or 'T' (Hammerhead/T-type)."""
+    s = str(raw_type or "").strip().upper()
+    if s in ("T", "T형") or s.startswith("T ") or "HAMMER" in s or "T형" in s:
+        return "T"
+    return "L"
+
+
+def format_crane_type_label(code: str) -> str:
+    c = normalize_crane_type(code)
+    return CRANE_TYPE_LABELS.get(c, c)
 
 
 class _InterProcessFileLock:
@@ -89,36 +116,51 @@ def _sanitize_case(raw: Dict[str, Any], default_label: str = "") -> Dict[str, An
 def _sanitize_crane_record(raw: Dict[str, Any], source_default: str = "기본DB") -> Dict[str, Any]:
     model_name = " ".join(str(raw.get("model_name", "")).split()).strip()
     if not model_name:
-        raise ValueError("타워크레인 기종명(model_name)은 필수입니다.")
+        raise ValueError("타워크레인 고유 기종명(model_name)은 필수입니다.")
+
     in_cases_raw = raw.get("in_service_cases")
     if isinstance(in_cases_raw, list) and len(in_cases_raw) > 0:
-        in_cases = [_sanitize_case(c, f"케이스 {i + 1}") for i, c in enumerate(in_cases_raw)]
+        in_cases = [_sanitize_case(c, f"가동 {i + 1}") for i, c in enumerate(in_cases_raw)]
     else:
         in_cases = [_sanitize_case(raw.get("in_service") or {}, "대표 가동")]
 
-    out_case = _sanitize_case(raw.get("out_of_service") or {}, "비가동")
+    out_cases_raw = raw.get("out_of_service_cases")
+    if isinstance(out_cases_raw, list) and len(out_cases_raw) > 0:
+        out_cases = [_sanitize_case(c, f"비가동 {i + 1}") for i, c in enumerate(out_cases_raw)]
+    else:
+        out_cases = [_sanitize_case(raw.get("out_of_service") or {}, "태풍/비가동")]
+
+    gov_out = max(out_cases, key=lambda c: abs(c["M_overturning_kNm"]))
+
     cap_ton = max(float(raw.get("capacity_ton", 12.0)), 0.5)
     jib_m = max(float(raw.get("jib_length_m", 50.0)), 10.0)
-    mast_h = max(float(raw.get("mast_height_m", 45.0)), 5.0)
-    mast_w = max(float(raw.get("mast_base_width_m", 2.0)), 0.5)
+
+    # 마스트 베이스 가로×세로 치수 (기존 단일 mast_base_width_m 하위호환 지원)
+    fallback_w = max(float(raw.get("mast_base_width_m", 2.0)), 0.5)
+    mw_x = max(float(raw.get("mast_width_x_m", fallback_w)), 0.5)
+    mw_y = max(float(raw.get("mast_width_y_m", mw_x)), 0.5)
+    mw_rep = max(mw_x, mw_y)
 
     raw_id = str(raw.get("id") or "").strip()
     if not raw_id:
         slug = re.sub(r"[^0-9A-Za-z가-힣_-]+", "_", model_name).strip("_")[:48] or "crane"
         raw_id = f"custom_{slug}"
 
+    ctype = normalize_crane_type(raw.get("crane_type", "L"))
+
     return {
         "id": raw_id,
         "model_name": model_name,
-        "manufacturer": str(raw.get("manufacturer") or "사용자 등록").strip(),
-        "crane_type": str(raw.get("crane_type") or "러핑 (Luffing)").strip(),
+        "crane_type": ctype,
         "capacity_ton": round(cap_ton, 2),
         "jib_length_m": round(jib_m, 2),
-        "mast_height_m": round(mast_h, 2),
-        "mast_base_width_m": round(mast_w, 3),
+        "mast_width_x_m": round(mw_x, 3),
+        "mast_width_y_m": round(mw_y, 3),
+        "mast_base_width_m": round(mw_rep, 3),
         "is_factored": bool(raw.get("is_factored", False)),
         "in_service_cases": in_cases,
-        "out_of_service": out_case,
+        "out_of_service_cases": out_cases,
+        "out_of_service": gov_out,
         "note": str(raw.get("note") or "").strip(),
         "source": str(raw.get("source") or source_default),
     }
@@ -141,7 +183,8 @@ def _read_user_prefs_unlocked(prefs_path: Path = USER_CRANE_PREFS_PATH) -> Dict[
 
 
 def load_user_crane_prefs(prefs_path: Path = USER_CRANE_PREFS_PATH) -> Dict[str, Any]:
-    with _InterProcessFileLock(_LOCK_PATH):
+    lock_p = prefs_path.with_suffix(".json.lock")
+    with _InterProcessFileLock(lock_p):
         return _read_user_prefs_unlocked(prefs_path)
 
 
@@ -149,7 +192,8 @@ def mutate_user_crane_prefs(
     mutator: Callable[[Dict[str, Any]], None],
     prefs_path: Path = USER_CRANE_PREFS_PATH,
 ) -> Dict[str, Any]:
-    with _InterProcessFileLock(_LOCK_PATH):
+    lock_p = prefs_path.with_suffix(".json.lock")
+    with _InterProcessFileLock(lock_p):
         prefs = _read_user_prefs_unlocked(prefs_path)
         mutator(prefs)
         _atomic_write_json(prefs_path, prefs)

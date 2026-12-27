@@ -17,7 +17,7 @@ from core.auth import (
     unlock_admin_mode,
     verify_admin_security_code,
 )
-from core.theme import render_html_preview, render_input_panel_header
+from core.theme import render_html_preview, render_input_panel_header, render_section_header
 from modules.beam_joint.diagram import (
     render_beam_svg,
     render_dxf_cell_svg,
@@ -195,100 +195,14 @@ def render() -> None:
         st.session_state[k] = st.session_state[f"hj_{k}"]
         _save_bj_backup()
 
-    col_left_panel, col_main = st.columns([0.175, 0.825], gap="medium")
-    with col_left_panel:
-        with st.container(border=True):
-            render_input_panel_header("도면 · 재료조건", "보 이어치기")
-            st.markdown(
-                '<div class="dw-sidebar-sec-title">보 일람표(DXF) 도면 로드</div>',
-                unsafe_allow_html=True,
-            )
-            uploaded_file = st.file_uploader("캐드(DXF) 도면 파일 업로드", type=["dxf"], label_visibility="collapsed")
+    with st.sidebar:
+        render_mini_helper(
+            "beam_joint",
+            title="보 이어치기 도우미",
+            current_ng_statuses=st.session_state.get("bj_ng_statuses", []),
+        )
 
-            if uploaded_file is not None:
-                if st.session_state.dxf_filename != uploaded_file.name or st.session_state.get("schema_ver") != 14:
-                    with st.spinner(f"🛠️ '{uploaded_file.name}' 도면 층별 보 일람표 정밀 분석 중..."):
-                        try:
-                            beams, ent_cnt = cached_parse_dxf(uploaded_file.getvalue(), uploaded_file.name, schema_ver=14)
-                            st.session_state.extracted_beams = beams
-                            st.session_state.dxf_filename = uploaded_file.name
-                            st.session_state.entity_count = ent_cnt
-                            st.session_state.schema_ver = 14
-                            st.session_state.last_synced_beam_sec = None
-                            st.toast(f"✅ '{uploaded_file.name}' 분석 완료! ({len(beams)}개 층별 보 추출)", icon="🏗️")
-                        except Exception as e:
-                            st.error(f"DXF 분석 오류: {e}")
-
-            if st.session_state.extracted_beams:
-                floors_found = list(dict.fromkeys(split_floor_and_beam(k)[0] for k in st.session_state.extracted_beams.keys()))
-                floors_str = escape(", ".join(floors_found))
-                dxf_fn_disp = escape(str(st.session_state.dxf_filename or ""))
-                st.markdown(
-                    f'<div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:9px; '
-                    f'padding:0.55rem 0.7rem; margin:0.25rem 0 0.45rem 0; color:#065f46; line-height:1.45;">'
-                    f'<div style="font-size:0.77rem; font-weight:800; color:#047857; margin-bottom:2px;">✅ 현재 로드된 도면</div>'
-                    f'<div title="{dxf_fn_disp}" style="font-size:0.68rem; color:#065f46; background:rgba(255,255,255,0.75); '
-                    f'border-radius:4px; padding:2px 6px; margin-bottom:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">'
-                    f"{dxf_fn_disp}</div>"
-                    f'<div style="font-size:0.71rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">'
-                    f"• 층별 보 부재: <b>총 {len(st.session_state.extracted_beams)}개</b></div>"
-                    f'<div title="{floors_str}" style="font-size:0.71rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">'
-                    f"• 감지 층 구분: <b>{floors_str}</b></div>"
-                    f'<div style="font-size:0.71rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">'
-                    f"• 분석 객체 수: <b>{st.session_state.entity_count:,}개</b></div>"
-                    f"</div>",
-                    unsafe_allow_html=True,
-                )
-                if uploaded_file is None:
-                    if st.button("↩️ 도면 해제 (직접 입력 전환)", width="stretch", key="bj_clear_dxf_btn"):
-                        st.session_state.extracted_beams = {}
-                        st.session_state.dxf_filename = None
-                        st.session_state.entity_count = 0
-                        st.session_state.last_synced_beam_sec = None
-                        st.session_state.selected_beam_label = "직접 입력"
-                        st.session_state.top_layers = [int(st.session_state.get("top_bars", 6))]
-                        st.session_state.bot_layers = [int(st.session_state.get("bot_bars", 5))]
-                        st.rerun()
-
-            st.markdown('<div class="dw-sidebar-sec-title">재료 강도 및 기준 설정</div>', unsafe_allow_html=True)
-            fck = st.selectbox(
-                "콘크리트 설계기준압축강도 fck (MPa)",
-                [21, 24, 27, 30, 35, 40, 50, 60, 70, 80],
-                key="bj_fck",
-                on_change=_save_bj_backup,
-            )
-            fy = st.selectbox(
-                "주철근 항복강도 fy (MPa)",
-                [400, 500, 600],
-                key="bj_fy",
-                on_change=_save_bj_backup,
-            )
-            stirrup_fy = st.selectbox(
-                "전단철근(스터럽) 항복강도 fyt (MPa)",
-                [400, 500, 600],
-                key="bj_fyt",
-                on_change=_save_bj_backup,
-            )
-            cover = st.number_input(
-                "순피복두께 cc (mm)",
-                min_value=20.0,
-                max_value=120.0,
-                step=5.0,
-                key="bj_cover",
-                on_change=_save_bj_backup,
-            )
-            surface_cond = st.selectbox(
-                "이어치기면 표면 상태 (마찰계수 μ)",
-                list(ROUGHNESS_FACTOR.keys()),
-                key="bj_surface_cond",
-                on_change=_save_bj_backup,
-            )
-            mu = ROUGHNESS_FACTOR[surface_cond]
-
-        with st.sidebar:
-            render_mini_helper("beam_joint", title="보 이어치기 도우미")
-
-    with col_main:
+    with st.container():
         dxf_status_str = (
             f"현재 도면: {escape(str(st.session_state.dxf_filename))}"
             if st.session_state.dxf_filename
@@ -312,6 +226,109 @@ def render() -> None:
             f"</div>",
             unsafe_allow_html=True,
         )
+
+        # STEP 0: 공통 재료·표면 조건 및 보 일람표(DXF) 업로드 (장비하중 모듈과 동일한 위→아래 전폭 흐름)
+        render_section_header(
+            "공통 재료 강도 · 표면 상태 및 보 일람표(DXF) 도면 로드",
+            right_badge="위→아래 순차 입력 · DXF 업로드 또는 직접 입력",
+            step_label="STEP 0",
+        )
+        with st.container(border=True, key="dw_step_box_bj_0"):
+            m1, m2, m3, m4, m5 = st.columns([0.9, 0.9, 0.9, 0.9, 1.8], gap="small")
+            with m1:
+                fck = st.selectbox(
+                    "콘크리트 fck (MPa)",
+                    [21, 24, 27, 30, 35, 40, 50, 60, 70, 80],
+                    key="bj_fck",
+                    on_change=_save_bj_backup,
+                )
+            with m2:
+                fy = st.selectbox(
+                    "주철근 fy (MPa)",
+                    [400, 500, 600],
+                    key="bj_fy",
+                    on_change=_save_bj_backup,
+                )
+            with m3:
+                stirrup_fy = st.selectbox(
+                    "스터럽 fyt (MPa)",
+                    [400, 500, 600],
+                    key="bj_fyt",
+                    on_change=_save_bj_backup,
+                )
+            with m4:
+                cover = st.number_input(
+                    "순피복 cc (mm)",
+                    min_value=20.0,
+                    max_value=120.0,
+                    step=5.0,
+                    key="bj_cover",
+                    on_change=_save_bj_backup,
+                )
+            with m5:
+                surface_cond = st.selectbox(
+                    "이어치기면 표면 상태 (마찰계수 μ)",
+                    list(ROUGHNESS_FACTOR.keys()),
+                    key="bj_surface_cond",
+                    on_change=_save_bj_backup,
+                )
+            mu = ROUGHNESS_FACTOR[surface_cond]
+
+            d_up_col, d_info_col = st.columns([1.8, 2.2], gap="medium")
+            with d_up_col:
+                uploaded_file = st.file_uploader(
+                    "보 일람표 CAD(DXF) 도면 파일 업로드 (선택 — 미업로드 시 아래에서 직접 입력)",
+                    type=["dxf"],
+                )
+                if uploaded_file is not None:
+                    if st.session_state.dxf_filename != uploaded_file.name or st.session_state.get("schema_ver") != 14:
+                        with st.spinner(f"🛠️ '{uploaded_file.name}' 도면 층별 보 일람표 정밀 분석 중..."):
+                            try:
+                                beams, ent_cnt = cached_parse_dxf(uploaded_file.getvalue(), uploaded_file.name, schema_ver=14)
+                                st.session_state.extracted_beams = beams
+                                st.session_state.dxf_filename = uploaded_file.name
+                                st.session_state.entity_count = ent_cnt
+                                st.session_state.schema_ver = 14
+                                st.session_state.last_synced_beam_sec = None
+                                st.toast(f"✅ '{uploaded_file.name}' 분석 완료! ({len(beams)}개 층별 보 추출)", icon="🏗️")
+                            except Exception as e:
+                                st.error(f"DXF 분석 오류: {e}")
+
+            with d_info_col:
+                if st.session_state.extracted_beams:
+                    floors_found = list(dict.fromkeys(split_floor_and_beam(k)[0] for k in st.session_state.extracted_beams.keys()))
+                    floors_str = escape(", ".join(floors_found))
+                    dxf_fn_disp = escape(str(st.session_state.dxf_filename or ""))
+                    st.markdown(
+                        f'<div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:9px; '
+                        f'padding:0.55rem 0.75rem; margin-top:0.2rem; color:#065f46; line-height:1.45;">'
+                        f'<div style="font-size:0.78rem; font-weight:800; color:#047857;">✅ 로드된 도면: {dxf_fn_disp}</div>'
+                        f'<div style="font-size:0.74rem; margin-top:2px;">'
+                        f'층별 보 부재 <b>{len(st.session_state.extracted_beams)}개</b> · '
+                        f'감지 층 <b>{floors_str}</b> · '
+                        f'분석 객체 <b>{st.session_state.entity_count:,}개</b>'
+                        f"</div></div>",
+                        unsafe_allow_html=True,
+                    )
+                    if uploaded_file is None:
+                        if st.button("↩️ 도면 해제 (직접 입력 전환)", key="bj_clear_dxf_btn"):
+                            st.session_state.extracted_beams = {}
+                            st.session_state.dxf_filename = None
+                            st.session_state.entity_count = 0
+                            st.session_state.last_synced_beam_sec = None
+                            st.session_state.selected_beam_label = "직접 입력"
+                            st.session_state.top_layers = [int(st.session_state.get("top_bars", 6))]
+                            st.session_state.bot_layers = [int(st.session_state.get("bot_bars", 5))]
+                            st.rerun()
+                else:
+                    st.markdown(
+                        '<div style="background:#f8fafc; border:1px dashed #cbd5e1; border-radius:9px; '
+                        'padding:0.65rem 0.85rem; margin-top:0.2rem; color:#475569; font-size:0.78rem; line-height:1.45;">'
+                        "💡 <b>직접 입력 모드</b>로 동작 중입니다. 도면(DXF)이 있다면 좌측에서 업로드하여 부재를 자동 추출하거나, "
+                        "바로 아래 탭에서 보 단면·배근을 직접 입력해 검토하실 수 있습니다."
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
 
         # DXF 보/단면 선택 영역
         if st.session_state.extracted_beams:

@@ -36,12 +36,12 @@ def default_input() -> AutoDesignInput:
         return AutoDesignInput.model_validate(json.load(fp))
 
 
-def test_cap_width_0_1m_ceiling_rule() -> None:
-    """Requirement #10: Bx, By must be ceiled to 0.1m increments (e.g. 5.774m -> 5.80m)."""
+def test_cap_width_0_2m_ceiling_rule() -> None:
+    """Bx, By must be ceiled to 0.2m increments in auto-optimization (and 0.1m helper still supported)."""
+    assert ceil_cap_width(5.774, 0.2) == pytest.approx(5.80)
+    assert ceil_cap_width(5.810, 0.2) == pytest.approx(6.00)
+    assert ceil_cap_width(5.200, 0.2) == pytest.approx(5.20)
     assert ceil_cap_width(5.774, 0.1) == pytest.approx(5.80)
-    assert ceil_cap_width(5.050, 0.1) == pytest.approx(5.10)
-    assert ceil_cap_width(7.500, 0.1) == pytest.approx(7.50)
-    assert ceil_cap_width(7.001, 0.1) == pytest.approx(7.10)
 
 
 def test_unit_system_conversion_and_midas_payload() -> None:
@@ -75,15 +75,19 @@ def test_auto_optimization_phc_center_mandatory_2_5d_edge_and_structural_top3(
     assert default_input.design_constraints.min_pile_spacing_ratio_D == pytest.approx(2.5)
     assert default_input.design_constraints.min_edge_distance_ratio_D == pytest.approx(1.25)
 
-    # 2. Top 3 designs must all pass, have mandatory center pile (0,0), outer piles at exact 1.25D edge offset, and 0.1m cap widths
+    # 2. Top 3 designs must all pass, have mandatory center pile (0,0), outer piles at exact 1.25D edge offset,
+    #    0.2m cap widths, standard 5 thicknesses {1.0, 1.2, 1.5, 1.8, 2.0}, and 5본->9본 primary priority
     assert len(res.top_designs) == 3
+    std_thicknesses = {1.0, 1.2, 1.5, 1.8, 2.0}
     for idx, d in enumerate(res.top_designs):
         assert d.is_all_ok is True
         assert d.rank == idx + 1
-        bx_10 = d.geometry.cap_width_x_m * 10.0
-        by_10 = d.geometry.cap_width_y_m * 10.0
-        assert math.isclose(bx_10, round(bx_10), abs_tol=1e-6)
-        assert math.isclose(by_10, round(by_10), abs_tol=1e-6)
+        bx_5 = d.geometry.cap_width_x_m * 5.0
+        by_5 = d.geometry.cap_width_y_m * 5.0
+        assert math.isclose(bx_5, round(bx_5), abs_tol=1e-6), f"0.2m 단위가 아님: {d.geometry.cap_width_x_m}"
+        assert math.isclose(by_5, round(by_5), abs_tol=1e-6), f"0.2m 단위가 아님: {d.geometry.cap_width_y_m}"
+        assert round(d.geometry.cap_thickness_m, 2) in std_thicknesses
+        assert d.geometry.n_piles in (5, 9)  # 1차 우선 탐색 (5본·9본 위주)
         assert not hasattr(d, "total_cost_krw")
 
         center_piles = [c for c in d.geometry.coordinates if c.is_center_pile]
@@ -99,15 +103,16 @@ def test_auto_optimization_phc_center_mandatory_2_5d_edge_and_structural_top3(
             ey = 0.5 * d.geometry.cap_width_y_m - abs(c.y_m)
             assert min(ex, ey) == pytest.approx(expected_edge, abs=1e-3)
 
+    tier_map = {5: 0, 9: 1, 7: 2, 11: 3, 13: 4}
     keys = [
-        (d.geometry.n_piles, round(d.concrete_volume_m3, 4), d.pile.diameter_m, d.max_dc_ratio)
+        (tier_map[d.geometry.n_piles], round(d.concrete_volume_m3, 4), d.pile.diameter_m, d.max_dc_ratio)
         for d in res.top_designs
     ]
-    assert keys[0] <= keys[1] <= keys[2], f"Top 3가 구조·기하 최적 순위(본수→체적→D/C)가 아닙니다: {keys}"
+    assert keys[0] <= keys[1] <= keys[2], f"Top 3가 5본→9본 우선 구조·기하 최적 순위가 아닙니다: {keys}"
 
 
 def test_low_capacity_phc_d500_5pile_rejected_for_uplift(default_input: AutoDesignInput) -> None:
-    """When PHC D500 has lower capacity (Ra=1300 kN -> uplift=130 kN), 5-pile layout must be filtered out."""
+    """When PHC D500 has lower capacity (Ra=1300 kN -> uplift=130 kN), 5-pile fails -> Stage 2 explores 7-pile fallback."""
     low_d500 = default_input.candidate_piles[0].model_copy(
         update={"allowable_compression_kN": 1300.0, "allowable_uplift_kN": 130.0}
     )
@@ -117,6 +122,9 @@ def test_low_capacity_phc_d500_5pile_rejected_for_uplift(default_input: AutoDesi
     assert len(passed_5) == 0
     reasons = res.pile_pattern_rejection_reasons.get("PHC D500 (A종) | 5본 (중심1 + 외곽4)", [])
     assert "pile_uplift" in reasons
+    # Stage 2 fallback must trigger and evaluate 7-pile layouts
+    assert "7본" in res.search_stage_note
+    assert any(d.geometry.n_piles == 7 for d in res.all_passed_designs)
 
 
 def test_all_ng_bottleneck_diagnosis(default_input: AutoDesignInput) -> None:
