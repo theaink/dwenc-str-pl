@@ -65,6 +65,10 @@ from modules.tower_crane_pile.reports.opinion_report import (
     build_tower_crane_opinion_report,
     default_tc_opinion_notes_text,
 )
+from modules.tower_crane_pile.visuals.interactive_view import (
+    build_cad_plan_svg,
+    build_interactive_3d_slew_html,
+)
 from modules.tower_crane_pile.visuals.plotter import (
     plot_lateral_fem_profiles,
     plot_plan_layout,
@@ -486,18 +490,28 @@ def _render_design_detail(
         st.warning(f"⚠️ {w_msg}")
 
     render_section_header(
-        "기초판·말뚝 평면 배치도 및 360° 선회 말뚝 반력 분포",
-        right_badge=f"중심 1본 필수 · 외곽 연단 {design_input.design_constraints.min_edge_distance_ratio_D:.2f}D 기준",
+        "CAD 평면 배치도 (mm 치수) 및 인터랙티브 3D 타워 선회 · 360° 포락도",
+        right_badge=f"중심 1본 필수 · 외곽 연단 {design_input.design_constraints.min_edge_distance_ratio_D:.2f}D · 선회각 실시간 연동",
     )
-    col_p1, col_p2 = st.columns(2, gap="medium")
+    col_p1, col_p2 = st.columns([1.0, 1.52], gap="medium")
     with col_p1:
-        fig_plan = plot_plan_layout(design, design_input, consts, unit_sys)
-        st.pyplot(fig_plan, width="stretch")
-        plt.close(fig_plan)
+        cad_svg = build_cad_plan_svg(
+            design,
+            design_input,
+            consts,
+            unit_sys,
+            uid=f"tc_plan_{key_prefix}",
+        )
+        st.markdown(cad_svg, unsafe_allow_html=True)
     with col_p2:
-        fig_polar = plot_polar_reactions(design, unit_sys)
-        st.pyplot(fig_polar, width="stretch")
-        plt.close(fig_polar)
+        slew_3d_html = build_interactive_3d_slew_html(
+            design,
+            design_input,
+            consts,
+            unit_sys,
+            widget_id=f"tc3d_{key_prefix}",
+        )
+        render_html_preview(slew_3d_html, height=492)
 
     _render_excel_download_gate(
         design=design,

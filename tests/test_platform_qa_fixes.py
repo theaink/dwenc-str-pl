@@ -55,6 +55,10 @@ from modules.tower_crane_pile.models.schemas import (
 )
 from modules.tower_crane_pile.reports.excel_exporter import _safe_excel_val
 from modules.tower_crane_pile.reports.opinion_report import build_tower_crane_opinion_report
+from modules.tower_crane_pile.visuals.interactive_view import (
+    build_cad_plan_svg,
+    build_interactive_3d_slew_html,
+)
 from modules.tower_crane_pile.visuals.plotter import plot_plan_layout
 
 
@@ -459,9 +463,17 @@ def test_tower_crane_midas_mm_factored_table_parser_and_safety_guards() -> None:
     assert _safe_excel_val("+1+1") == "'+1+1"
     assert _safe_excel_val(-12.5) == -12.5
 
-    # UX-4: Plan plot uses dynamic unit label (MM)
+    # UX-4: Plan plot uses dynamic unit label (MM) + CAD mm SVG & Interactive 3D Slew Viewer (offline)
     fig_mm = plot_plan_layout(best, inp, consts, UnitSystem(force="KN", dist="MM"))
     assert "mm" in fig_mm.axes[0].get_xlabel().lower()
+    import xml.etree.ElementTree as ET
+    cad_svg = build_cad_plan_svg(best, inp, consts, UnitSystem(force="KN", dist="M"))
+    ET.fromstring(cad_svg)  # Must be 100% valid XML SVG
+    assert "UNIT : mm" in cad_svg
+    assert f"Bx = {int(round(best.geometry.cap_width_x_m * 1000)):,}" in cad_svg
+    slew_html = build_interactive_3d_slew_html(best, inp, consts, UnitSystem(force="KN", dist="M"))
+    assert "cdn." not in slew_html and "https://" not in slew_html
+    assert "3D 타워크레인 선회" in slew_html and '"frames":' in slew_html
 
     # UX-2: Module-specific NG diagnosis
     tc_diag = _build_ng_diagnosis("tower_crane_pile", ["말뚝 허용 인발지지력"])

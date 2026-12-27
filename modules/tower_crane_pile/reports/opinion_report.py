@@ -21,7 +21,8 @@ import matplotlib.pyplot as plt
 from modules.tower_crane_pile.engine.constants import DesignConstants, load_design_constants
 from modules.tower_crane_pile.engine.units import UnitSystem
 from modules.tower_crane_pile.models.schemas import AutoDesignInput, SingleDesignEvaluation
-from modules.tower_crane_pile.visuals.plotter import plot_plan_layout, plot_polar_reactions
+from modules.tower_crane_pile.visuals.interactive_view import build_cad_plan_svg
+from modules.tower_crane_pile.visuals.plotter import plot_polar_reactions
 
 
 def _fig_to_base64_png(fig: plt.Figure) -> str:
@@ -329,8 +330,7 @@ def build_tower_crane_opinion_report(
     # 4. 별첨 페이지 구성 (별첨 1: 도식/좌표표 + 별첨 2: KDS 검토 근거표)
     appendix_html = ""
     if include_appendix_plots:
-        fig_plan = plot_plan_layout(evaluation, design_input, consts, us)
-        b64_plan = _fig_to_base64_png(fig_plan)
+        cad_plan_svg = build_cad_plan_svg(evaluation, design_input, consts, us, uid="tc_rep_plan")
         fig_polar = plot_polar_reactions(evaluation, us)
         b64_polar = _fig_to_base64_png(fig_polar)
 
@@ -353,12 +353,12 @@ def build_tower_crane_opinion_report(
       <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
       <div style="font-size:9.8px; color:#64748b; font-weight:700; margin-top:2px;">{escape(site_name)}</div>
     </div>
-    <div style="font-size:13.5px; font-weight:900; color:#14233c;">[별첨 1] 말뚝 평면 배치도 · 360° 반력 분포 및 좌표표</div>
+    <div style="font-size:13.5px; font-weight:900; color:#14233c;">[별첨 1] 말뚝 평면 배치도 (mm 치수) · 360° 반력 분포 및 좌표표</div>
   </div>
   <div class="fig-grid">
     <div class="fig-box">
-      <img src="data:image/png;base64,{b64_plan}" alt="기초판 말뚝 평면 배치도">
-      <div class="fig-cap">그림 1. 기초판·말뚝 평면 배치도 ({escape(geom.pattern_name)})</div>
+      {cad_plan_svg}
+      <div class="fig-cap">그림 1. 기초판·말뚝 CAD 평면 배치도 ({escape(geom.pattern_name)}, 단위: mm)</div>
     </div>
     <div class="fig-box">
       <img src="data:image/png;base64,{b64_polar}" alt="360도 선회 말뚝 반력 분포">

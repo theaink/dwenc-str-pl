@@ -148,10 +148,12 @@ def plot_polar_reactions(
     comp_closed = np.array(comp + [comp[0]], dtype=float)
     uplift_closed = np.array(uplift + [uplift[0]], dtype=float)
 
-    fig, ax = plt.subplots(figsize=(6.4, 6.2), subplot_kw={"projection": "polar"}, dpi=120)
+    fig, ax = plt.subplots(figsize=(6.4, 6.4), subplot_kw={"projection": "polar"}, dpi=130)
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#F8FAFC")
 
-    ax.plot(theta_rad, comp_closed, color="#1D4ED8", linewidth=2.2, label=f"최대 압축력 N_max ({f_unit})")
-    ax.fill(theta_rad, comp_closed, color="#3B82F6", alpha=0.12)
+    ax.plot(theta_rad, comp_closed, color="#1D4ED8", linewidth=2.3, label=f"최대 압축력 N_max ({f_unit})")
+    ax.fill(theta_rad, comp_closed, color="#3B82F6", alpha=0.14)
 
     allow_c = us.kN_to_force(evaluation.pile.allowable_compression_kN)
     ax.plot(
@@ -160,11 +162,12 @@ def plot_polar_reactions(
         color="#1D4ED8",
         linestyle="--",
         linewidth=1.3,
-        label=f"허용 압축지지력 ({allow_c:,.1f} {f_unit})",
+        alpha=0.85,
+        label=f"허용 압축 ({allow_c:,.0f} {f_unit})",
     )
 
     ax.plot(theta_rad, uplift_closed, color="#DC2626", linewidth=2.2, label=f"최대 인발력 Uplift ({f_unit})")
-    ax.fill(theta_rad, uplift_closed, color="#EF4444", alpha=0.15)
+    ax.fill(theta_rad, uplift_closed, color="#EF4444", alpha=0.20)
 
     allow_u = us.kN_to_force(evaluation.pile.resolved_uplift_kN)
     ax.plot(
@@ -173,20 +176,39 @@ def plot_polar_reactions(
         color="#DC2626",
         linestyle="--",
         linewidth=1.3,
-        label=f"허용 인발지지력 10% ({allow_u:,.1f} {f_unit})",
+        alpha=0.85,
+        label=f"허용 인발 10% ({allow_u:,.0f} {f_unit})",
     )
+
+    # Governing peak markers
+    max_c_idx = int(np.argmax(comp))
+    ax.scatter([np.radians(angles_deg[max_c_idx])], [comp[max_c_idx]], color="#1D4ED8", s=45, zorder=6)
+    max_u_idx = int(np.argmax(uplift))
+    if uplift[max_u_idx] > 1e-6:
+        ax.scatter([np.radians(angles_deg[max_u_idx])], [uplift[max_u_idx]], color="#DC2626", s=45, zorder=6)
 
     ax.set_theta_zero_location("E")
     ax.set_theta_direction(1)
-    ax.set_thetagrids([0, 45, 90, 135, 180, 225, 270, 315])
+    ax.set_thetagrids([0, 45, 90, 135, 180, 225, 270, 315], fontsize=9)
+    ax.grid(color="#CBD5E1", linestyle=":", linewidth=0.9)
+    ax.spines["polar"].set_color("#94A3B8")
     ax.set_title(
-        f"360° 선회 각도별 말뚝 최대 압축·인발력 포락도 ({f_unit})",
+        f"360° 선회 각도별 최대 압축·인발력 포락도 ({f_unit})",
         fontsize=11,
         fontweight="bold",
-        pad=16,
+        color="#0F172A",
+        pad=14,
     )
-    ax.legend(loc="upper right", bbox_to_anchor=(1.25, 1.12), fontsize=8.2)
-    fig.tight_layout()
+    ax.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.07),
+        ncol=2,
+        fontsize=8.3,
+        frameon=True,
+        facecolor="#F8FAFC",
+        edgecolor="#CBD5E1",
+    )
+    fig.subplots_adjust(top=0.88, bottom=0.16, left=0.08, right=0.92)
     return fig
 
 
