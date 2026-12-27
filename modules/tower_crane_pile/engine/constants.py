@@ -121,7 +121,7 @@ class OptimizationRules(BaseModel):
     secondary_pile_counts: list[int] = Field(default_factory=lambda: [7])
     extended_pile_counts: list[int] = Field(default_factory=lambda: [11, 13])
     max_recommended_dc_ratio: float = 0.95
-    max_cap_width_to_thickness_ratio: float = 5.0
+    max_cap_width_to_thickness_ratio: float = 6.0
     preferred_edge_distance_ratio_D: float = 1.25
     mandatory_angles_deg: list[float]
 

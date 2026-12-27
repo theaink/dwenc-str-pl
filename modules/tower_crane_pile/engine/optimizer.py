@@ -242,7 +242,7 @@ def _generate_cap_thicknesses(
 
 _REASON_LABELS_KO: dict[str, str] = {
     "cap_width_exceeded": "기초판 최대 허용 폭(max_cap_width_m) 초과",
-    "cap_slenderness": "기초판 강체 형상비(폭/두께 > 5.0) 초과 — 두께 상향 필요",
+    "cap_slenderness": "기초판 강체 형상비(폭/두께 > 6.0) 초과 — 두께 상향 필요",
     "dc_margin_insufficient": "자동 추천 안전여유 부족 (최대 D/C ≥ 0.95, 최소 5% 여유 미달)",
     "cap_mast_clearance": "기초판 최소 폭 (마스트 외곽+여유) 미달",
     "pile_out_of_cap": "말뚝 기초판 경계 이탈",

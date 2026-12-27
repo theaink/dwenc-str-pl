@@ -145,7 +145,7 @@ optimization_rules:
   secondary_pile_counts: [7]                      # 5본 과소 / 9본 과다 시 보완 검토 본수 (7본)
   extended_pile_counts: [11, 13]                  # 5·7·9본 모두 불가 시 확장 검토 본수
   max_recommended_dc_ratio: 0.95                  # 자동 추천안 최소 5% 안전여유 기준 (D/C < 0.95)
-  max_cap_width_to_thickness_ratio: 5.0           # 강체 기초판 형상비 상한 (max(Bx,By)/H_cap <= 5.0, 평판형 방지)
+  max_cap_width_to_thickness_ratio: 6.0           # 강체 기초판 형상비 상한 (max(Bx,By)/H_cap <= 6.0, 평판형 방지)
   preferred_edge_distance_ratio_D: 1.25           # 외곽 말뚝 우선 연단거리 비 (1.25D = 중심간격 2.5D의 1/2)
   mandatory_angles_deg: [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]
 

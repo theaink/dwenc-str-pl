@@ -89,7 +89,7 @@ def test_auto_optimization_phc_center_mandatory_2_5d_edge_and_structural_top3(
         assert round(d.geometry.cap_thickness_m, 2) in std_thicknesses
         assert d.geometry.n_piles in (5, 9)  # 1차 우선 탐색 (5본·9본 위주)
         assert d.max_dc_ratio < 0.95  # 최소 5% 이상 안전여유 확보 (D/C < 0.95)
-        assert max(d.geometry.cap_width_x_m, d.geometry.cap_width_y_m) / d.geometry.cap_thickness_m <= 5.0 + 1e-6
+        assert max(d.geometry.cap_width_x_m, d.geometry.cap_width_y_m) / d.geometry.cap_thickness_m <= 6.0 + 1e-6
         assert not hasattr(d, "total_cost_krw")
 
         center_piles = [c for c in d.geometry.coordinates if c.is_center_pile]
