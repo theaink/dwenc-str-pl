@@ -1983,36 +1983,34 @@ def render() -> None:
 
                 render_section_header(
                     f"자동 최적화 탐색 결과 — {snap_input.project_info.name}",
-                    right_badge=opt_result.search_stage_note or "5본→9본 우선 · 기초판 폭 0.2m · 표준두께 5종",
+                    right_badge="",
                     step_label="STEP 2",
                 )
-                s1, s2, s3, s4 = st.columns(4, gap="small")
-                with s1:
-                    _render_kpi_card(
-                        "후보 PHC 규격",
-                        f"{len(snap_input.candidate_piles)} 종",
-                        " / ".join(p.name for p in snap_input.candidate_piles),
-                    )
-                with s2:
-                    _render_kpi_card(
-                        "총 탐색 조합",
-                        f"{opt_result.total_candidates_explored:,} 개",
-                        f"구조검토 {opt_result.structural_evaluated_count:,}개 수행",
-                    )
-                with s3:
-                    _render_kpi_card(
-                        "기초판 폭 제약 제외",
-                        f"{opt_result.geometry_filtered_count:,} 개",
-                        f"최대 허용 폭 {snap_input.design_constraints.max_cap_width_m:.1f}m 기준",
-                    )
-                with s4:
-                    ok_col = "#15803d" if opt_result.passed_count > 0 else "#dc2626"
-                    _render_kpi_card(
-                        "전 항목 통과(OK) 설계안",
-                        f'<span style="color:{ok_col};">{opt_result.passed_count:,} 개</span>',
-                        "구조·기하 최적 Top 3 선정",
-                        foot_color=ok_col,
-                    )
+                ok_col = "#15803d" if opt_result.passed_count > 0 else "#dc2626"
+                ok_bg = "#dcfce7" if opt_result.passed_count > 0 else "#fee2e2"
+                cand_names = escape(" / ".join(p.name for p in snap_input.candidate_piles))
+                st.markdown(
+                    f"""
+                    <div style="
+                        display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
+                        background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;
+                        padding:7px 14px; margin:0.1rem 0 0.55rem 0; font-size:0.78rem; color:#475569;
+                    ">
+                      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:14px;">
+                        <span>후보 규격 <b style="color:#0f172a;">{len(snap_input.candidate_piles)}종</b> <span style="color:#64748b;">({cand_names})</span></span>
+                        <span style="color:#cbd5e1;">|</span>
+                        <span>총 탐색 <b style="color:#0f172a;">{opt_result.total_candidates_explored:,}개</b> <span style="color:#64748b;">(구조검토 {opt_result.structural_evaluated_count:,}개)</span></span>
+                        <span style="color:#cbd5e1;">|</span>
+                        <span>기초판 폭 제약 제외 <b style="color:#0f172a;">{opt_result.geometry_filtered_count:,}개</b> <span style="color:#64748b;">(최대 {snap_input.design_constraints.max_cap_width_m:.1f}m)</span></span>
+                      </div>
+                      <span style="
+                          background:{ok_bg}; color:{ok_col}; font-weight:800;
+                          padding:2px 10px; border-radius:999px; font-size:0.77rem; white-space:nowrap;
+                      ">전 항목 통과(OK) {opt_result.passed_count:,}개</span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
                 if opt_result.passed_count == 0:
                     ng_statuses_for_helper.append(opt_result.bottleneck_summary)
