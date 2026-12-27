@@ -229,6 +229,9 @@ def _generate_cap_thicknesses(constraints: DesignConstraints) -> list[float]:
 
 _REASON_LABELS_KO: dict[str, str] = {
     "cap_width_exceeded": "기초판 최대 허용 폭(max_cap_width_m) 초과",
+    "cap_mast_clearance": "기초판 최소 폭 (마스트 외곽+여유) 미달",
+    "pile_out_of_cap": "말뚝 기초판 경계 이탈",
+    "pile_overlap": "말뚝 간 물리적 겹침",
     "pile_compression": "말뚝 허용 압축지지력 초과",
     "pile_uplift": "말뚝 허용 인발지지력(압축의 10%) 초과",
     "pile_lateral_disp": "말뚝 두부 허용 수평변위 초과",
@@ -326,6 +329,10 @@ def run_auto_optimization(
         constraints.min_edge_distance_ratio_D,
         consts.optimization_rules.preferred_edge_distance_ratio_D,
     )
+    min_mast_cap_w = ceil_cap_width(
+        design_input.crane_loads.mast_base_width_m + 2.0 * consts.pile_cap_design.min_mast_edge_clearance_m,
+        width_ceil_step,
+    )
 
     total_explored = 0
     geom_filtered = 0
@@ -357,8 +364,8 @@ def run_auto_optimization(
                 chosen_edge_m: float = pref_edge_ratio * D
                 for er in edge_ratios:
                     edge_m = er * D
-                    cand_Bx = ceil_cap_width(raw_span_x + 2.0 * edge_m, width_ceil_step)
-                    cand_By = ceil_cap_width(raw_span_y + 2.0 * edge_m, width_ceil_step)
+                    cand_Bx = max(ceil_cap_width(raw_span_x + 2.0 * edge_m, width_ceil_step), min_mast_cap_w)
+                    cand_By = max(ceil_cap_width(raw_span_y + 2.0 * edge_m, width_ceil_step), min_mast_cap_w)
                     if (
                         cand_Bx <= constraints.max_cap_width_m + 1e-9
                         and cand_By <= constraints.max_cap_width_m + 1e-9

@@ -3,8 +3,6 @@
 <head>
 <meta charset="UTF-8" />
 <style>
-  @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
-
   * {
     box-sizing: border-box;
     margin: 0;
@@ -375,9 +373,9 @@
       }));
       tr.appendChild(tdH);
 
-      // 4. 콘크리트 강도 fck
+      // 4. 콘크리트 강도 fck (최소 5.0 MPa 초기재령 지원)
       const tdFck = document.createElement("td");
-      tdFck.appendChild(makeNumInput(row.fck, 24.0, 0.0, 80.0, 1.0, 1, (v) => {
+      tdFck.appendChild(makeNumInput(row.fck, 24.0, 5.0, 80.0, 1.0, 1, (v) => {
         if (stateRows[idx].fck !== v) { stateRows[idx].fck = v; emitChange(); }
       }));
       tr.appendChild(tdFck);
@@ -414,7 +412,7 @@
 
       // 9. 단변길이 Ls_m
       const tdLs = document.createElement("td");
-      tdLs.appendChild(makeNumInput(row.Ls_m, 4.2, 0.0, 20.0, 0.1, 1, (v) => {
+      tdLs.appendChild(makeNumInput(row.Ls_m, 4.2, 1.0, 20.0, 0.1, 1, (v) => {
         if (stateRows[idx].Ls_m !== v) { stateRows[idx].Ls_m = v; emitChange(); }
       }));
       tr.appendChild(tdLs);
@@ -422,7 +420,7 @@
       // 10. 장변길이 Lg_m
       const tdLg = document.createElement("td");
       tdLg.className = "g-end";
-      tdLg.appendChild(makeNumInput(row.Lg_m, 8.4, 0.0, 25.0, 0.1, 1, (v) => {
+      tdLg.appendChild(makeNumInput(row.Lg_m, 8.4, 1.0, 25.0, 0.1, 1, (v) => {
         if (stateRows[idx].Lg_m !== v) { stateRows[idx].Lg_m = v; emitChange(); }
       }));
       tr.appendChild(tdLg);

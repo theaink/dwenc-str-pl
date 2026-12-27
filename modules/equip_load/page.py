@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
+from html import escape
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -11,8 +12,14 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from core.auth import verify_admin_security_code
+from core.auth import (
+    is_admin_unlocked as check_platform_admin_unlocked,
+    lock_admin_mode,
+    unlock_admin_mode,
+    verify_admin_security_code,
+)
 from core.theme import (
+    render_html_preview,
     render_input_panel_header,
     render_page_header,
     render_section_header,
@@ -20,9 +27,12 @@ from core.theme import (
 )
 from modules.common.mini_helper import render_mini_helper
 from modules.equip_load.db import (
+    delete_custom_model,
     load_equipment_db,
     load_user_prefs,
+    mutate_user_prefs,
     save_user_prefs,
+    upsert_custom_model,
 )
 from modules.equip_load.diagram import render_equipment_svg
 from modules.equip_load.engine import (
@@ -176,14 +186,15 @@ def _style_status_cell(val: Any) -> str:
 
 
 def _badge_html(text: str, level: str) -> str:
+    safe_txt = escape(str(text or ""))
     cls = {
         "ok": "badge-pass",
         "warn": "badge-warn",
         "ng": "badge-ng",
     }.get(level, "badge-ok")
     if level == "muted":
-        return f'<span style="background:#f1f5f9; color:#475569; padding:3px 9px; border-radius:999px; font-weight:700; font-size:0.76rem;">{text}</span>'
-    return f'<span class="{cls}">{text}</span>'
+        return f'<span style="background:#f1f5f9; color:#475569; padding:3px 9px; border-radius:999px; font-weight:700; font-size:0.76rem;">{safe_txt}</span>'
+    return f'<span class="{cls}">{safe_txt}</span>'
 
 
 def _pick_governing_case_indices(zones_eval: List[Dict[str, Any]], results: List[Dict[str, Any]]) -> set[int]:
@@ -224,15 +235,16 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
     im = float(cmn["Im"])
     fy = float(cmn["fy"])
     pd_kn = float(sel_res["total_weight_kN"]) * im
-    z_name = sel_res.get("zone") or "-"
-    z_type = sel_res.get("struct_type") or "-"
+    z_name = escape(str(sel_res.get("zone") or "-"))
+    z_type = str(sel_res.get("struct_type") or "-")
+    z_type_esc = escape(z_type)
     h_mm = float(sel_zone["h_mm"]) if sel_zone else 0.0
     fck = float(sel_zone["fck"]) if sel_zone else 0.0
     ls_m = float(sel_zone["Ls_m"]) if sel_zone else 0.0
     lg_m = float(sel_zone["Lg_m"]) if sel_zone else 0.0
     lavail = float(sel_zone["Lavail"]) if sel_zone else 0.0
-    rebar_bot = sel_zone.get("rebar_text", "-") if sel_zone else "-"
-    rebar_top = sel_zone.get("top_rebar_text", "-") if sel_zone else "-"
+    rebar_bot = escape(str(sel_zone.get("rebar_text", "-"))) if sel_zone else "-"
+    rebar_top = escape(str(sel_zone.get("top_rebar_text", "-"))) if sel_zone else "-"
 
     def _pair_row(s1: str, v1: str, u1: str, s2: str, v2: str, u2: str, note: str = "") -> str:
         return (
@@ -258,13 +270,13 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
     box1 = (
         f'<fieldset class="dw-eng-fset">'
         f'<legend class="dw-eng-legend">▪ 적용 하중 및 단면 제원 ▪</legend>'
-        f'<div class="dw-eng-sub first">투입 장비 : {sel_res["model"]} ({sel_res["category"]}, {sel_res["spec_text"]})</div>'
+        f'<div class="dw-eng-sub first">투입 장비 : {escape(str(sel_res["model"]))} ({escape(str(sel_res["category"]))}, {escape(str(sel_res["spec_text"]))})</div>'
         f'<table class="dw-eng-tbl">'
         f'{_pair_row("W<sub>self</sub>", f"{sel_res["self_weight_kN"]:.1f}", "kN,", "W<sub>load</sub>", f"{sel_res["applied_payload_kN"]:.1f}", "kN")}'
         f'{_pair_row("P", f"{sel_res["total_weight_kN"]:.1f}", "kN,", "I<sub>m</sub>·P", f"{pd_kn:.1f}", "kN", f"(I<sub>m</sub> = {im:.2f})")}'
         f'{_pair_row("L<sub>w</sub>", f"{sel_res["Lw_m"]:.2f}", "m,", "B<sub>w</sub>", f"{sel_res["Bw_m"]:.2f}", "m")}'
         f'</table>'
-        f'<div class="dw-eng-sub">검토 구역 : {z_name} ({z_type})</div>'
+        f'<div class="dw-eng-sub">검토 구역 : {z_name} ({z_type_esc})</div>'
         f'<table class="dw-eng-tbl">'
         f'{_pair_row("h", f"{h_mm:.0f}", "mm,", "f<sub>ck</sub>", f"{fck:.1f}", "MPa", f"(f<sub>y</sub> = {fy:.0f} MPa)")}'
         f'{_pair_row("L<sub>s</sub>", f"{ls_m:.2f}", "m,", "L<sub>g</sub>", f"{lg_m:.2f}", "m", f"(하부 {rebar_bot} / 상부 {rebar_top})")}'
@@ -275,7 +287,7 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
     # 2) 1차 · 2차 · 3차 구조안전성 검토 박스
     # --- 1차 검토 ---
     if sel_res["weq"] is None and sel_res["stage1_ok"]:
-        js_desc = cmn["js_mode"] + (f" ({cmn['js_spacing']:.1f}m 간격)" if cmn["js_mode"] == "슬래브 직하부 J/S" else "")
+        js_desc = escape(str(cmn["js_mode"]) + (f" ({cmn['js_spacing']:.1f}m 간격)" if cmn["js_mode"] == "슬래브 직하부 J/S" else ""))
         s1_html = (
             f'<table class="dw-eng-tbl"><tr class="chk-ok">'
             f'<td>보강 조건 : {js_desc} 적용 (상부 하중 하부 직전달)</td>'
@@ -296,7 +308,7 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
             f'</table>'
         )
     else:
-        s1_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {sel_res["stage1_text"]}</td></tr></table>'
+        s1_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {escape(str(sel_res["stage1_text"]))}</td></tr></table>'
 
     # --- 2차 검토 ---
     if z_type == "기초(내수압포함)":
@@ -306,7 +318,7 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
             '</tr></table>'
         )
     elif sel_res["stage2_text"] in ("-", "구역미검토"):
-        s2_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {sel_res["stage2_text"]}</td></tr></table>'
+        s2_html = f'<table class="dw-eng-tbl"><tr class="chk-muted"><td>판정 : {escape(str(sel_res["stage2_text"]))}</td></tr></table>'
     else:
         pos_ok = bool(sel_res.get("pos_ok"))
         neg_ok = bool(sel_res.get("neg_ok"))
@@ -395,7 +407,7 @@ def _build_case_calc_sheet_html(sel_res: Dict[str, Any], sel_zone: Dict[str, Any
         f'{s3_html}'
         f'<div class="dw-eng-sub">최종 종합 판정</div>'
         f'<table class="dw-eng-tbl"><tr class="{f_cls}">'
-        f'<td>판정 결과 : <b>{sel_res["final_status"]}</b></td>'
+        f'<td>판정 결과 : <b>{escape(str(sel_res["final_status"]))}</b></td>'
         f'</tr></table>'
         f'</fieldset>'
     )
@@ -418,7 +430,7 @@ def _build_mat_bearing_sheet_html(mat_eval: Dict[str, Any]) -> str:
             f'<tr class="chk-muted">'
             f'<td class="c-sym">P<sub>u</sub></td><td class="c-eq">=</td><td class="c-num">0.0</td><td class="c-unit">kN</td>'
             f'<td class="c-cmp"></td>'
-            f'<td colspan="5" class="c-res" style="padding-left:0;">---&gt; {mat_eval["status"]}</td>'
+            f'<td colspan="5" class="c-res" style="padding-left:0;">---&gt; {escape(str(mat_eval["status"]))}</td>'
             f'</tr>'
         )
     else:
@@ -717,7 +729,7 @@ def render() -> None:
 
                 zb1, zb2, zb_info = st.columns([1.15, 1.35, 4.0])
                 with zb1:
-                    if st.button("➕ 구역 행 추가", use_container_width=True, key="eq_zone_add_btn"):
+                    if st.button("➕ 구역 행 추가", width="stretch", key="eq_zone_add_btn"):
                         nxt = list(st.session_state.eq_zones_live) + [{
                             "name": f"추가 구역 {len(st.session_state.eq_zones_live) + 1}",
                             "active": "O",
@@ -737,7 +749,7 @@ def render() -> None:
                         _commit_zones(nxt, reset_widget=True)
                 with zb2:
                     zdel_lbl = f"🗑️ 선택 구역 삭제 ({len(sel_zone_idxs)}건)" if sel_zone_idxs else "🗑️ 선택 구역 삭제"
-                    if st.button(zdel_lbl, disabled=(len(sel_zone_idxs) == 0), use_container_width=True, key="eq_zone_del_btn"):
+                    if st.button(zdel_lbl, disabled=(len(sel_zone_idxs) == 0), width="stretch", key="eq_zone_del_btn"):
                         rem = [z for i, z in enumerate(st.session_state.eq_zones_live) if i not in set(sel_zone_idxs)]
                         if not rem:
                             st.warning("최소 1개 이상의 구역이 필요합니다.")
@@ -827,7 +839,7 @@ def render() -> None:
                             "➕ 장비 추가",
                             type="primary",
                             disabled=(not active_only_zones or not pick_zone),
-                            use_container_width=True,
+                            width="stretch",
                             key="eq_add_btn",
                         ):
                             nxt_cases = list(st.session_state.eq_cases_live) + [{
@@ -934,7 +946,7 @@ def render() -> None:
                     cb1, cb_info = st.columns([1.45, 5.0])
                     with cb1:
                         cdel_lbl = f"🗑️ 선택 장비 삭제 ({len(sel_case_idxs)}건)" if sel_case_idxs else "🗑️ 선택 장비 삭제"
-                        if st.button(cdel_lbl, disabled=(len(sel_case_idxs) == 0), use_container_width=True, key="eq_case_del_btn"):
+                        if st.button(cdel_lbl, disabled=(len(sel_case_idxs) == 0), width="stretch", key="eq_case_del_btn"):
                             rem_c = [c for i, c in enumerate(st.session_state.eq_cases_live) if i not in set(sel_case_idxs)]
                             _commit_cases(rem_c, reset_widget=True)
                     with cb_info:
@@ -1101,7 +1113,7 @@ def render() -> None:
 
             edited_db_df = st.data_editor(
                 db_df,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 height=430,
                 key="eq_db_editor",
@@ -1122,18 +1134,16 @@ def render() -> None:
 
             b_save, b_reset, _ = st.columns([1.4, 1.3, 3.0])
             with b_save:
-                if st.button("💾 대표장비 설정 저장", type="primary", use_container_width=True, key="eq_save_rep_btn"):
-                    prefs = load_user_prefs()
-                    rep_ovr = dict(prefs.get("rep_overrides", {}))
-                    for _, row in edited_db_df.iterrows():
-                        rep_ovr[str(row["model"])] = bool(row["is_rep"])
-                    save_user_prefs(rep_ovr, prefs.get("custom_models", []))
+                if st.button("💾 대표장비 설정 저장", type="primary", width="stretch", key="eq_save_rep_btn"):
+                    def _save_reps(rep_ovr: Dict[str, bool], _customs: List[Dict[str, Any]]) -> None:
+                        for _, row in edited_db_df.iterrows():
+                            rep_ovr[str(row["model"])] = bool(row["is_rep"])
+                    mutate_user_prefs(_save_reps)
                     st.toast("✅ 대표장비 설정이 저장되어 드롭다운 최상단에 반영되었습니다!", icon="⭐")
                     st.rerun()
             with b_reset:
-                if st.button("↩️ 기본 29종으로 초기화", use_container_width=True, key="eq_reset_rep_btn"):
-                    prefs = load_user_prefs()
-                    save_user_prefs({}, prefs.get("custom_models", []))
+                if st.button("↩️ 기본 29종으로 초기화", width="stretch", key="eq_reset_rep_btn"):
+                    mutate_user_prefs(lambda rep_ovr, _c: rep_ovr.clear())
                     st.toast("↩️ 대표장비 설정을 기본 29종으로 복원했습니다.", icon="🔄")
                     st.rerun()
 
@@ -1155,29 +1165,67 @@ def render() -> None:
                             st.error("장비형식명을 입력해 주세요.")
                         elif c_model.strip() in equip_map:
                             st.error("이미 동일한 장비형식명이 DB에 존재합니다.")
+                        elif float(c_gw) < float(c_w):
+                            st.error("총중량(적재포함)은 자체중량 이상이어야 합니다.")
                         else:
-                            prefs = load_user_prefs()
-                            customs = list(prefs.get("custom_models", []))
-                            customs.append({
-                                "model": c_model.strip(),
-                                "category": c_cat,
-                                "sub_category": "사용자 등록",
-                                "maker": "현장직접입력",
-                                "spec": float(c_spec),
-                                "unit": c_unit,
-                                "weight_kg": float(c_w),
-                                "gross_kg": float(c_gw),
-                                "length_mm": float(c_wb / 0.7),
-                                "width_mm": float(c_tr / 0.8),
-                                "wheelbase_mm": float(c_wb),
-                                "track_mm": float(c_tr),
-                                "source": "사용자추가",
-                                "is_rep": bool(c_rep),
-                            })
-                            rep_ovr = dict(prefs.get("rep_overrides", {}))
-                            rep_ovr[c_model.strip()] = bool(c_rep)
-                            save_user_prefs(rep_ovr, customs)
+                            upsert_custom_model(
+                                {
+                                    "model": c_model.strip(),
+                                    "category": c_cat,
+                                    "sub_category": "사용자 등록",
+                                    "maker": "현장직접입력",
+                                    "spec": float(c_spec),
+                                    "unit": c_unit,
+                                    "weight_kg": float(c_w),
+                                    "gross_kg": float(c_gw),
+                                    "length_mm": float(c_wb / 0.7),
+                                    "width_mm": float(c_tr / 0.8),
+                                    "wheelbase_mm": float(c_wb),
+                                    "track_mm": float(c_tr),
+                                    "source": "사용자추가",
+                                    "is_rep": bool(c_rep),
+                                },
+                                set_rep=bool(c_rep),
+                            )
                             st.toast(f"✅ '{c_model.strip()}' 신규 장비가 등록되었습니다!", icon="🚜")
+                            st.rerun()
+
+            custom_items = [x for x in ordered_db if x.get("is_custom") or x.get("source") == "사용자추가"]
+            with st.expander(f"🛠️ 사용자 등록 특수장비 수정 · 삭제 관리 ({len(custom_items)}종)", expanded=False):
+                if not custom_items:
+                    st.caption("현재 사용자가 직접 추가한 특수장비가 없습니다.")
+                else:
+                    c_names = [x["model"] for x in custom_items]
+                    sel_cm_name = st.selectbox("수정 또는 삭제할 사용자 장비 선택", c_names, key="eq_edit_custom_sel")
+                    target_cm = next(x for x in custom_items if x["model"] == sel_cm_name)
+                    ec1, ec2, ec3, ec4 = st.columns(4)
+                    ed_w = ec1.number_input("자체중량 (kg)", min_value=100, value=int(round(target_cm["weight_kg"])), step=100, key=f"eq_ed_w_{sel_cm_name}")
+                    ed_gw = ec2.number_input("총중량 (kg)", min_value=100, value=int(round(target_cm["gross_kg"])), step=100, key=f"eq_ed_gw_{sel_cm_name}")
+                    ed_wb = ec3.number_input("축간거리 Lw (mm)", min_value=500, value=max(500, int(round(target_cm["wheelbase_mm"]))), step=50, key=f"eq_ed_wb_{sel_cm_name}")
+                    ed_tr = ec4.number_input("윤간너비 Bw (mm)", min_value=500, value=max(500, int(round(target_cm["track_mm"]))), step=50, key=f"eq_ed_tr_{sel_cm_name}")
+                    eb1, eb2, _ = st.columns([1.3, 1.3, 2.8])
+                    with eb1:
+                        if st.button("💾 수정사항 저장", type="primary", width="stretch", key=f"eq_btn_upd_cm_{sel_cm_name}"):
+                            if float(ed_gw) < float(ed_w):
+                                st.error("총중량은 자체중량 이상이어야 합니다.")
+                            else:
+                                upsert_custom_model(
+                                    {
+                                        **target_cm,
+                                        "weight_kg": float(ed_w),
+                                        "gross_kg": float(ed_gw),
+                                        "length_mm": float(ed_wb / 0.7),
+                                        "width_mm": float(ed_tr / 0.8),
+                                        "wheelbase_mm": float(ed_wb),
+                                        "track_mm": float(ed_tr),
+                                    }
+                                )
+                                st.toast(f"✅ '{sel_cm_name}' 제원이 수정되었습니다.", icon="💾")
+                                st.rerun()
+                    with eb2:
+                        if st.button("🗑️ 선택 장비 삭제", width="stretch", key=f"eq_btn_del_cm_{sel_cm_name}"):
+                            delete_custom_model(sel_cm_name)
+                            st.toast(f"🗑️ '{sel_cm_name}' 장비가 삭제되었습니다.", icon="🗑️")
                             st.rerun()
 
         # =====================================================================
@@ -1189,10 +1237,7 @@ def render() -> None:
                 right_badge="의견서 상시출력 · 관리자 모드(원본 다운로드·보고서 편집)",
             )
 
-            is_admin_unlocked = bool(
-                st.session_state.get("excel_export_unlocked", False)
-                or st.session_state.get("precision_unlocked", False)
-            )
+            is_admin_unlocked = check_platform_admin_unlocked()
             if "eq_report_notes" not in st.session_state:
                 st.session_state.eq_report_notes = default_opinion_notes_text(cmn["fck_min"])
             if "eq_report_slab_comment" not in st.session_state:
@@ -1227,7 +1272,7 @@ def render() -> None:
                         )
                     er1, er2 = st.columns([1.4, 4.6])
                     with er1:
-                        if st.button("↩️ 기본 문구로 되돌리기", use_container_width=True, key="eq_notes_reset_btn"):
+                        if st.button("↩️ 기본 문구로 되돌리기", width="stretch", key="eq_notes_reset_btn"):
                             st.session_state.eq_report_notes = default_opinion_notes_text(cmn["fck_min"])
                             st.session_state.eq_report_slab_comment = ""
                             st.session_state.eq_notes_ver += 1
@@ -1254,19 +1299,19 @@ def render() -> None:
                 ):
                     qb1, qb2, qb3, qb_cap = st.columns([1.25, 1.15, 1.15, 2.85], gap="small")
                     with qb1:
-                        if st.button("⭐ 구역별 지배만 (기본)", use_container_width=True, key="eq_appx_btn_gov"):
+                        if st.button("⭐ 구역별 지배만 (기본)", width="stretch", key="eq_appx_btn_gov"):
                             st.session_state.eq_appx_extra = set()
                             st.session_state.eq_appx_excl = set()
                             st.session_state.eq_appx_ver += 1
                             st.rerun()
                     with qb2:
-                        if st.button("✅ 전체 케이스 수록", use_container_width=True, key="eq_appx_btn_all"):
+                        if st.button("✅ 전체 케이스 수록", width="stretch", key="eq_appx_btn_all"):
                             st.session_state.eq_appx_extra = set(case_sigs)
                             st.session_state.eq_appx_excl = set()
                             st.session_state.eq_appx_ver += 1
                             st.rerun()
                     with qb3:
-                        if st.button("⬜ 별첨 생략 (갑지만)", use_container_width=True, key="eq_appx_btn_none"):
+                        if st.button("⬜ 별첨 생략 (갑지만)", width="stretch", key="eq_appx_btn_none"):
                             st.session_state.eq_appx_extra = set()
                             st.session_state.eq_appx_excl = set(case_sigs)
                             st.session_state.eq_appx_ver += 1
@@ -1335,7 +1380,7 @@ def render() -> None:
                             file_name=f"장비하중_구조검토의견서_{safe_site}_{today_tag}.html",
                             mime="text/html",
                             type="primary",
-                            use_container_width=True,
+                            width="stretch",
                             key="eq_dl_html_btn",
                         )
                     with c_code:
@@ -1348,10 +1393,9 @@ def render() -> None:
                             key="eq_admin_code_input",
                         )
                     with c_go:
-                        if st.button("🔓 관리자 모드 전환", use_container_width=True, key="eq_admin_unlock_btn"):
+                        if st.button("🔓 관리자 모드 전환", width="stretch", key="eq_admin_unlock_btn"):
                             if verify_admin_security_code(sec_in):
-                                st.session_state.excel_export_unlocked = True
-                                st.session_state.precision_unlocked = True
+                                unlock_admin_mode()
                                 st.toast("🔓 관리자 모드 전환 완료 — 원본 엑셀 다운로드 및 보고서 편집이 활성화되었습니다.", icon="✅")
                                 st.rerun()
                             else:
@@ -1366,7 +1410,7 @@ def render() -> None:
                             file_name=f"장비하중_구조검토의견서_{safe_site}_{today_tag}.html",
                             mime="text/html",
                             type="primary",
-                            use_container_width=True,
+                            width="stretch",
                             key="eq_dl_html_btn",
                         )
                     with c_xlsx:
@@ -1376,13 +1420,12 @@ def render() -> None:
                             file_name=f"골조_장비하중_구조검토서_{safe_site}_{today_tag}.xlsx",
                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                             type="primary",
-                            use_container_width=True,
+                            width="stretch",
                             key="eq_dl_xlsx_btn",
                         )
                     with c_lock:
-                        if st.button("🔒 관리자 종료", use_container_width=True, key="eq_relock_xlsx_btn"):
-                            st.session_state.excel_export_unlocked = False
-                            st.session_state.precision_unlocked = False
+                        if st.button("🔒 관리자 종료", width="stretch", key="eq_relock_xlsx_btn"):
+                            lock_admin_mode()
                             st.rerun()
 
             st.markdown('<div style="height:0.45rem;"></div>', unsafe_allow_html=True)
@@ -1390,7 +1433,7 @@ def render() -> None:
             preview_height = min(max(1260 + len(results) * 45 + n_appx_pages * 560, 1500), 2600)
             appx_lbl = f" + 별첨 모식도·산정근거 {n_appx_pages}p" if n_appx_pages else ""
             with st.expander(f"👁️ 구조검토의견서(갑지{appx_lbl}) 실시간 미리보기", expanded=True):
-                components.html(html_doc, height=preview_height, scrolling=True)
+                render_html_preview(html_doc, height=preview_height)
 
         # =====================================================================
         # TAB 4: KDS 산정기준 및 KS 배근 참고표
@@ -1429,7 +1472,7 @@ def render() -> None:
                     "구조역학적 근거": "기초 구역별 콘크리트 지압강도 개별 검증 및 공중 슬래브 아웃리거 전개 시 하부 J/S 기초까지 설치 필수 조건화.",
                 },
             ]
-            st.dataframe(pd.DataFrame(guide_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(guide_rows), width="stretch", hide_index=True)
 
             st.markdown('<div style="height:0.6rem;"></div>', unsafe_allow_html=True)
             render_section_header(
@@ -1447,7 +1490,7 @@ def render() -> None:
                     ev = evaluate_zone(z_tmp, cmn)
                     row_d[f"h={hh}mm φMn (kN·m/m)"] = f"{ev['phi_Mn']:.1f}"
                 ref_rows.append(row_d)
-            st.dataframe(pd.DataFrame(ref_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(ref_rows), width="stretch", hide_index=True)
 
         ng_list = [r["final_status"] for r in results if str(r.get("final_status", "")).startswith("NG")]
         with st.sidebar:

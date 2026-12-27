@@ -180,4 +180,33 @@ def test_100_percent_exact_parity_between_standalone_and_integrated_platform(
     assert integrated_snap["total_explored"] == standalone_snap["total_explored"]
     assert integrated_snap["passed_count"] == standalone_snap["passed_count"]
     assert integrated_snap["top3_summary"] == standalone_snap["top3_summary"]
-    assert integrated_snap["dry_run_payload"] == standalone_snap["dry_run_payload"]
+
+    # MIDAS model geometry, mesh, boundary & post-table structure parity
+    int_p = integrated_snap["dry_run_payload"]
+    std_p = standalone_snap["dry_run_payload"]
+    assert int_p["meta"]["unit_system"] == std_p["meta"]["unit_system"]
+    assert int_p["meta"]["mast_center_node_id"] == std_p["meta"]["mast_center_node_id"]
+    assert int_p["meta"]["pile_head_node_ids"] == std_p["meta"]["pile_head_node_ids"]
+    assert int_p["meta"]["pile_tip_node_ids"] == std_p["meta"]["pile_tip_node_ids"]
+    assert int_p["meta"]["n_pile_beam_elems"] == std_p["meta"]["n_pile_beam_elems"]
+    assert int_p["meta"]["n_cap_plate_elems"] == std_p["meta"]["n_cap_plate_elems"]
+    assert int_p["meta"]["load_combo_names"] == std_p["meta"]["load_combo_names"]
+    assert int_p["post_table_requests"] == std_p["post_table_requests"]
+
+    # Verify intentional P0-4 upgrade in integrated platform:
+    # Split vertical (TC_IN_V / TC_OUT_V) and overturning/lateral (TC_IN_0/45, TC_OUT_0/45) load cases
+    # so KDS 0.9D + 1.3W applies 0.9 to vertical dead weight and 1.3 to wind overturning/lateral!
+    steps_by_ep = {s["endpoint"]: s["payload"] for s in int_p["steps"]}
+    stld_names = {v["NAME"] for v in steps_by_ep["/db/STLD"]["Assign"].values()}
+    assert {"DL", "TC_IN_V", "TC_OUT_V", "TC_IN_0", "TC_IN_45", "TC_OUT_0", "TC_OUT_45"}.issubset(stld_names)
+    lcom_vals = list(steps_by_ep["/db/LCOM-GEN"]["Assign"].values())
+    u_09d_entry = next(
+        v for v in lcom_vals
+        if v["NAME"].startswith("ULT")
+        and v["NAME"].endswith("_0")
+        and any(c["LCNAME"] == "DL" and abs(c["FACTOR"] - 0.9) < 1e-6 for c in v["vCOMB"])
+    )
+    u_09d = {c["LCNAME"]: c["FACTOR"] for c in u_09d_entry["vCOMB"]}
+    assert u_09d["DL"] == pytest.approx(0.9)
+    assert u_09d["TC_OUT_V"] == pytest.approx(0.9)
+    assert u_09d["TC_OUT_0"] == pytest.approx(1.3)

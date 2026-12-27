@@ -3,7 +3,7 @@
 - st.popover("💬 사용 도우미") 기반 (구버전 Streamlit은 st.expander 폴백)
 - 모듈별 KDS 구현 기준 추천 질문 버튼 (2열 배치)
 - 키워드 점수 매칭 검색 폼 (최근 대화 최대 4건 session_state 유지)
-- 현재 NG 상태 목록 기반 원인 자동 진단 및 조치 가이드
+- 모듈별(equip_load / beam_joint / tower_crane_pile) 맞춤형 NG 원인 자동 진단 및 조치 가이드
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ _KNOWLEDGE_BASE: Dict[str, List[Dict[str, object]]] = {
             "answer": (
                 "**1) 입력 조건:** STEP 0 최소 양생강도(`fck_min`) 하한이 **`5.0 MPa`**까지 열려 있으며, STEP 1 콘크리트 강도(`fck`)도 5~10 MPa 초기재령 값을 자유롭게 입력할 수 있습니다.\n"
                 "**2) 아웃리거 미전개 시 3차 검토:** 타이어 접지면 `200×200 mm`, 보수적 지압계수($\\sqrt{A_2/A_1}=1.0$)를 적용한 **바퀴 지압강도 `φPn,w = 0.65×0.85×fck×200²/1000 = 22.1·fck (kN)`**와 2방향 펀칭(`φVc`) 중 **작은 값(`min`)**으로 `Vu`를 판정합니다.\n"
-                "**3) 판정 연동:** 초기재령에서는 바퀴 지압이 먼저 지배해 `NG (기초 바퀴지압 초과)`로 차단되며, 엑셀 `X/AA열`·시트3·의견서에도 동일 반영됩니다."
+                "**3) 판정 연동:** 초기재령에서는 바퀴 지압이 먼저 지배해 `NG (기초 바퀴지압 초과)`로 차단되며, 엑셀·의견서에도 동일 반영됩니다."
             ),
         },
         {
@@ -85,11 +85,12 @@ _KNOWLEDGE_BASE: Dict[str, List[Dict[str, object]]] = {
             "title": "충격계수(Im)·잔여하중·추가적재 및 관리자 모드",
             "keywords": [
                 "충격계수", "im", "잔여", "drem", "추가적재", "d+", "마감",
-                "엑셀", "관리자", "보안코드", "보고서", "의견서", "편집",
+                "엑셀", "관리자", "보안코드", "보고서", "의견서", "편집", "삭제",
             ],
             "answer": (
                 "- **충격계수(`Im`):** STEP 0에서 설정(KDS 41 10 15 기본 `1.30`, 서행 시 `1.20`).\n"
                 "- **잔여고정하중(`D`) / 추가적재(`D+`):** 미시공 잔여하중 `D`는 1차 여유하중(`L + 0.75D`)에 가산되고, 기시공 마감·추가적재 `D+`는 2차 휨 고정하중 `wD`에 가산됩니다.\n"
+                "- **커스텀 장비 관리:** `2. 장비 DB 관리` 탭에서 직접 추가한 현장 특수장비는 언제든 수정·삭제할 수 있습니다.\n"
                 "- **관리자 모드:** `3. 검토의견서` 탭에서 보안코드 인증 시 **수식 연동 엑셀(.xlsx) 다운로드** 및 **유의사항·의견 문구 직접 편집**이 열립니다."
             ),
         },
@@ -105,19 +106,19 @@ _KNOWLEDGE_BASE: Dict[str, List[Dict[str, object]]] = {
             ],
             "answer": (
                 "**1) 수직 이어치기(보 길이방향 타설 중단면):** 계수전단력 `Vu`에 대해 보유 인장주근(`Ast`)의 전단마찰 내력을 검토합니다(`Avf = Vu / (φ·fy·μ)`). 2차 본사 검토 시 위치 감소계수는 보수적 하한 **`0.20`**을 적용합니다.\n"
-                "**2) 수평 이어치기(보 춤 중간 수평 타설면):** 단위길이당 수평전단력 `Vnh,1m = αq·Vn·(1000/d)`에 대해 기존 스터럽(`Asv,1m,eq`) 부족분을 다우얼바로 보강하고, 상·하부 타설 구간별 **정착길이(`ld`, 90° 갈고리 `ldh`)**를 함께 검토합니다."
+                "**2) 수평 이어치기(보 춤 중간 수평 타설면):** 단위길이당 수평전단력 `Vnh,1m = αq·Vn·(1000/d)`에 대해 기존 스터럽(`Asv,1m,eq`) 부족분을 다우얼바로 보강하고, 상·하부 타설 구간별 **정착길이(`ld`, 90° 갈고리 `ldh`)**를 함께 만족해야 최종 `OK` 판정됩니다."
             ),
         },
         {
             "id": "dxf_manual",
             "btn": "DXF 업로드 · 직접 입력",
-            "title": "DXF 보 일람표 자동 분석 및 직접 입력·통합 의견서",
+            "title": "DXF 보 일람표 자동 분석(D35·다단배근 지원) 및 통합 의견서",
             "keywords": [
-                "dxf", "도면", "업로드", "일람표", "직접", "입력", "이종직경",
+                "dxf", "도면", "업로드", "일람표", "직접", "입력", "이종직경", "d35",
                 "bot_dia", "하부직경", "검토의견서", "다중", "여러개", "검색",
             ],
             "answer": (
-                "**1) DXF 도면 로드:** 좌측 패널에 CAD `.dxf` 보 일람표를 올리면 층별 부호·단면(`END`/`CENTER`)·상/하부 주근(이종직경 포함)·다단 배근·스터럽을 자동 추출합니다.\n"
+                "**1) DXF 도면 로드:** 좌측 패널에 CAD `.dxf` 보 일람표를 올리면 층별 부호·단면(`END`/`CENTER`)·상/하부 주근(`D10~D35`, 이종직경 및 2~3단 배근 포함)·스터럽을 자동 추출합니다.\n"
                 "**2) 직접 입력:** 도면 없이도 STEP 1에서 단면·주근·스터럽을 바로 수정해 검토할 수 있으며, 수직↔수평 탭 간 제원이 자동 동기화됩니다.\n"
                 "**3) 다중 부재 의견서:** `검토의견서 · 관리자 모드` 탭에서 부호를 검색해 여러 부재를 한 번에 선택하면 **갑지(요약) + 별첨(부재별 상세·NG 위치안내도)** A4 의견서로 출력됩니다."
             ),
@@ -145,25 +146,25 @@ _KNOWLEDGE_BASE: Dict[str, List[Dict[str, object]]] = {
                 "vn_sf_max", "vnh_max", "500", "8.4", "fck", "fy", "fyt",
             ],
             "answer": (
-                "**1) 발생 원인:** KDS 14 20 22 전단마찰 상한(`min(0.2fck, 3.3+0.08fck, 11.0)·Ac`) 초과 시 철근 보강만으로는 해결 불가하므로 절삭 없이 **NG** 판정됩니다. *(전단강도 산정 시 `fy·fyt ≤ 500 MPa`, `√fck ≤ 8.4 MPa` 상한 적용)*\n"
+                "**1) 발생 원인:** KDS 14 20 22 전단마찰 상한(거칠기 처리면 `min(0.2fck, 3.3+0.08fck, 11.0)·Ac`, 미처리면 `μ=0.6`은 `min(0.2fck, 5.5)·Ac`) 초과 시 철근 보강만으로는 해결 불가하므로 **NG** 판정됩니다.\n"
                 "**2) 대처 순서:**\n"
                 "- ① 과보수 `ΦVn` 가정 대신 **구조계산서 실제 계수전단력 `Vu`** 입력 적용\n"
-                "- ② 수직은 이어치기 위치를 단부에서 이격(2차 검토 `x ≥ x_safe`), 수평은 타설 높이 조정(정밀모드)\n"
+                "- ② 수직은 이어치기 위치를 단부에서 이격(2차 검토 `x ≥ x_safe`), 수평은 표면 거칠기(`μ ≥ 1.0`) 확보 또는 타설 높이 조정\n"
                 "- ③ 불가 시 보 단면(`bw`, `H`) 확대 또는 콘크리트 강도(`fck`) 상향 검토"
             ),
         },
         {
             "id": "anchorage_detail",
             "btn": "",
-            "title": "수평 보강근 정착길이(ld·90° 갈고리 0.7·초과철근 저감)",
+            "title": "수평 보강근 정착길이(ld·90° 갈고리·SD600 강도계수)",
             "keywords": [
                 "정착", "정착길이", "갈고리", "90", "0.7", "피복", "초과철근",
-                "다우얼", "다웰", "ld", "ldh", "d16", "스터럽",
+                "다우얼", "다웰", "ld", "ldh", "d16", "스터럽", "sd600",
             ],
             "answer": (
-                "- **일자(`ld`) vs 90° 갈고리(`ldh`):** 상·하부 타설 구간 가용 깊이(`h - c`)를 개별 판정합니다.\n"
-                "- **90° 갈고리 0.7 저감:** 측면 피복 `≥ 65 mm`·단부 피복 `≥ 50 mm` 확보 및 90° 끝단(`12db`)을 보 종방향 배근 시 적용 가능합니다.\n"
-                "- **초과철근 저감:** 지진하중 등 `fy` 완전 발휘가 필수인 구간은 체크 해제하세요. D16 이하 폐쇄형 스터럽만 `6db` 간이 정착이 허용됩니다."
+                "- **일자(`ld`) vs 90° 갈고리(`ldh`):** 상·하부 타설 구간 가용 깊이(`h - c`)를 개별 판정하며 KDS 14 20 52 강도보정계수(`ψg`: SD400=1.0, SD500=1.15, SD600=1.30)를 반영합니다.\n"
+                "- **90° 갈고리 0.7 저감:** 측면 피복 `≥ 65 mm`·단부 피복 `≥ 50 mm` 확보 시 적용 가능합니다.\n"
+                "- **타설면 위치 주의:** 타설면이 순피복(`h_joint ≤ cover` 또는 `≥ H - cover`) 내부에 걸치면 폐쇄형 스터럽이 관통하지 못하므로 기존 스터럽 저항을 인정하지 않습니다."
             ),
         },
     ],
@@ -181,15 +182,15 @@ _KNOWLEDGE_BASE: Dict[str, List[Dict[str, object]]] = {
             ),
         },
         {
-            "id": "crane_loads_mt",
-            "btn": "크레인 하중 (M, V, H, Mt)",
-            "title": "타워크레인 제원표 하중 (M, V, H, Mt) 및 360° 선회 검토",
+            "id": "crane_db_and_loads",
+            "btn": "타워 기종 DB · 다중 지브각",
+            "title": "타워크레인 기종별 제원 DB 저장/불러오기 및 다중 지브각 포락",
             "keywords": [
-                "하중", "제원표", "m", "v", "h", "mt", "토션", "비틀림", "선회", "360", "45도",
+                "기종", "db", "불러오기", "저장", "하중", "제원표", "지브", "러핑", "m", "v", "h", "mt", "토션",
             ],
             "answer": (
-                "**1) 제원표 4종 하중:** `M`=전도모멘트, `V`=수직하중, `H`=수평하중, `Mt`=선회 비틀림모멘트(토션)입니다. 기초판 두께에 의한 추가 전도모멘트(`H × H_cap`)가 자동 반영됩니다.\n"
-                "**2) 360° 포락 해석:** `5°` 간격(`0°/45°/90°` 대각선 필수 포함)으로 전 방향 회전시키며 최대 압축력·최대 인발력·최대 수평분력을 산정합니다."
+                "**1) 타워 기종 DB:** 좌측 패널 상단 `저장된 타워 기종 불러오기` 또는 `3. 타워 기종 DB 관리` 탭에서 기종·용량·지브 길이별 하중을 즉시 불러오거나 새로 저장해 재사용할 수 있습니다.\n"
+                "**2) 다중 지브각 제원표:** 러핑 크레인처럼 지브 각도(`16°~85°`, 역모멘트 포함)별 하중이 여러 줄인 경우 `가동시 다중 지브각 제원표 입력`을 켜면 전 각도·360° 선회를 자동 포락 검토합니다."
             ),
         },
         {
@@ -205,15 +206,15 @@ _KNOWLEDGE_BASE: Dict[str, List[Dict[str, object]]] = {
             ),
         },
         {
-            "id": "specialist_midas",
-            "btn": "엑셀 · MIDAS 전문가 모드",
-            "title": "담당자 보안코드(전문가 모드) — 엑셀 리포트 & MIDAS GEN NX 연동",
+            "id": "opinion_and_midas",
+            "btn": "A4 의견서 · MIDAS 전문가 모드",
+            "title": "A4 구조검토의견서(갑지) 상시 출력 및 담당자 전문가 모드",
             "keywords": [
-                "보안코드", "담당코드", "전문가", "엑셀", "midas", "마이다스", "api", "mapi", "dry-run",
+                "의견서", "갑지", "보안코드", "담당코드", "전문가", "엑셀", "midas", "마이다스", "api", "mapi", "dry-run",
             ],
             "answer": (
-                "**1) 전문가 모드 전환:** 결과 하단 또는 `3. MIDAS GEN NX 연동` 탭에서 **담당자 보안코드**를 입력하면 **원본 엑셀(`.xlsx`) 다운로드**와 **MIDAS GEN NX 연동**이 동시에 활성화됩니다.\n"
-                "**2) MIDAS 연동:** `MAPI-Key` 입력 후 `[🚀 MIDAS 모델 생성 및 해석 실행]`을 누르면 `.mgbx` 저장·해석·`/post/TABLE` 조회 후 Phase 1 vs GEN NX 비교표를 즉시 출력합니다."
+                "**1) A4 검토의견서(갑지):** `4. 구조검토의견서(갑지)` 탭에서 보안코드 없이 언제든 현장 회신용 HTML 의견서를 미리보고 다운로드할 수 있습니다.\n"
+                "**2) 전문가 모드(담당자 보안코드):** 인증 시 **원본 엑셀(`.xlsx`) 다운로드**, **의견서 문구 직접 편집**, **`5. MIDAS GEN NX 연동` 탭**(`.mgbx` 모델 생성·실서버 해석·Phase 1 vs GEN NX 비교표)이 열립니다."
             ),
         },
     ],
@@ -221,10 +222,10 @@ _KNOWLEDGE_BASE: Dict[str, List[Dict[str, object]]] = {
 
 
 # =============================================================================
-# 2. NG 상태 자동 진단 및 키워드 점수 매칭 헬퍼
+# 2. 모듈별 NG 상태 자동 진단 및 키워드 점수 매칭 헬퍼
 # =============================================================================
-def _build_ng_diagnosis(ng_statuses: List[str]) -> str:
-    """현재 NG 판정 문자열 목록을 분석해 원인별 체크 포인트를 생성."""
+def _build_ng_diagnosis(module_key: str, ng_statuses: List[str]) -> str:
+    """모듈 도메인에 맞는 NG 원인 및 체크 포인트를 정확히 생성."""
     unique_ordered = list(dict.fromkeys(str(s).strip() for s in ng_statuses if str(s).strip()))
     counts: Dict[str, int] = {}
     for s in ng_statuses:
@@ -234,27 +235,52 @@ def _build_ng_diagnosis(ng_statuses: List[str]) -> str:
 
     summary_parts = [f"`{k}` ({counts[k]}건)" for k in unique_ordered]
     lines = [f"**현재 NG 총 {len(ng_statuses)}건 감지:** " + ", ".join(summary_parts)]
-
     joined = " ".join(unique_ordered)
     checks: List[str] = []
-    if "강도미달" in joined:
-        checks.append("• **강도미달:** STEP 1 구역 `fck`가 STEP 0 최소 양생강도(`fck_min`) 미만입니다. 양생기간 확보 또는 현장 강도 조건을 확인하세요.")
-    if "지내력" in joined:
-        checks.append("• **기초 지내력 초과:** 45° 분산 접지압(`weq`) > 허용지내력(`qa`). 장비 적재 감량, 기초 두께 또는 지반조사서 실제 `qa` 값을 확인하세요.")
-    if "바퀴지압" in joined:
-        checks.append("• **기초 바퀴지압 초과:** 초기재령 `22.1·fck` 지압강도 초과. 양생강도 확보, 강재 복공판/철판 하중분산 또는 적재 감량이 필요합니다.")
-    if "기초 지압" in joined:
-        checks.append("• **기초 아웃리거 지압 초과:** STEP 0 지압판 크기 `B`를 확대(예: 600→900 mm)하거나 기초 콘크리트 강도를 상향하세요.")
-    if "펀칭" in joined:
-        checks.append("• **펀칭전단 초과:** 최대 윤하중(`Vu`) > `φVc`. 적재 감량, 차체 중량이 작은 장비로 변경 또는 철판 하중분산을 검토하세요.")
-    if "휨" in joined:
-        checks.append("• **슬래브 휨 초과:** STEP 0 J/S 모드를 `슬래브 직하부 J/S`로 전환해 유효스팬(`Leff`)을 줄이거나 적재하중을 감량하세요.")
-    if "보·기둥" in joined:
-        checks.append("• **보·기둥 여유하중 초과:** STEP 0에서 `보 중앙 J/S` 이상 보강을 적용하거나 적재하중 감량·운행경로 조정이 필요합니다.")
-    if "압괴" in joined or "상한" in joined:
-        checks.append("• **콘크리트 압괴 상한 초과:** 철근 추가만으로 해결 불가. 실제 계산서 `Vu` 입력, 타설 위치 조정 또는 단면·`fck` 상향이 필요합니다.")
-    if not checks:
-        checks.append("• **일반 보강 필요:** STEP 3 상세 산정근거에서 초과 항목의 D/C 비를 확인하고 보강(J/S·보강근) 또는 하중 감량을 적용하세요.")
+
+    if module_key == "tower_crane_pile":
+        if "인발" in joined:
+            checks.append("• **말뚝 인발지지력(압축의 10%) 초과:** 말뚝 간격(`max_pile_spacing_m`) 및 기초판 폭(`max_cap_width_m`)·두께(`max_cap_thickness_m`)를 확대해 자중과 저항 팔길이를 늘리거나, 말뚝 본수(7~13본) 또는 설계 허용압축지지력을 상향하세요.")
+        if "압축지지력" in joined:
+            checks.append("• **말뚝 압축지지력 초과:** `PHC D600` 후보를 활성화하거나, 다수 본수 배치가 가능하도록 최대 기초판 폭을 완화하세요.")
+        if "수평변위" in joined or "말뚝 허용 휨모멘트" in joined or "말뚝 휨" in joined or "말뚝 전단" in joined:
+            checks.append("• **말뚝 수평거동(변위·휨모멘트·전단) 초과:** `PHC D600` 적용, 말뚝 본수 증가(수평분담력 감소), 두부 고정(`Fixed`) 적용, 또는 실제 지반조사서의 상부 `kh` 값을 반영하세요.")
+        if "기초판" in joined and ("펀칭" in joined or "전단" in joined):
+            checks.append("• **기초판 전단 / 2방향 펀칭전단 부족:** 기초판 두께(`H_cap`) 또는 콘크리트 설계기준압축강도(`fck`)를 상향하세요.")
+        if "기초판" in joined and ("휨" in joined or "철근" in joined):
+            checks.append("• **기초판 휨강도 / 배근 한계 부족:** 기초판 두께(`H_cap`)를 키우거나 철근 항복강도(`fy`)·콘크리트 강도(`fck`)를 상향하세요.")
+        if "폭" in joined or "마스트" in joined:
+            checks.append("• **기초판 폭 기하 제약:** 마스트 폭 및 외곽 `1.25D` 연단거리를 수용할 수 있도록 `최대 기초판 폭(max_cap_width_m)`을 확대하세요.")
+        if not checks:
+            checks.append("• **기초 제원 조정 필요:** 상세 검토 결과표에서 D/C > 1.0인 지배 항목을 확인하고 말뚝 본수·간격·기초판 두께를 확대하세요.")
+
+    elif module_key == "beam_joint":
+        if "압괴" in joined or "상한" in joined:
+            checks.append("• **콘크리트 압괴 상한 초과:** 철근 추가만으로 해결 불가합니다. 실제 구조계산서 `Vu` 입력, 단부 이격(`x ≥ x_safe`), 표면 거칠기(`μ ≥ 1.0`) 확보 또는 단면·`fck` 상향을 검토하세요.")
+        if "정착" in joined:
+            checks.append("• **보강근 정착길이 부족:** 90° 표준갈고리(`ldh`) 및 측면·단부 피복 확보(`0.7` 저감), 작은 직경 다우얼(D13/D16) 다수 배근, 또는 타설면 높이(`h_joint`) 조정을 검토하세요.")
+        if "전단마찰" in joined or "보강" in joined:
+            checks.append("• **전단마찰 철근량 부족:** 산정된 추가 보강근(수직 다우얼 / 수평 `EA/m` 다우얼)을 이어치기면에 정착길이 이상 매립 시공하세요.")
+        if not checks:
+            checks.append("• **보 이어치기 상세 확인:** 단면 상세 카드에서 전단강도·전단마찰·정착길이 중 미달 항목을 확인하세요.")
+
+    else:
+        if "강도미달" in joined:
+            checks.append("• **강도미달:** STEP 1 구역 `fck`가 STEP 0 최소 양생강도(`fck_min`) 미만입니다. 양생기간 확보 또는 현장 강도 조건을 확인하세요.")
+        if "지내력" in joined:
+            checks.append("• **기초 지내력 초과:** 45° 분산 접지압(`weq`) > 허용지내력(`qa`). 장비 적재 감량, 기초 두께 또는 지반조사서 실제 `qa` 값을 확인하세요.")
+        if "바퀴지압" in joined:
+            checks.append("• **기초 바퀴지압 초과:** 초기재령 `22.1·fck` 지압강도 초과. 양생강도 확보, 강재 복공판/철판 하중분산 또는 적재 감량이 필요합니다.")
+        if "기초 지압" in joined:
+            checks.append("• **기초 아웃리거 지압 초과:** STEP 0 지압판 크기 `B`를 확대(예: 600→900 mm)하거나 기초 콘크리트 강도를 상향하세요.")
+        if "펀칭" in joined:
+            checks.append("• **펀칭전단 초과:** 최대 윤하중(`Vu`) > `φVc`. 적재 감량, 차체 중량이 작은 장비로 변경 또는 철판 하중분산을 검토하세요.")
+        if "휨" in joined:
+            checks.append("• **슬래브 휨 초과:** STEP 0 J/S 모드를 `슬래브 직하부 J/S`로 전환해 유효스팬(`Leff`)을 줄이거나 적재하중을 감량하세요.")
+        if "보·기둥" in joined:
+            checks.append("• **보·기둥 여유하중 초과:** STEP 0에서 `보 중앙 J/S` 이상 보강을 적용하거나 적재하중 감량·운행경로 조정이 필요합니다.")
+        if not checks:
+            checks.append("• **일반 보강 필요:** STEP 3 상세 산정근거에서 초과 항목의 D/C 비를 확인하고 보강(J/S) 또는 하중 감량을 적용하세요.")
 
     return "\n".join(lines + [""] + checks)
 
@@ -327,7 +353,7 @@ def render_mini_helper(
     pop_label = f"💬 사용 도우미 (NG {len(ng_list)})" if ng_list else "💬 사용 도우미"
 
     container_ctx = (
-        st.popover(pop_label, use_container_width=True)
+        st.popover(pop_label, width="stretch")
         if hasattr(st, "popover")
         else st.expander(pop_label, expanded=False)
     )
@@ -336,22 +362,20 @@ def render_mini_helper(
         st.markdown(f"**📘 {title}**")
         st.caption("외부 API 미사용 · KDS 구현 기준 로컬 안내")
 
-        # 1) 현재 NG 자동 진단 버튼 (NG가 있을 때만 표시)
         if ng_list:
             if st.button(
                 f"🔍 현재 NG({len(ng_list)}건) 원인 바로 보기",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 key=f"mh_{module_key}_ng_diag_btn",
             ):
                 _push_history(
                     hist_key,
                     f"현재 NG({len(ng_list)}건) 원인 진단",
                     "현재 NG 원인 및 체크 포인트",
-                    _build_ng_diagnosis(ng_list),
+                    _build_ng_diagnosis(module_key, ng_list),
                 )
 
-        # 2) 모듈별 추천 질문 버튼 (2열 배치)
         faq_items = [e for e in _KNOWLEDGE_BASE.get(module_key, []) if e.get("btn")]
         for i in range(0, len(faq_items), 2):
             c1, c2 = st.columns(2, gap="small")
@@ -359,7 +383,7 @@ def render_mini_helper(
                 with col:
                     if st.button(
                         str(item["btn"]),
-                        use_container_width=True,
+                        width="stretch",
                         key=f"mh_{module_key}_faq_{item['id']}",
                     ):
                         _push_history(
@@ -369,23 +393,21 @@ def render_mini_helper(
                             str(item["answer"]),
                         )
 
-        # 3) 키워드 검색 폼
         with st.form(key=f"mh_{module_key}_search_form", clear_on_submit=True):
             q_col, b_col = st.columns([3.0, 1.1], gap="small")
             with q_col:
                 q_in = st.text_input(
                     "키워드 검색",
-                    placeholder="예: 지내력, 초기재령, 압괴, T형보...",
+                    placeholder="예: 인발, 풍화암, 지내력, 압괴...",
                     label_visibility="collapsed",
                     key=f"mh_{module_key}_search_in",
                 )
             with b_col:
-                submitted = st.form_submit_button("검색", use_container_width=True)
+                submitted = st.form_submit_button("검색", width="stretch")
             if submitted and q_in.strip():
                 t_res, a_res = _search_knowledge(module_key, q_in.strip())
                 _push_history(hist_key, q_in.strip(), t_res, a_res)
 
-        # 4) 최근 대화 최대 4건 표시
         history: List[Dict[str, str]] = st.session_state.get(hist_key, [])
         if history:
             st.markdown("---")
@@ -393,7 +415,7 @@ def render_mini_helper(
             with h_top1:
                 st.caption(f"최근 안내 ({len(history)}/4)")
             with h_top2:
-                if st.button("지우기", key=f"mh_{module_key}_clear_btn", use_container_width=True):
+                if st.button("지우기", key=f"mh_{module_key}_clear_btn", width="stretch"):
                     st.session_state[hist_key] = []
                     st.rerun()
 

@@ -450,6 +450,8 @@ def build_vertical_joint_opinion_report(
         opinion_html = "<br>".join(
             escape(ln.strip()) for ln in str(custom_opinion).splitlines() if ln.strip()
         )
+    elif total_cnt == 0:
+        opinion_html = "• 선택된 검토 대상 보 부재가 없습니다. 검토 부재를 선택한 후 의견서를 출력하십시오."
     elif ng_total == 0:
         opinion_html = (
             f"• 검토 대상 보 부재 <b>총 {total_cnt}개소</b> 모두 보유 인장측 주근만으로 요구 전단마찰 철근량(Avf) 및 "
@@ -507,7 +509,7 @@ def build_vertical_joint_opinion_report(
             _eng_row("φV<sub>n</sub>", f"{r['phiVn']:.1f}", "kN", f"0.75 × (Vc {r['Vc']:.1f} + min(Vs, Vs,max) {min(r['Vs'], r['Vs_max']):.1f})"),
             _eng_row(
                 "A<sub>sv</sub>", f"{r['Asv']:.1f}", "mm²",
-                cmp_sym="≥" if r["Asv"] >= r["Av_min"] * 0.98 else "&lt;",
+                cmp_sym="≥" if r["Asv"] >= r["Av_min"] - 1e-6 else "&lt;",
                 rhs=f"A<sub>v,min</sub> = {r['Av_min']:.1f} mm²  |  s={st_s:.0f} vs s<sub>max</sub>={r['s_max']:.0f} mm",
                 res="---> O.K." if r["stirrup_detail_ok"] else "---> CHECK",
                 row_cls="chk-ok" if r["stirrup_detail_ok"] else "chk-warn",
@@ -515,7 +517,7 @@ def build_vertical_joint_opinion_report(
         ])
 
         sf_rows = "".join([
-            _eng_row("V<sub>u</sub>", f"{r['Vu']:.1f}", "kN", f"산정방식: {it_meth} (감소계수 {r['reduction_factor']:.3f})"),
+            _eng_row("V<sub>u</sub>", f"{r['Vu']:.1f}", "kN", f"산정방식: {escape(it_meth)} (감소계수 {r['reduction_factor']:.3f})"),
             _eng_row(
                 "V<sub>u</sub>", f"{r['Vu']:.1f}", "kN",
                 cmp_sym="≤" if r["sf_max_ok"] else "&gt;",
@@ -613,7 +615,6 @@ def build_vertical_joint_opinion_report(
 <head>
 <meta charset="utf-8">
 <title>구조검토의견서(수직이어치기) - {escape(site_name)} ({total_cnt}개소)</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
 <style>{_common_report_css()}</style>
 </head>
 <body>
@@ -764,12 +765,26 @@ def build_vertical_joint_opinion_report(
 # =============================================================================
 # 3. 수평 이어치기 다중 부재 A4 구조검토의견서 HTML 빌더
 # =============================================================================
-def _hj_status_meta(hj_res: Dict[str, Any]) -> tuple[str, str, str]:
+def _hj_status_meta(hj_res: Dict[str, Any], anch_res: Optional[Dict[str, Any]] = None) -> tuple[str, str, str]:
     if not hj_res["hj_max_ok"]:
         return "NG (압괴상한 초과)", "p-ng", "ng"
+    if hj_res.get("joint_in_cover_warn", False):
+        return "NG (피복 내 타설불가)", "p-ng", "ng"
+    anch_ng = False
+    if anch_res is not None:
+        anch_ng = (
+            anch_res.get("top", {}).get("status_code") == "INSUFFICIENT"
+            or anch_res.get("bot", {}).get("status_code") == "INSUFFICIENT"
+        )
+    elif not hj_res.get("anch_ok", True):
+        anch_ng = True
+    if hj_res["Avf_req"] > 1e-6:
+        return f"NG (+{hj_res['Avf_req']:.0f} mm²/m)", "p-ng", "ng"
+    if anch_ng:
+        return "NG (정착길이 부족)", "p-ng", "ng"
     if hj_res["hj_ok"]:
         return "OK (보강 불필요)", "p-ok", "ok"
-    return f"NG (+{hj_res['Avf_req']:.0f} mm²/m)", "p-ng", "ng"
+    return "NG (정착·보강 확인)", "p-ng", "ng"
 
 
 def _anch_short_td(z_dict: Dict[str, Any]) -> str:
@@ -849,17 +864,21 @@ def build_horizontal_joint_opinion_report(
         st_l = int(it["st_legs"])
         st_s = float(it["st_spacing"])
 
-        st_txt, _, st_lvl = _hj_status_meta(hj)
+        st_txt, _, st_lvl = _hj_status_meta(hj, an)
+        is_an_ng = (_anch_lvl(an["top"]) == "ng" or _anch_lvl(an["bot"]) == "ng")
+        if is_an_ng:
+            anch_ng_cnt += 1
         if not hj["hj_max_ok"]:
             max_ng_cnt += 1
             ng_briefs.append(f"{lbl}(압괴상한 초과)")
-        elif hj["hj_ok"]:
-            ok_cnt += 1
-        else:
+        elif hj["Avf_req"] > 1e-6:
             rebar_ng_cnt += 1
             ng_briefs.append(f"{lbl}(+{hj['Avf_req']:.0f} mm²/m, s≤{hj['s_req_practical']})")
-        if _anch_lvl(an["top"]) == "ng" or _anch_lvl(an["bot"]) == "ng":
-            anch_ng_cnt += 1
+        elif hj.get("joint_in_cover_warn", False) or is_an_ng or (not hj["hj_ok"]):
+            rebar_ng_cnt += 1
+            ng_briefs.append(f"{lbl}(정착길이 부족)")
+        else:
+            ok_cnt += 1
 
         sec1_rows.append(
             f"<tr>"
@@ -896,9 +915,11 @@ def build_horizontal_joint_opinion_report(
         opinion_html = "<br>".join(
             escape(ln.strip()) for ln in str(custom_opinion).splitlines() if ln.strip()
         )
+    elif total_cnt == 0:
+        opinion_html = "• 선택된 검토 대상 보 부재가 없습니다. 검토 부재를 선택한 후 의견서를 출력하십시오."
     elif ng_total == 0:
         opinion_html = (
-            f"• 검토 대상 보 부재 <b>총 {total_cnt}개소</b> 모두 기존 스터럽 보유량만으로 1m당 필요 수평전단마찰 철근량 및 "
+            f"• 검토 대상 보 부재 <b>총 {total_cnt}개소</b> 모두 기존 스터럽 보유량만으로 1m당 필요 수평전단마찰 철근량, 정착 조건 및 "
             f"콘크리트 압괴 상한강도(Vnh,max)를 충족하므로 <b>추가 보강근 없이 수평이어치기 시공이 가능</b>합니다."
         )
     else:
@@ -940,7 +961,7 @@ def build_horizontal_joint_opinion_report(
         lbl = str(it["label"])
         bw = float(it["bw"])
         H = float(it["H"])
-        st_txt, pill_cls, _ = _hj_status_meta(hj)
+        st_txt, pill_cls, _ = _hj_status_meta(hj, an)
         top_a = an["top"]
         bot_a = an["bot"]
 
@@ -1056,7 +1077,6 @@ def build_horizontal_joint_opinion_report(
 <head>
 <meta charset="utf-8">
 <title>구조검토의견서(수평이어치기) - {escape(site_name)} ({total_cnt}개소)</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
 <style>{_common_report_css()}</style>
 </head>
 <body>

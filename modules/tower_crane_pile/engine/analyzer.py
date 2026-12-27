@@ -147,6 +147,13 @@ def _compute_combo_reactions_fast(
     ys = np.array([c.y_m for c in coords], dtype=float)
     pile_ids = [c.id for c in coords]
 
+    for i in range(n):
+        for j in range(i + 1, n):
+            if math.hypot(float(xs[i] - xs[j]), float(ys[i] - ys[j])) < 1e-4:
+                raise ValueError(
+                    f"말뚝 #{pile_ids[i]}와 #{pile_ids[j]}의 좌표가 동일합니다. 각 말뚝은 서로 다른 위치에 배치해야 합니다."
+                )
+
     x_bar = float(np.mean(xs))
     y_bar = float(np.mean(ys))
     dx = xs - x_bar
@@ -333,8 +340,8 @@ def _solve_flexural_reinforcement(
     fck_MPa: float,
     fy_MPa: float,
     constants: DesignConstants,
-) -> tuple[float, float, float, float, str]:
-    """Return (phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, rebar_spec)."""
+) -> tuple[float, float, float, float, str, bool]:
+    """Return (phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, rebar_spec, rebar_ok)."""
     phi_b = constants.strength_reduction_factors.flexure_tension_controlled
     mat = constants.material_constants
     pcd = constants.pile_cap_design
@@ -367,24 +374,49 @@ def _solve_flexural_reinforcement(
     As_per_m = As_design_mm2 / max(width_m, 1e-6)
 
     chosen_spec = ""
-    standard_spacings = [250, 200, 150, 125, 100]
+    rebar_ok = True
+    standard_spacings = [250, 200, 150, 125]
     for dia in pcd.rebar_candidates_mm:
         bar_area = math.pi * (dia**2) / 4.0
         for sp in standard_spacings:
             provided_per_m = bar_area * (1000.0 / sp)
-            if provided_per_m >= As_per_m and sp >= 125:
+            if provided_per_m >= As_per_m - 1e-6:
                 chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
                 break
         if chosen_spec:
             break
+
+    # 1단 표준 간격 초과 시 1단 @100/@75 → 2단 배근 순차 탐색 (배근 부족 시 NG 플래그)
+    if not chosen_spec:
+        for dia in pcd.rebar_candidates_mm[-2:]:
+            bar_area = math.pi * (dia**2) / 4.0
+            for sp in [100, 75]:
+                provided_per_m = bar_area * (1000.0 / sp)
+                if provided_per_m >= As_per_m - 1e-6:
+                    chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                    break
+            if chosen_spec:
+                break
+
+    if not chosen_spec:
+        for dia in pcd.rebar_candidates_mm[-3:]:
+            bar_area = math.pi * (dia**2) / 4.0
+            for sp in [200, 150, 125, 100]:
+                provided_per_m = 2.0 * bar_area * (1000.0 / sp)
+                if provided_per_m >= As_per_m - 1e-6:
+                    chosen_spec = f"2단 HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                    break
+            if chosen_spec:
+                break
+
     if not chosen_spec:
         dia = pcd.rebar_candidates_mm[-1]
         bar_area = math.pi * (dia**2) / 4.0
-        sp = max(75, int(math.floor(1000.0 * bar_area / max(As_per_m, 1.0) / 10.0) * 10))
-        provided_per_m = bar_area * (1000.0 / sp)
-        chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+        provided_per_m = 2.0 * bar_area * (1000.0 / 100.0)
+        rebar_ok = provided_per_m >= As_per_m - 1e-6
+        chosen_spec = f"2단 HD{dia}@100 ({provided_per_m:,.0f} < 필요 {As_per_m:,.0f} mm²/m — 배근초과)"
 
-    return phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, chosen_spec
+    return phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, chosen_spec, rebar_ok
 
 
 def evaluate_pile_cap_kds(
@@ -410,6 +442,12 @@ def evaluate_pile_cap_kds(
     d_bot = max(0.10, H_cap - pcd.pile_embedment_m - pcd.bottom_rebar_offset_from_pile_head_m)
     d_top = max(0.10, H_cap - pcd.top_cover_to_rebar_center_m)
 
+    # KDS 14 20 22 후판 전단 크기효과계수 λs = min(1.0, sqrt(2 / (1 + 0.004 * d_mm))) (옵션)
+    use_size_eff = design_input.design_constraints.apply_shear_size_effect_lambda_s
+    if use_size_eff is None:
+        use_size_eff = pcd.apply_shear_size_effect_lambda_s
+    lambda_s = min(1.0, math.sqrt(2.0 / (1.0 + 0.004 * (d_bot * 1000.0)))) if use_size_eff else 1.0
+
     coords = geometry.coordinates
     n_piles = len(coords)
     xs = np.array([c.x_m for c in coords], dtype=float)
@@ -425,7 +463,7 @@ def evaluate_pile_cap_kds(
         d_m=d_bot,
         b0_m=b0_mast,
         constants=constants,
-    )
+    ) * lambda_s
     phi_vc_mast = phi_v * vc_mast
 
     J_cx = (d_bot * (c1**3)) / 6.0 + (c1 * (d_bot**3)) / 6.0 + (c2 * d_bot * (c1**2)) / 2.0
@@ -458,13 +496,13 @@ def evaluate_pile_cap_kds(
             d_m=d_bot,
             b0_m=b0_eff,
             constants=constants,
-        )
+        ) * lambda_s
         pile_b0_list.append(b0_eff)
         pile_phi_Vc_list.append(phi_v * vc_p * b0_eff * d_bot * 1000.0)
     pile_phi_Vc_arr = np.asarray(pile_phi_Vc_list, dtype=float)
 
     lam = constants.material_constants.concrete_lambda
-    vc_1way_MPa = pcd.one_way_shear_coeff * lam * math.sqrt(fck)
+    vc_1way_MPa = pcd.one_way_shear_coeff * lam * math.sqrt(fck) * lambda_s
     phi_Vc_1way_x = phi_v * vc_1way_MPa * By * d_bot * 1000.0
     phi_Vc_1way_y = phi_v * vc_1way_MPa * Bx * d_bot * 1000.0
     x_crit = 0.5 * W_m + d_bot
@@ -590,16 +628,16 @@ def evaluate_pile_cap_kds(
     else:
         one_way_gov_Vu, one_way_gov_phi_Vc = max_Vu_1way_y, phi_Vc_1way_y
 
-    phi_Mn_bot_x, As_req_bot_x, As_min_x, As_des_bot_x, spec_bot_x = _solve_flexural_reinforcement(
+    phi_Mn_bot_x, As_req_bot_x, As_min_x, As_des_bot_x, spec_bot_x, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_bot_x, width_m=By, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy, constants=constants
     )
-    phi_Mn_bot_y, As_req_bot_y, As_min_y, As_des_bot_y, spec_bot_y = _solve_flexural_reinforcement(
+    phi_Mn_bot_y, As_req_bot_y, As_min_y, As_des_bot_y, spec_bot_y, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_bot_y, width_m=Bx, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy, constants=constants
     )
-    phi_Mn_top_x, As_req_top_x, _, As_des_top_x, spec_top_x = _solve_flexural_reinforcement(
+    phi_Mn_top_x, As_req_top_x, _, As_des_top_x, spec_top_x, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_top_x, width_m=By, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy, constants=constants
     )
-    phi_Mn_top_y, As_req_top_y, _, As_des_top_y, spec_top_y = _solve_flexural_reinforcement(
+    phi_Mn_top_y, As_req_top_y, _, As_des_top_y, spec_top_y, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_top_y, width_m=Bx, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy, constants=constants
     )
 
@@ -805,6 +843,15 @@ def evaluate_single_design(
         flex_candidates, key=lambda item: item[0] / max(item[1], 1e-6)
     )
 
+    rebar_spec_ok = all(
+        "배근초과" not in spec
+        for spec in (
+            cap_res.rebar_spec_bot_x,
+            cap_res.rebar_spec_bot_y,
+            cap_res.rebar_spec_top_x,
+            cap_res.rebar_spec_top_y,
+        )
+    )
     checks: list[CheckItemResult] = [
         CheckItemResult(
             code="pile_compression",
@@ -917,11 +964,77 @@ def evaluate_single_design(
             capacity=round(gov_phi_Mn, 2),
             unit="kN·m",
             dc_ratio=round(gov_Mu / max(gov_phi_Mn, 1e-6), 4),
-            is_ok=(gov_Mu <= gov_phi_Mn + 1e-6),
+            is_ok=(gov_Mu <= gov_phi_Mn + 1e-6) and rebar_spec_ok,
             governing_combo=gov_flex_combo,
             note=f"지배: {gov_rebar_note} | 상부: {cap_res.rebar_spec_top_x}",
         ),
     ]
+
+    # 기하 제약 검증: (1) 마스트 폭 + 여유거리 확보, (2) 말뚝 기초판 경계 이탈 및 과밀 간섭 차단
+    min_mast_cap = (
+        design_input.crane_loads.mast_base_width_m
+        + 2.0 * consts.pile_cap_design.min_mast_edge_clearance_m
+    )
+    min_cap_side = min(geometry.cap_width_x_m, geometry.cap_width_y_m)
+    if min_cap_side < min_mast_cap - 1e-6:
+        checks.append(
+            CheckItemResult(
+                code="cap_mast_clearance",
+                name="기초판 최소 폭 (마스트 외곽+여유)",
+                category="geometry",
+                demand=round(min_mast_cap, 2),
+                capacity=round(min_cap_side, 2),
+                unit="m",
+                dc_ratio=round(min_mast_cap / max(min_cap_side, 1e-6), 4),
+                is_ok=False,
+                governing_combo="기하조건",
+                note=f"마스트 폭({design_input.crane_loads.mast_base_width_m:.2f}m) + 양측 여유 확보 필수",
+            )
+        )
+
+    out_of_cap_ids = [
+        c.id
+        for c in geometry.coordinates
+        if abs(c.x_m) + 0.5 * pile.diameter_m > 0.5 * geometry.cap_width_x_m + 1e-6
+        or abs(c.y_m) + 0.5 * pile.diameter_m > 0.5 * geometry.cap_width_y_m + 1e-6
+    ]
+    if out_of_cap_ids:
+        checks.append(
+            CheckItemResult(
+                code="pile_out_of_cap",
+                name="말뚝 기초판 경계 내 수납",
+                category="geometry",
+                demand=float(len(out_of_cap_ids)),
+                capacity=0.0,
+                unit="본",
+                dc_ratio=9.99,
+                is_ok=False,
+                governing_combo="기하조건",
+                note=f"기초판 경계 이탈 말뚝: {', '.join(f'P{pid}' for pid in out_of_cap_ids)}",
+            )
+        )
+
+    min_pair_dist = float("inf")
+    for i_p, p1 in enumerate(geometry.coordinates):
+        for p2 in geometry.coordinates[i_p + 1 :]:
+            d_pair = math.hypot(p1.x_m - p2.x_m, p1.y_m - p2.y_m)
+            if d_pair < min_pair_dist:
+                min_pair_dist = d_pair
+    if min_pair_dist < pile.diameter_m - 1e-6:
+        checks.append(
+            CheckItemResult(
+                code="pile_overlap",
+                name="말뚝 간 물리적 겹침(간섭)",
+                category="geometry",
+                demand=round(pile.diameter_m, 3),
+                capacity=round(min_pair_dist, 3),
+                unit="m",
+                dc_ratio=round(pile.diameter_m / max(min_pair_dist, 1e-6), 4),
+                is_ok=False,
+                governing_combo="기하조건",
+                note=f"최소 중심간격 {min_pair_dist:.3f}m < 말뚝 직경 {pile.diameter_m:.3f}m",
+            )
+        )
 
     failed_codes = [c.code for c in checks if not c.is_ok]
     failed_reasons = [

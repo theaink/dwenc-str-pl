@@ -82,7 +82,7 @@ def render_home() -> None:
                 f"{mod.short_name} 시작하기 →",
                 key=f"launch_{mod.id}",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
             ):
                 st.session_state.active_module = mod.id
                 st.rerun()

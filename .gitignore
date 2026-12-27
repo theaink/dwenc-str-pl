@@ -9,3 +9,6 @@ venv/
 Thumbs.db
 *.tmp
 *.bak
+*.lock
+data/user_equip_prefs.json
+data/user_tower_crane_prefs.json

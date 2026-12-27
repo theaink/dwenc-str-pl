@@ -29,9 +29,13 @@ def test_registry_has_3_active_modules_and_2_upcoming() -> None:
 
 
 def test_existing_equip_load_engine_no_regression() -> None:
-    """Verify existing equip_load calculation engine and 1,422-item DB operate without regression."""
+    """Verify existing equip_load calculation engine and sanitized mobile equipment DB operate without regression."""
     ordered_db, equip_map = load_equipment_db()
-    assert len(ordered_db) >= 1400
+    # 70 stationary tower cranes with 0 kg / unit-typo weights were purged (moved to Module 3 Crane DB)
+    assert len(ordered_db) >= 1340
+    assert all(row.get("category") != "타워크레인" for row in ordered_db)
+    assert all(float(row.get("weight_kg", 0.0)) > 0.0 for row in ordered_db)
+    assert all(float(row.get("gross_kg", 0.0)) >= float(row.get("weight_kg", 0.0)) for row in ordered_db)
     cmn = {
         "Im": 1.30,
         "js_mode": "보 중앙 J/S",

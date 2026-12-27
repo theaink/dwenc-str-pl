@@ -58,9 +58,16 @@ def _append_bottom_disclaimer(ws, row_idx: int, disclaimer: str, max_col: int) -
     ws.row_dimensions[r].height = 24
 
 
+def _safe_excel_val(val: object) -> object:
+    """Prevent Excel formula injection on untrusted text strings (leading =, +, -, @)."""
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@"):
+        return "'" + val
+    return val
+
+
 def _write_title(ws, row: int, title: str, max_col: int) -> int:
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=max_col)
-    c = ws.cell(row=row, column=1, value=title)
+    c = ws.cell(row=row, column=1, value=_safe_excel_val(title))
     c.fill = _FILL_TITLE
     c.font = _FONT_TITLE
     c.alignment = Alignment(horizontal="left", vertical="center", indent=1)
@@ -97,7 +104,7 @@ def _write_table(
     r_curr = first_data
     for row_vals in rows:
         for col_idx, val in enumerate(row_vals, start=1):
-            cell = ws.cell(row=r_curr, column=col_idx, value=val)
+            cell = ws.cell(row=r_curr, column=col_idx, value=_safe_excel_val(val))
             cell.font = _FONT_BODY
             cell.border = _BORDER_ALL
             is_num = isinstance(val, (int, float)) and not isinstance(val, bool)

@@ -109,6 +109,8 @@ class PileCapDesignConstants(BaseModel):
     alpha_s_edge: float
     alpha_s_corner: float
     rebar_candidates_mm: list[int]
+    min_mast_edge_clearance_m: float = 0.25
+    apply_shear_size_effect_lambda_s: bool = False
 
 
 class OptimizationRules(BaseModel):

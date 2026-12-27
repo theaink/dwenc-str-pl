@@ -1,4 +1,4 @@
-"""사내 공용 접근 인증 게이트 & 관리자 보안코드 검증 모듈."""
+"""사내 공용 접근 인증 게이트 & 관리자(전문가) 보안코드 검증 모듈."""
 
 import os
 import streamlit as st
@@ -8,6 +8,32 @@ ADMIN_SECURITY_CODE = os.environ.get(
     "EXCEL_SECURITY_CODE",
     os.environ.get("ADMIN_PRECISION_CODE", "ekaekd"),
 )
+
+
+def is_admin_unlocked() -> bool:
+    """관리자/전문가 보안코드 해제 상태 단일 조회 (전 모듈 공용)."""
+    return bool(
+        st.session_state.get("precision_unlocked", False)
+        or st.session_state.get("excel_export_unlocked", False)
+    )
+
+
+def unlock_admin_mode() -> None:
+    """관리자/전문가 모드 일괄 활성화."""
+    st.session_state.precision_unlocked = True
+    st.session_state.excel_export_unlocked = True
+
+
+def lock_admin_mode() -> None:
+    """관리자/전문가 모드 일괄 잠금."""
+    st.session_state.precision_unlocked = False
+    st.session_state.excel_export_unlocked = False
+
+
+def lock_platform_session() -> None:
+    """플랫폼 화면 잠금 시 공용 인증 및 모든 관리자/전문가 권한 플래그를 완전 초기화."""
+    st.session_state.authenticated = False
+    lock_admin_mode()
 
 
 def require_authentication() -> None:
@@ -66,9 +92,9 @@ def require_authentication() -> None:
         }
     </style>
     <div class="dw-auth-card">
-        <div class="dw-auth-brand">DAEWOO E&C</div>
+        <div class="dw-auth-brand">DAEWOO E&amp;C</div>
         <div class="dw-auth-title">건축구조 기술지원 통합 플랫폼</div>
-        <div class="dw-auth-sub">RC 보 이어치기 · 골조 건설장비 운행 검토 · 현장 구조지원 모듈<br/>접속을 위해 사내 공용 접근 코드를 입력해 주세요.</div>
+        <div class="dw-auth-sub">골조 건설장비 운행 · RC 보 이어치기 · 타워크레인 말뚝기초 검토<br/>접속을 위해 사내 공용 접근 코드를 입력해 주세요.</div>
         <span class="dw-auth-badge">🔒 사내 공용 접근 인증</span>
     </div>
     """,
@@ -82,7 +108,7 @@ def require_authentication() -> None:
             placeholder="접근 코드 입력 후 Enter 또는 접속하기 클릭",
             max_chars=24,
         )
-        submitted = st.form_submit_button("🔓 플랫폼 접속하기", type="primary", use_container_width=True)
+        submitted = st.form_submit_button("🔓 플랫폼 접속하기", type="primary", width="stretch")
         if submitted:
             if input_code.strip() == ACCESS_CODE:
                 st.session_state.authenticated = True
@@ -100,5 +126,5 @@ def require_authentication() -> None:
 
 
 def verify_admin_security_code(code: str) -> bool:
-    """보안코드 검증 (엑셀 계산서 다운로드 및 정밀모드 공용)."""
+    """보안코드 검증 (엑셀 계산서 다운로드 · 정밀모드 · MIDAS 전문가모드 공용)."""
     return (code or "").strip() == ADMIN_SECURITY_CODE

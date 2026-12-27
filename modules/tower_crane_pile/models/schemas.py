@@ -115,6 +115,10 @@ class DesignConstraints(BaseModel):
         gt=0.0,
         description="수평거동(1D FEM) 및 MIDAS 해석 모델링용 말뚝 길이 (미지정 시 주상도/기본값 적용)",
     )
+    apply_shear_size_effect_lambda_s: bool | None = Field(
+        default=None,
+        description="KDS 14 20 22 후판 전단 크기효과계수(λs) 적용 여부 (미지정 시 YAML 기본값)",
+    )
 
     @model_validator(mode="before")
     @classmethod

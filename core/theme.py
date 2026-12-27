@@ -4,12 +4,9 @@ import streamlit as st
 
 PLATFORM_CSS = """
 <style>
-    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css');
-    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800;900&display=swap');
-
-    /* 전체 기본 폰트 통일 */
+    /* 전체 기본 폰트 통일 (폐쇄망/현장 오프라인 렌더링 지연 방지를 위해 로컬 시스템 폰트 즉시 적용) */
     html, body, .stApp, h1, h2, h3, h4, button, input, textarea, label, p, li, td, th, svg text {
-        font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', sans-serif !important;
+        font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', sans-serif !important;
         font-variant-numeric: tabular-nums;
     }
     [data-testid="stIconMaterial"], .material-symbols-rounded, .material-symbols-outlined {
@@ -1264,3 +1261,12 @@ def render_section_header(title: str, right_badge: str = "", step_label: str = "
         f'</div></div>',
         unsafe_allow_html=True,
     )
+
+
+def render_html_preview(html_doc: str, height: int = 1300) -> None:
+    """A4 HTML 보고서 실시간 미리보기 렌더링 (Streamlit 1.6x st.iframe 우선 사용, 하위 버전 호환)."""
+    if hasattr(st, "iframe"):
+        st.iframe(html_doc, height=height)
+    else:
+        import streamlit.components.v1 as components
+        components.html(html_doc, height=height, scrolling=True)

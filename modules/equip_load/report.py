@@ -23,6 +23,30 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from modules.equip_load.db import load_equipment_db
 
 
+def _safe_excel_str(val: Any) -> str:
+    """사용자 입력 문자열의 엑셀 수식 인젝션(=, +, -, @ 시작) 방지."""
+    s = str(val if val is not None else "")
+    if s.lstrip().startswith(("=", "+", "-", "@")):
+        return " " + s
+    return s
+
+
+def _excel_phi_mn_expr(inact_expr: str, as_cell: str, d_cell: str, fck_cell: str, fy_cell: str = "$D$6") -> str:
+    """KDS 14 20 10·20 변형률 적합 및 최대철근비(c/d<=3/7) 반영 슬래브 φMn 엑셀 수식 조각."""
+    beta1 = f"MAX(0.65,0.8-0.05*MAX(0,{fck_cell}-28)/7)"
+    amax = f"({beta1}*(3/7)*{d_cell})"
+    araw = f"(({as_cell}*{fy_cell})/(0.85*MAX({fck_cell},0.001)*1000))"
+    aeff = f"MIN({araw},{amax})"
+    teff = f"MIN({as_cell}*{fy_cell},0.85*{fck_cell}*1000*{aeff})"
+    ceff = f"({aeff}/{beta1})"
+    epst = f"(0.003*({d_cell}-{ceff})/MAX({ceff},0.000001))"
+    phi = f"MIN(0.85,MAX(0.65,0.65+0.2*({epst}-{fy_cell}/200000)/0.003))"
+    return (
+        f"=IF(OR({inact_expr},{as_cell}<=0,{d_cell}<=0,{fck_cell}<=0,{fy_cell}<=0),0,"
+        f"ROUND({phi}*{teff}*({d_cell}-{aeff}/2)/1000000,1))"
+    )
+
+
 def _status_td(text: str, level: str) -> str:
     """별도 내부 박스(셀 밖 돌출 원인) 없이 td 셀 자체에 배경·색상과 2줄(판정 / 사유) 구조 적용."""
     cls = {
@@ -573,7 +597,6 @@ def build_html_opinion_report(
 <head>
 <meta charset="utf-8">
 <title>구조검토의견서 - {escape(project.get('site_name', '현장명'))}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
 <style>
   @page {{ size: A4 portrait; margin: 12mm 12mm; }}
   * {{
@@ -1019,19 +1042,19 @@ def build_excel_workbook_bytes(
     r_db = db_start_row
     for item in ordered_db:
         ws4.append([
-            item.get("model", ""),
-            item.get("category", ""),
-            item.get("sub_category", ""),
-            item.get("maker", ""),
+            _safe_excel_str(item.get("model", "")),
+            _safe_excel_str(item.get("category", "")),
+            _safe_excel_str(item.get("sub_category", "")),
+            _safe_excel_str(item.get("maker", "")),
             float(item.get("spec", 0) or 0),
-            item.get("unit", ""),
+            _safe_excel_str(item.get("unit", "")),
             float(item.get("weight_kg", 0) or 0),
             float(item.get("gross_kg", 0) or 0),
             float(item.get("length_mm", 0) or 0),
             float(item.get("width_mm", 0) or 0),
             float(item.get("wheelbase_mm", 0) or 0),
             float(item.get("track_mm", 0) or 0),
-            item.get("source", ""),
+            _safe_excel_str(item.get("source", "")),
             "O" if item.get("is_rep") else "",
         ])
         r_db += 1
@@ -1201,14 +1224,14 @@ def build_excel_workbook_bytes(
         r = z_start + idx
         has_name = bool(str(z.get("name", "")).strip())
         in_vals = [
-            z.get("name", "") if has_name else "",
-            z.get("active", "X") if has_name else "",
-            z.get("struct_type", "RC라멘") if has_name else "",
+            _safe_excel_str(z.get("name", "")) if has_name else "",
+            _safe_excel_str(z.get("active", "X")) if has_name else "",
+            _safe_excel_str(z.get("struct_type", "RC라멘")) if has_name else "",
             int(round(float(z.get("h_mm", 0) or 0))) if has_name else "",
             float(z.get("fck", 0) or 0) if has_name else "",
-            z.get("rebar_dia", "D13") if has_name else "",
+            _safe_excel_str(z.get("rebar_dia", "D13")) if has_name else "",
             int(round(float(z.get("rebar_spacing", 200) or 200))) if has_name else "",
-            z.get("top_rebar_dia", z.get("rebar_dia", "D13")) if has_name else "",
+            _safe_excel_str(z.get("top_rebar_dia", z.get("rebar_dia", "D13"))) if has_name else "",
             int(round(float(z.get("top_rebar_spacing", z.get("rebar_spacing", 200)) or 200))) if has_name else "",
             float(z.get("Ls_m", 0) or 0) if has_name else "",
             float(z.get("Lg_m", 0) or 0) if has_name else "",
@@ -1234,8 +1257,8 @@ def build_excel_workbook_bytes(
         ab_bot = _ks_bar_area_excel_expr(f"F{r}")
         ab_top = _ks_bar_area_excel_expr(f"H{r}")
 
-        # N: 유효춤 d = MAX(D-30, 10)
-        ws2.cell(r, 14, f"=IF({inact},0,MAX(D{r}-30,10))").number_format = "0.0"
+        # N: 유효춤 d = IF(D<=30, 0, D-30)
+        ws2.cell(r, 14, f"=IF(OR({inact},D{r}<=30),0,D{r}-30)").number_format = "0.0"
         # O: 하부 철근량 As+ (mm²/m) — 셀 O{r}를 φMn+ 수식이 직접 참조하므로 수식이 매우 짧고 명확해짐!
         ws2.cell(r, 15, f"=IF(OR({inact},G{r}<=0),0,ROUND(IFERROR(({ab_bot})*(1000/G{r}),0),1))").number_format = "#,##0.0"
         # P: 상부 철근량 As- (mm²/m) — 미입력 시 하부근 동일 자동 폴백
@@ -1243,11 +1266,11 @@ def build_excel_workbook_bytes(
         # Q: 최소철근비 ρ_min = MIN(As+, As-) / (1000 * h)
         ws2.cell(r, 17, f"=IF(OR({inact},D{r}<=0),0,MIN(O{r},P{r})/(1000*D{r}))").number_format = "0.000%"
         # R: 등가 여유하중 Lavail = L + 0.75 * Drem (내수압 기본 50)
-        ws2.cell(r, 18, f'=IF({inact},0,IF(C{r}="기초(내수압포함)",IF(L{r}>0,L{r},50),L{r}+0.75*M{r}))').number_format = "0.0"
-        # S: 중앙 하부 설계휨강도 φMn+ = 0.85 * As+ * fy * (d - a/2) / 10^6  (a = As+*fy / (0.85*fck*1000))
-        ws2.cell(r, 19, f"=IF(OR({inact},O{r}<=0),0,ROUND(0.85*O{r}*$D$6*(N{r}-(O{r}*$D$6)/(2*0.85*MAX(E{r},1)*1000))/1000000,1))").number_format = "0.0"
-        # T: 단부 상부 설계휨강도 φMn- = 0.85 * As- * fy * (d - a/2) / 10^6
-        ws2.cell(r, 20, f"=IF(OR({inact},P{r}<=0),0,ROUND(0.85*P{r}*$D$6*(N{r}-(P{r}*$D$6)/(2*0.85*MAX(E{r},1)*1000))/1000000,1))").number_format = "0.0"
+        ws2.cell(r, 18, f'=IF({inact},0,IF(C{r}="기초(내수압포함)",IF(L{r}>0,L{r},50),MAX(0,L{r})+0.75*MAX(0,M{r})))').number_format = "0.0"
+        # S: 중앙 하부 설계휨강도 φMn+ (KDS 14 20 10·20 변형률 적합 & c/d<=3/7 반영)
+        ws2.cell(r, 19, _excel_phi_mn_expr(inact, f"O{r}", f"N{r}", f"E{r}")).number_format = "0.0"
+        # T: 단부 상부 설계휨강도 φMn- (KDS 14 20 10·20 변형률 적합 & c/d<=3/7 반영)
+        ws2.cell(r, 20, _excel_phi_mn_expr(inact, f"P{r}", f"N{r}", f"E{r}")).number_format = "0.0"
         # U: 2방향 펀칭전단강도 φVc = 0.75 * 0.33 * λs * MIN(SQRT(fck),8.4) * 4*(200+d) * d / 1000 (KDS 14 20 22:2022)
         dp_ex = f"MAX(D{r}-30,0)"
         lams_ex = f"MIN(1,SQRT(2/(1+0.004*{dp_ex})))"
@@ -1374,10 +1397,10 @@ def build_excel_workbook_bytes(
     for idx, c_in in enumerate(cases_padded):
         r = e_start + idx
         ws2.cell(r, 1, idx + 1)
-        ws2.cell(r, 2, c_in["model"])
-        ws2.cell(r, 5, c_in["zone"])
+        ws2.cell(r, 2, _safe_excel_str(c_in["model"]))
+        ws2.cell(r, 5, _safe_excel_str(c_in["zone"]))
         ws2.cell(r, 7, c_in["ovr"] if c_in["ovr"] is not None else "")
-        ws2.cell(r, 25, c_in["outrigger"])
+        ws2.cell(r, 25, _safe_excel_str(c_in["outrigger"]))
 
         # DB 조회 수식 (C, D, F 및 AB~AE)
         m_db = f"MATCH(B{r},{db_rng_a},0)"
@@ -1406,7 +1429,9 @@ def build_excel_workbook_bytes(
         # I(9): 동적 총하중 Pd = H * Im($A$6)
         ws2.cell(r, 9, f'=IF(H{r}="","",ROUND(H{r}*$A$6,1))')
 
-        # 구역 참조 표현식
+        # 구역 참조 표현식 (비활성 구역 'X' 시 Python 엔진과 동일하게 중간값 0 및 '구역미검토' 처리)
+        zact = _z_idx("B", r, '"X"')    # 검토 활성 여부 (O/X)
+        zinact = f'({zact}<>"O")'
         zt = _z_idx("C", r, '""')       # 구조형식
         zh = _z_idx("D", r, "0")        # 두께 h
         zfck = _z_idx("E", r, "0")      # 강도 fck
@@ -1427,29 +1452,29 @@ def build_excel_workbook_bytes(
         a_mat = f"MAX((AC{r}+2*{zh}/1000)*(AD{r}+2*{zh}/1000),0.1)"
         ws2.cell(
             r, 10,
-            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF(AND({zt}<>"기초(내수압포함)",OR($B$6="보 중앙 J/S",$B$6="슬래브 직하부 J/S")),"-",ROUND(IF({zt}="기초(내수압포함)",{a_mat},IF({zt}="RC라멘",{a_sub},{a_fp_girder})),2))))',
+            f'=IF({empty_guard},"",IF(OR(C{r}="미등록",{zinact}),"-",IF(AND({zt}<>"기초(내수압포함)",OR($B$6="보 중앙 J/S",$B$6="슬래브 직하부 J/S")),"-",ROUND(IF({zt}="기초(내수압포함)",{a_mat},IF({zt}="RC라멘",{a_sub},{a_fp_girder})),2))))',
         )
-        # K(11): 1차 등분포하중 weq = ROUND(I / J, 1) — 바로 옆 셀(I, J)끼리 나누어 수식이 한눈에 읽힘!
-        ws2.cell(r, 11, f'=IF({empty_guard},"",IF(OR(C{r}="미등록",J{r}="-"),"-",ROUND(I{r}/MAX(J{r},0.1),1)))')
-        # L(12): 1차 판정 (보·기둥)
+        # K(11): 1차 등분포하중 weq = ROUND(I / J, 1)
+        ws2.cell(r, 11, f'=IF({empty_guard},"",IF(OR(C{r}="미등록",{zinact},J{r}="-"),"-",ROUND(I{r}/MAX(J{r},0.1),1)))')
+        # L(12): 1차 판정 (보·기둥 — 무활하중 지붕 Lavail=0 에서도 Python 엔진과 100% 동일하게 J/S 또는 NG 판정)
         ws2.cell(
             r, 12,
-            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zlav}<=0,"구역미검토",IF(AND({zt}<>"기초(내수압포함)",OR($B$6="보 중앙 J/S",$B$6="슬래브 직하부 J/S")),"OK (J/S 하부전달)",IF(K{r}<={zlav},"OK ("&TEXT({zlav},"0.0")&")","NG ("&TEXT({zlav},"0.0")&")")))))',
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zinact},"구역미검토",IF(AND({zt}<>"기초(내수압포함)",OR($B$6="보 중앙 J/S",$B$6="슬래브 직하부 J/S")),"OK (J/S 하부전달)",IF(K{r}<={zlav},"OK ("&TEXT({zlav},"0.0")&")","NG ("&TEXT({zlav},"0.0")&")")))))',
         )
 
         # M(13): 2차 유효스팬 Leff (m) — 슬래브 직하부 J/S 시에만 MIN(Ls, $C$6)
         ws2.cell(
             r, 13,
-            f'=IF(OR({empty_guard},C{r}="미등록"),"",IF({zt}="기초(내수압포함)",0,IF($B$6="슬래브 직하부 J/S",MIN({zls},MAX($C$6,0.5)),{zls})))',
+            f'=IF(OR({empty_guard},C{r}="미등록"),"",IF(OR({zinact},{zt}="기초(내수압포함)",{zls}<=0),0,IF($B$6="슬래브 직하부 J/S",MIN({zls},MAX($C$6,0.5)),{zls})))',
         )
-        # N(14): 중앙 고정하중 정모멘트 MD+ (무량판 주열대 0.041*wD*Leff^2 / RC라멘 wD*Leff^2/14)
+        # N(14): 중앙 고정하중 정모멘트 MD+
         zd_add = _z_idx("W", r, "0")
-        wd_expr = f"(24*{zh}/1000+{zd_add})"
+        wd_expr = f"(24*{zh}/1000+MAX(0,{zd_add}))"
         ws2.cell(
             r, 14,
-            f'=IF(M{r}="","",IF({zt}="기초(내수압포함)",0,ROUND(IF({zt}="무량판",0.041*{wd_expr}*(M{r}^2),{wd_expr}*(M{r}^2)/14),2)))',
+            f'=IF(M{r}="","",IF(OR({zinact},{zt}="기초(내수압포함)",M{r}<=0),0,ROUND(IF({zt}="무량판",0.041*{wd_expr}*(M{r}^2),{wd_expr}*(M{r}^2)/14),2)))',
         )
-        # O(15): 중앙 장비 이동하중 정모멘트 Meq+ — M{r}(Leff), I{r}(Pd), AC{r}(Lw), AD{r}(Bw) 직접 참조!
+        # O(15): 중앙 장비 이동하중 정모멘트 Meq+
         fax = f'IF(C{r}="지게차",0.9,0.5)'
         beff_rc = f"MAX(AD{r}+0.85*M{r}+0.4,0.5)"
         m_unit_rc = f"((({fax}*I{r}*M{r}/4)+((1-{fax})*I{r}*MAX(0,M{r}-AC{r})/4))/{beff_rc})"
@@ -1457,37 +1482,37 @@ def build_excel_workbook_bytes(
         m_fp_pos = f"(0.72*(I{r}/MAX((AC{r}+0.28*M{r})*(AD{r}+0.28*M{r}),0.1))*0.0442*(M{r}^2)*{fp_jf})"
         ws2.cell(
             r, 15,
-            f'=IF(M{r}="","",IF({zt}="기초(내수압포함)",0,ROUND(IF({zt}="무량판",{m_fp_pos},0.72*{m_unit_rc}),2)))',
+            f'=IF(M{r}="","",IF(OR({zinact},{zt}="기초(내수압포함)",M{r}<=0),0,ROUND(IF({zt}="무량판",{m_fp_pos},0.72*{m_unit_rc}),2)))',
         )
-        # P(16): 중앙 계수 정모멘트 +Mu = ROUND(1.2*N + 1.6*O, 1) — 아주 직관적!
-        ws2.cell(r, 16, f'=IF(M{r}="","",IF({zt}="기초(내수압포함)",0,ROUND(1.2*N{r}+1.6*O{r},1)))')
+        # P(16): 중앙 계수 정모멘트 +Mu = ROUND(1.2*N + 1.6*O, 1)
+        ws2.cell(r, 16, f'=IF(M{r}="","",IF(OR({zinact},{zt}="기초(내수압포함)",M{r}<=0),0,ROUND(1.2*N{r}+1.6*O{r},1)))')
         # Q(17): 2차-① 중앙 하부근 판정 (+Mu <= φMn+)
         ws2.cell(
             r, 17,
-            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zt}="기초(내수압포함)","지압검토(하단)",IF({zpm_pos}<=0,"구역미검토",IF(P{r}<={zpm_pos},"OK ("&TEXT(P{r}/{zpm_pos},"0%")&")","NG ("&TEXT(P{r}/{zpm_pos},"0%")&")")))))',
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zinact},"구역미검토",IF({zt}="기초(내수압포함)","지압검토(하단)",IF(OR({zls}<=0,{zpm_pos}<=0),"구역미검토",IF(P{r}<={zpm_pos},"OK ("&TEXT(P{r}/{zpm_pos},"0%")&")","NG ("&TEXT(P{r}/{zpm_pos},"0%")&")"))))))',
         )
 
-        # R(18): 단부 고정하중 부모멘트 MD- (무량판 주열대 0.085*wD*Leff^2 / RC라멘 wD*Leff^2/10)
+        # R(18): 단부 고정하중 부모멘트 MD-
         ws2.cell(
             r, 18,
-            f'=IF(M{r}="","",IF({zt}="기초(내수압포함)",0,ROUND(IF({zt}="무량판",0.085*{wd_expr}*(M{r}^2),{wd_expr}*(M{r}^2)/10),2)))',
+            f'=IF(M{r}="","",IF(OR({zinact},{zt}="기초(내수압포함)",M{r}<=0),0,ROUND(IF({zt}="무량판",0.085*{wd_expr}*(M{r}^2),{wd_expr}*(M{r}^2)/10),2)))',
         )
-        # S(19): 단부 장비 이동하중 부모멘트 Meq- (무량판 1.35*Meq+ / RC라멘 MAX(단일스팬 0.385*M0, 내부지점 양스팬 걸침 영향선))
+        # S(19): 단부 장비 이동하중 부모멘트 Meq-
         xs_rc = f"MAX(0,M{r}-AC{r}/2)"
         m_strad_rc = f"IF(M{r}>0,(I{r}*{xs_rc}*(M{r}^2-({xs_rc}^2))/(4*(M{r}^2)))/{beff_rc},0)"
         ws2.cell(
             r, 19,
-            f'=IF(M{r}="","",IF({zt}="기초(내수압포함)",0,ROUND(IF({zt}="무량판",1.35*{m_fp_pos},MAX(0.385*{m_unit_rc},{m_strad_rc})),2)))',
+            f'=IF(M{r}="","",IF(OR({zinact},{zt}="기초(내수압포함)",M{r}<=0),0,ROUND(IF({zt}="무량판",1.35*{m_fp_pos},MAX(0.385*{m_unit_rc},{m_strad_rc})),2)))',
         )
         # T(20): 단부 계수 부모멘트 -Mu = ROUND(1.2*R + 1.6*S, 1)
-        ws2.cell(r, 20, f'=IF(M{r}="","",IF({zt}="기초(내수압포함)",0,ROUND(1.2*R{r}+1.6*S{r},1)))')
+        ws2.cell(r, 20, f'=IF(M{r}="","",IF(OR({zinact},{zt}="기초(내수압포함)",M{r}<=0),0,ROUND(1.2*R{r}+1.6*S{r},1)))')
         # U(21): 2차-② 단부 상부근 판정 (-Mu <= φMn-)
         ws2.cell(
             r, 21,
-            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zt}="기초(내수압포함)","지압검토(하단)",IF({zpm_neg}<=0,"구역미검토",IF(T{r}<={zpm_neg},"OK ("&TEXT(T{r}/{zpm_neg},"0%")&")","NG ("&TEXT(T{r}/{zpm_neg},"0%")&")")))))',
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zinact},"구역미검토",IF({zt}="기초(내수압포함)","지압검토(하단)",IF(OR({zls}<=0,{zpm_neg}<=0),"구역미검토",IF(T{r}<={zpm_neg},"OK ("&TEXT(T{r}/{zpm_neg},"0%")&")","NG ("&TEXT(T{r}/{zpm_neg},"0%")&")"))))))',
         )
 
-        # V(22): 최대 윤하중 Pw (차종·총중량·윤거 기반 6단계 분배율: 지게차 0.45 / 고소대 0.40 / 궤도·4축+ 0.20 / 3축 0.25 / 2축 0.35)
+        # V(22): 최대 윤하중 Pw
         sub_db = f"INDEX('4_장비제원_DB'!$C${db_start_row}:$C${db_end_row},{m_db})"
         crw_cats = (
             f'OR(C{r}="굴삭기",C{r}="굴착기",C{r}="불도저",C{r}="천공기",'
@@ -1496,10 +1521,10 @@ def build_excel_workbook_bytes(
         )
         is_crw_ex = f'OR(ISNUMBER(SEARCH("크로울러",{sub_db})),ISNUMBER(SEARCH("크롤러",{sub_db})),AND({tr_db}<=0,{crw_cats}))'
         wf_ex = f'IF(C{r}="지게차",0.45,IF(C{r}="고소작업대",0.40,IF({is_crw_ex},0.20,IF(H{r}>300,0.20,IF(H{r}>180,0.25,0.35)))))'
-        ws2.cell(r, 22, f'=IF(H{r}="","",ROUND(H{r}*{wf_ex},1))')
+        ws2.cell(r, 22, f'=IF(H{r}="","",IF({zinact},0,ROUND(H{r}*{wf_ex},1)))')
         # W(23): 계수 펀칭전단력 Vu = ROUND(1.6 * $A$6 * V, 1)
-        ws2.cell(r, 23, f'=IF(V{r}="","",ROUND(1.6*$A$6*V{r},1))')
-        # X(24): 3차 바퀴 펀칭/지압 판정 (기초+아웃리거=아웃리거지압, 기초 미전개=바퀴지압 22.1*fck vs φVc)
+        ws2.cell(r, 23, f'=IF(V{r}="","",IF({zinact},0,ROUND(1.6*$A$6*V{r},1)))')
+        # X(24): 3차 바퀴 펀칭/지압 판정
         b_coeff_ex = "(0.65*0.85*$F$6*$F$6/1000)"
         fck_req_ex = f"ROUND(ROUND(Z{r}*1.6,1)/{b_coeff_ex},2)"
         wb_cap_ex = f"ROUND(0.65*0.85*MAX({zfck},0)*200*200/1000,1)"
@@ -1520,7 +1545,7 @@ def build_excel_workbook_bytes(
         )
         ws2.cell(
             r, 24,
-            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zt}="기초(내수압포함)",{mat_s3_ex},IF({zpvc}<=0,"구역미검토",IF({zfck}<$E$6,"NG(강도미달)",IF(W{r}<={zpvc},"OK ("&TEXT(W{r}/{zpvc},"0%")&")","NG ("&TEXT(W{r}/{zpvc},"0%")&")"))))))',
+            f'=IF({empty_guard},"",IF(C{r}="미등록","-",IF({zinact},"구역미검토",IF({zt}="기초(내수압포함)",{mat_s3_ex},IF({zpvc}<=0,"구역미검토",IF({zfck}<$E$6,"NG(강도미달)",IF(W{r}<={zpvc},"OK ("&TEXT(W{r}/{zpvc},"0%")&")","NG ("&TEXT(W{r}/{zpvc},"0%")&")")))))))',
         )
 
         # Z(26): 아웃리거 축하중 Pout = IF(Y="검토", ROUND(H*0.7, 1), 0)
@@ -1674,9 +1699,9 @@ def build_excel_workbook_bytes(
     ws1.row_dimensions[1].height = 32
 
     meta1 = [
-        ("사 업 명", project.get("site_name", "(현장명 입력)"), "검 토 일", project.get("review_date", datetime.now().strftime("%Y-%m-%d"))),
-        ("작 성 자", project.get("author", "㈜대우건설 건축기술팀"), "연 락 처", project.get("contact", "T : 02-2288-2788")),
-        ("검 토 자", project.get("reviewer", "㈜대우건설 건축기술팀"), "제    목", project.get("doc_title", "지하주차장 골조 건설장비 운행 구조안전성 검토")),
+        ("사 업 명", _safe_excel_str(project.get("site_name", "(현장명 입력)")), "검 토 일", _safe_excel_str(project.get("review_date", datetime.now().strftime("%Y-%m-%d")))),
+        ("작 성 자", _safe_excel_str(project.get("author", "㈜대우건설 건축기술팀")), "연 락 처", _safe_excel_str(project.get("contact", "T : 02-2288-2788"))),
+        ("검 토 자", _safe_excel_str(project.get("reviewer", "㈜대우건설 건축기술팀")), "제    목", _safe_excel_str(project.get("doc_title", "지하주차장 골조 건설장비 운행 구조안전성 검토"))),
     ]
     for idx, (k1, v1, k2, v2) in enumerate(meta1, start=3):
         ws1.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=2)

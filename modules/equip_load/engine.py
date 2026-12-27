@@ -93,12 +93,22 @@ def calc_bar_area_per_m(dia_val: Any, spacing_mm: float) -> float:
 
 
 def calc_phi_mn(as_m: float, h_mm: float, fck: float, fy: float) -> float:
-    """단위폭(1m) 슬래브 설계휨강도 φMn (kN·m/m), φ=0.85, d=h-30mm."""
-    if as_m <= 0 or h_mm <= 0:
+    """단위폭(1m) 슬래브 설계휨강도 φMn (kN·m/m, KDS 14 20 10·20 변형률 적합 및 최대철근비 한계 반영)."""
+    as_r = round(float(as_m or 0.0), 1)
+    if as_r <= 0.0 or h_mm <= 30.0 or fck <= 0.0 or fy <= 0.0:
         return 0.0
-    d_eff = max(h_mm - 30.0, 10.0)
-    a = (as_m * fy) / (0.85 * max(fck, 1.0) * 1000.0)
-    return round(0.85 * as_m * fy * (d_eff - a / 2.0) / 1_000_000.0, 1)
+    d_eff = h_mm - 30.0
+    beta1 = max(0.65, 0.80 - 0.05 * max(0.0, fck - 28.0) / 7.0)
+    # KDS 14 20 20 4.1.2(3): 휨부재 최소 허용 순인장변형률 ε_t >= 0.004 -> c_max/d = 3/7
+    a_max = beta1 * (3.0 / 7.0) * d_eff
+    a_raw = (as_r * fy) / (0.85 * fck * 1000.0)
+    a_eff = min(a_raw, a_max)
+    t_eff_N = min(as_r * fy, 0.85 * fck * 1000.0 * a_eff)
+    c_eff = a_eff / beta1
+    eps_t = 0.003 * (d_eff - c_eff) / c_eff if c_eff > 1e-9 else 0.05
+    eps_ty = fy / 200000.0
+    phi = min(0.85, max(0.65, 0.65 + 0.20 * (eps_t - eps_ty) / 0.003))
+    return round(phi * t_eff_N * (d_eff - a_eff / 2.0) / 1_000_000.0, 1)
 
 
 def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any]:
@@ -121,11 +131,11 @@ def evaluate_zone(zone: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
     top_dia = raw_top_dia if raw_top_dia else bot_dia
     top_spacing = raw_top_sp if raw_top_sp > 0 else bot_spacing
 
-    ls = float(zone.get("Ls_m", 0.0) or 0.0)
-    lg = float(zone.get("Lg_m", 0.0) or 0.0)
-    live_load = float(zone.get("live_load", 0.0) or 0.0)
-    d_rem = float(zone.get("D_rem", 0.0) or 0.0)
-    d_add = float(zone.get("D_add", 0.0) or 0.0)
+    ls = max(0.0, float(zone.get("Ls_m", 0.0) or 0.0))
+    lg = max(0.0, float(zone.get("Lg_m", 0.0) or 0.0))
+    live_load = max(0.0, float(zone.get("live_load", 0.0) or 0.0))
+    d_rem = max(0.0, float(zone.get("D_rem", 0.0) or 0.0))
+    d_add = max(0.0, float(zone.get("D_add", 0.0) or 0.0))
 
     fy = float(common.get("fy", 500.0))
     fck_min = float(common.get("fck_min", 21.0))
@@ -332,7 +342,7 @@ def evaluate_equipment_item(
         db_payload_kn = 0.0
 
     if payload_override is not None and str(payload_override).strip() != "":
-        applied_payload_kn = float(payload_override)
+        applied_payload_kn = max(0.0, float(payload_override))
     else:
         applied_payload_kn = db_payload_kn
 
@@ -426,6 +436,11 @@ def evaluate_equipment_item(
         ratio_pos = ratio_neg = s2_ratio = 0.0
         s2_pos_text = s2_neg_text = s2_text = "지압검토(하단)"
         s2_gov = "-"
+    elif ls <= 0.0:
+        pos_ok = neg_ok = s2_ok = False
+        ratio_pos = ratio_neg = s2_ratio = 0.0
+        s2_pos_text = s2_neg_text = s2_text = "구역미검토"
+        s2_gov = "-"
     else:
         d_add = float(z.get("D_add", finish_load) or 0.0)
         w_d = 24.0 * h_mm / 1000.0 + d_add
@@ -495,7 +510,7 @@ def evaluate_equipment_item(
     # ------------------------------------------------------------------
     pw = round(total_p_kn * wheel_factor, 1)
     vu = round(1.6 * im * pw, 1)
-    b_plate = float(common.get("outrigger_plate_mm", 600.0) or 600.0)
+    b_plate = max(100.0, float(common.get("outrigger_plate_mm", 600.0) or 600.0))
     bearing_coeff = 0.65 * 0.85 * b_plate * b_plate / 1000.0
     bearing_pu = round(p_out_kn * 1.6, 1) if (ztype == "기초(내수압포함)" and outrigger_mode == "검토" and p_out_kn > 0) else 0.0
     bearing_fck_req = round(bearing_pu / bearing_coeff, 2) if (bearing_pu > 0 and bearing_coeff > 0) else 0.0
@@ -647,7 +662,7 @@ def evaluate_mat_bearing(
     mat_fck_by_name = {str(z["name"]).strip(): float(z["fck"]) for z in active_mats}
     default_fck_mat = min(mat_fck_by_name.values()) if mat_fck_by_name else 24.0
     mat_qa_min = min((float(z.get("Lavail", 50.0) or 50.0) for z in active_mats), default=50.0)
-    b_plate = float(common.get("outrigger_plate_mm", 600.0) or 600.0)
+    b_plate = max(100.0, float(common.get("outrigger_plate_mm", 600.0) or 600.0))
     fck_min = float(common.get("fck_min", 21.0))
     coeff = 0.65 * 0.85 * b_plate * b_plate / 1000.0
 

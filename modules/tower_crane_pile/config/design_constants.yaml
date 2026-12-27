@@ -133,6 +133,8 @@ pile_cap_design:
   alpha_s_edge: 30.0
   alpha_s_corner: 20.0
   rebar_candidates_mm: [19, 22, 25, 29, 32]
+  min_mast_edge_clearance_m: 0.25                 # 마스트 외곽~기초판 연단 최소 기하 여유거리 (m)
+  apply_shear_size_effect_lambda_s: false         # KDS 14 20 22 후판 전단 크기효과계수(λs) 선택 옵션
 
 # 자동 최적화 기하 탐색 규칙
 optimization_rules:

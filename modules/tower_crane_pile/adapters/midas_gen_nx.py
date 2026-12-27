@@ -101,9 +101,38 @@ class MidasModelBundle(BaseModel):
         return json.dumps(self.to_dry_run_dict(), ensure_ascii=False, indent=indent)
 
 
-def _subdivide_axis_coordinates(raw_coords: set[float], max_panel_m: float = 1.0) -> list[float]:
-    """Create sorted unique grid coordinates subdividing any interval > max_panel_m."""
-    sorted_pts = sorted({round(v, 4) for v in raw_coords})
+def _sig_round(val: float, sig: int = 8) -> float:
+    """Significant-figure rounding so tiny SI-converted numbers (e.g. kN/mm³ density) never truncate to 0.0."""
+    if not math.isfinite(val) or abs(val) < 1e-30:
+        return 0.0
+    return float(f"{val:.{sig}g}")
+
+
+def _subdivide_axis_coordinates(
+    raw_coords: set[float],
+    bound_min: float,
+    bound_max: float,
+    max_panel_m: float = 1.0,
+    min_gap_m: float = 0.05,
+) -> list[float]:
+    """Create sorted unique grid coordinates clamped to [bound_min, bound_max] with sliver-element merging."""
+    b_min = round(float(bound_min), 4)
+    b_max = round(float(bound_max), 4)
+    anchors = {b_min, b_max}
+    if b_min + min_gap_m < 0.0 < b_max - min_gap_m:
+        anchors.add(0.0)
+
+    # Only include interior coordinates strictly inside [b_min, b_max] and at least min_gap_m from anchors
+    clamped = set(anchors)
+    for v in sorted(raw_coords):
+        rv = round(float(v), 4)
+        if rv < b_min - 1e-6 or rv > b_max + 1e-6:
+            continue
+        if any(abs(rv - a) < min_gap_m for a in clamped):
+            continue
+        clamped.add(rv)
+
+    sorted_pts = sorted(clamped)
     refined: list[float] = [sorted_pts[0]]
     for i in range(len(sorted_pts) - 1):
         a, b = sorted_pts[i], sorted_pts[i + 1]
@@ -127,9 +156,15 @@ def _gravity_in_dist_unit(unit_sys: UnitSystem) -> float:
     return 9.81 / unit_sys.c_L
 
 
-def _find_governing_crane_case(cases: list) -> Any:
-    """Select the governing crane load row (max overturning moment, tie-break by vertical load)."""
-    return max(cases, key=lambda c: (abs(c.M_overturning_kNm), c.P_vertical_kN))
+def _find_governing_crane_case(cases: list, cap_thickness_m: float = 0.0) -> Any:
+    """Select the governing crane load row (max overturning moment at cap bottom, tie-break by vertical load)."""
+    return max(
+        cases,
+        key=lambda c: (
+            abs(c.M_overturning_kNm) + abs(c.H_horizontal_kN) * cap_thickness_m,
+            c.P_vertical_kN,
+        ),
+    )
 
 
 class MidasGenNxAdapter:
@@ -230,15 +265,15 @@ class MidasGenNxAdapter:
         # 3. /db/MATL — Material 1: PHC Pile, Material 2: Pile Cap Concrete (Section 9.1)
         # ------------------------------------------------------------------
         g_dist = _gravity_in_dist_unit(us)
-        pile_elast = round(us.MPa_to_stress(pile.Ep_MPa), 4)
-        pile_den = round(us.kN_m3_to_unit_weight(25.0), 6)
-        pile_mass = round(pile_den / g_dist, 6)
+        pile_elast = _sig_round(us.MPa_to_stress(pile.Ep_MPa), 8)
+        pile_den = _sig_round(us.kN_m3_to_unit_weight(25.0), 8)
+        pile_mass = _sig_round(pile_den / g_dist, 8)
 
         fck = design_input.design_constraints.fck_MPa
         cap_ec_MPa = _kds_concrete_ec_MPa(fck)
-        cap_elast = round(us.MPa_to_stress(cap_ec_MPa), 4)
-        cap_den = round(us.kN_m3_to_unit_weight(consts.material_constants.gamma_concrete_kN_m3), 6)
-        cap_mass = round(cap_den / g_dist, 6)
+        cap_elast = _sig_round(us.MPa_to_stress(cap_ec_MPa), 8)
+        cap_den = _sig_round(us.kN_m3_to_unit_weight(consts.material_constants.gamma_concrete_kN_m3), 8)
+        cap_mass = _sig_round(cap_den / g_dist, 8)
 
         matl_payload: dict[str, Any] = {
             "Assign": {
@@ -343,8 +378,12 @@ class MidasGenNxAdapter:
         # ------------------------------------------------------------------
         x_raw = {-0.5 * Bx, 0.0, 0.5 * Bx} | {c.x_m for c in geom.coordinates}
         y_raw = {-0.5 * By, 0.0, 0.5 * By} | {c.y_m for c in geom.coordinates}
-        x_grid = _subdivide_axis_coordinates(x_raw, max_panel_m=max_plate_mesh_m)
-        y_grid = _subdivide_axis_coordinates(y_raw, max_panel_m=max_plate_mesh_m)
+        x_grid = _subdivide_axis_coordinates(
+            x_raw, bound_min=-0.5 * Bx, bound_max=0.5 * Bx, max_panel_m=max_plate_mesh_m, min_gap_m=0.05
+        )
+        y_grid = _subdivide_axis_coordinates(
+            y_raw, bound_min=-0.5 * By, bound_max=0.5 * By, max_panel_m=max_plate_mesh_m, min_gap_m=0.05
+        )
 
         node_assign: dict[str, dict[str, float]] = {}
         cap_grid_node_ids: dict[tuple[int, int], int] = {}
@@ -358,12 +397,17 @@ class MidasGenNxAdapter:
                 cap_grid_node_ids[(ix, iy)] = nid
                 coord_to_cap_node[(round(x_val, 4), round(y_val, 4))] = nid
                 node_assign[str(nid)] = {
-                    "X": round(us.m_to_dist(x_val), 6),
-                    "Y": round(us.m_to_dist(y_val), 6),
+                    "X": _sig_round(us.m_to_dist(x_val), 8),
+                    "Y": _sig_round(us.m_to_dist(y_val), 8),
                     "Z": 0.0,
                 }
 
-        mast_center_node_id = coord_to_cap_node[(0.0, 0.0)]
+        mast_center_node_id = coord_to_cap_node.get((0.0, 0.0))
+        if mast_center_node_id is None:
+            mast_center_node_id = min(
+                coord_to_cap_node.items(),
+                key=lambda kv: kv[0][0] ** 2 + kv[0][1] ** 2,
+            )[1]
 
         # Pile depth discretization matching Phase 1 1D FEM (0.5m elements)
         z_depths = build_depth_mesh(
@@ -384,15 +428,38 @@ class MidasGenNxAdapter:
         pile_tip_node_ids: list[int] = []
 
         for c in geom.coordinates:
-            head_nid = coord_to_cap_node[(round(c.x_m, 4), round(c.y_m, 4))]
+            p_key = (round(c.x_m, 4), round(c.y_m, 4))
+            head_nid = coord_to_cap_node.get(p_key)
+            if head_nid is None:
+                # Snap to nearest cap grid node if within sliver-merge tolerance (0.05m)
+                best_k, best_nid = min(
+                    coord_to_cap_node.items(),
+                    key=lambda kv: math.hypot(kv[0][0] - c.x_m, kv[0][1] - c.y_m),
+                )
+                if math.hypot(best_k[0] - c.x_m, best_k[1] - c.y_m) <= 0.05 + 1e-6:
+                    head_nid = best_nid
+                else:
+                    head_nid = next_node_id
+                    next_node_id += 1
+                    node_assign[str(head_nid)] = {
+                        "X": _sig_round(us.m_to_dist(c.x_m), 8),
+                        "Y": _sig_round(us.m_to_dist(c.y_m), 8),
+                        "Z": 0.0,
+                    }
             chain = [head_nid]
+            head_x_m = c.x_m if head_nid not in coord_to_cap_node.values() else next(
+                (k[0] for k, v in coord_to_cap_node.items() if v == head_nid), c.x_m
+            )
+            head_y_m = c.y_m if head_nid not in coord_to_cap_node.values() else next(
+                (k[1] for k, v in coord_to_cap_node.items() if v == head_nid), c.y_m
+            )
             for z_val in z_depths[1:]:
                 nid = next_node_id
                 next_node_id += 1
                 node_assign[str(nid)] = {
-                    "X": round(us.m_to_dist(c.x_m), 6),
-                    "Y": round(us.m_to_dist(c.y_m), 6),
-                    "Z": round(us.m_to_dist(-float(z_val)), 6),
+                    "X": _sig_round(us.m_to_dist(head_x_m), 8),
+                    "Y": _sig_round(us.m_to_dist(head_y_m), 8),
+                    "Z": _sig_round(us.m_to_dist(-float(z_val)), 8),
                 }
                 chain.append(nid)
             pile_node_chains.append(chain)
@@ -471,14 +538,14 @@ class MidasGenNxAdapter:
         for chain in pile_node_chains:
             n_chain = len(chain)
             for idx_z, nid in enumerate(chain):
-                sd_lat = round(us.kN_per_m_to_spring(float(lat_springs_kN_m[idx_z])), 4)
+                sd_lat = _sig_round(us.kN_per_m_to_spring(float(lat_springs_kN_m[idx_z])), 8)
                 if idx_z == n_chain - 1:
                     sd_vert_kN_m = resolved_tip_sdz_kN_m
                 elif idx_z == 0:
                     sd_vert_kN_m = 0.0
                 else:
                     sd_vert_kN_m = resolved_shaft_sdz_kN_m
-                sd_vert = round(us.kN_per_m_to_spring(sd_vert_kN_m), 4)
+                sd_vert = _sig_round(us.kN_per_m_to_spring(sd_vert_kN_m), 8)
 
                 nspr_assign[str(nid)] = {
                     "ITEMS": [
@@ -554,15 +621,25 @@ class MidasGenNxAdapter:
             )
 
         # ------------------------------------------------------------------
-        # 11. /db/STLD — Static Load Cases (DL + 0°/45° In-Service & Out-of-Service) (Section 7)
+        # 11. /db/STLD — Static Load Cases (DL + Vertical/Lateral Split for exact 0.9D+1.3W) (Section 7)
         # ------------------------------------------------------------------
+        sp = design_input.soil_profile
+        submerged_h = max(0.0, H_cap - sp.groundwater_depth_from_cap_top_m) if sp.apply_buoyancy else 0.0
+        u_buoy_kN = Bx * By * submerged_h * consts.material_constants.gamma_water_kN_m3 if sp.apply_buoyancy else 0.0
+        has_buoyancy = sp.apply_buoyancy and u_buoy_kN > 1e-6
+
         stld_defs = [
             ("1", "DL", "D", "Pile Cap and Pile Self-Weight"),
-            ("2", "TC_IN_0", "L", "In-Service 0 deg"),
-            ("3", "TC_IN_45", "L", "In-Service 45 deg"),
-            ("4", "TC_OUT_0", "W", "Out-of-Service 0 deg"),
-            ("5", "TC_OUT_45", "W", "Out-of-Service 45 deg"),
+            ("2", "TC_IN_V", "L", "In-Service Vertical Load P"),
+            ("3", "TC_IN_0", "L", "In-Service 0 deg Lateral/Moment/Torsion"),
+            ("4", "TC_IN_45", "L", "In-Service 45 deg Lateral/Moment/Torsion"),
+            ("5", "TC_OUT_V", "W", "Out-of-Service Vertical Load P"),
+            ("6", "TC_OUT_0", "W", "Out-of-Service 0 deg Lateral/Moment/Torsion"),
+            ("7", "TC_OUT_45", "W", "Out-of-Service 45 deg Lateral/Moment/Torsion"),
         ]
+        if has_buoyancy:
+            stld_defs.append(("8", "BUOY", "L", "Hydrostatic Buoyancy Upward Force"))
+
         stld_payload = {
             "Assign": {
                 idx_s: {"NAME": name, "TYPE": ltype, "DESC": desc}
@@ -570,7 +647,7 @@ class MidasGenNxAdapter:
             }
         }
         static_lc_names = [name for _, name, _, _ in stld_defs]
-        _add("POST", "/db/STLD", "정적 하중케이스 등록 (DL, 0°/45° 가동·비가동)", stld_payload)
+        _add("POST", "/db/STLD", "정적 하중케이스 등록 (DL, 수직·수평/모멘트 분리 0°/45° 가동·비가동)", stld_payload)
 
         # ------------------------------------------------------------------
         # 12. /db/BODF — Self-Weight (-Z) (Section 9.4)
@@ -587,24 +664,52 @@ class MidasGenNxAdapter:
         _add("POST", "/db/BODF", "구조물 자중(DL, -Z 방향) 등록", bodf_payload)
 
         # ------------------------------------------------------------------
-        # 13. /db/CNLD — Crane Nodal Loads at Mast Center Node (0, 0, 0) (Section 8)
+        # 13. /db/CNLD — Crane Nodal Loads (Vertical P & Lateral/Moment/Torsion Separated) (Section 8)
         # ------------------------------------------------------------------
-        in_case = _find_governing_crane_case(design_input.crane_loads.active_in_service_cases())
-        out_case = _find_governing_crane_case(design_input.crane_loads.active_out_of_service_cases())
+        in_case = _find_governing_crane_case(
+            design_input.crane_loads.active_in_service_cases(),
+            cap_thickness_m=H_cap if consts.analysis_options.include_H_times_Hcap_moment else 0.0,
+        )
+        out_case = _find_governing_crane_case(
+            design_input.crane_loads.active_out_of_service_cases(),
+            cap_thickness_m=H_cap if consts.analysis_options.include_H_times_Hcap_moment else 0.0,
+        )
 
-        cnld_items: list[dict[str, Any]] = []
-        cnld_specs = [
-            (1, "TC_IN_0", in_case, 0.0),
-            (2, "TC_IN_45", in_case, 45.0),
-            (3, "TC_OUT_0", out_case, 0.0),
-            (4, "TC_OUT_45", out_case, 45.0),
+        cnld_items: list[dict[str, Any]] = [
+            {
+                "ID": 1,
+                "LCNAME": "TC_IN_V",
+                "GROUP_NAME": "",
+                "FX": 0.0,
+                "FY": 0.0,
+                "FZ": _sig_round(-us.kN_to_force(in_case.P_vertical_kN), 8),
+                "MX": 0.0,
+                "MY": 0.0,
+                "MZ": 0.0,
+            },
+            {
+                "ID": 2,
+                "LCNAME": "TC_OUT_V",
+                "GROUP_NAME": "",
+                "FX": 0.0,
+                "FY": 0.0,
+                "FZ": _sig_round(-us.kN_to_force(out_case.P_vertical_kN), 8),
+                "MX": 0.0,
+                "MY": 0.0,
+                "MZ": 0.0,
+            },
         ]
-        for item_id, lc_name, c_case, ang_deg in cnld_specs:
+        cnld_lat_specs = [
+            (3, "TC_IN_0", in_case, 0.0),
+            (4, "TC_IN_45", in_case, 45.0),
+            (5, "TC_OUT_0", out_case, 0.0),
+            (6, "TC_OUT_45", out_case, 45.0),
+        ]
+        for item_id, lc_name, c_case, ang_deg in cnld_lat_specs:
             rad = math.radians(ang_deg)
             H_kN = abs(c_case.H_horizontal_kN)
             M_kNm = abs(c_case.M_overturning_kNm)
             if consts.analysis_options.include_H_times_Hcap_moment:
-                # Plate nodes sit at pile-head datum z=0; include full H * H_cap overturning moment
                 M_eff_kNm = M_kNm + H_kN * H_cap
             else:
                 M_eff_kNm = M_kNm
@@ -614,12 +719,27 @@ class MidasGenNxAdapter:
                     "ID": item_id,
                     "LCNAME": lc_name,
                     "GROUP_NAME": "",
-                    "FX": round(us.kN_to_force(H_kN * math.cos(rad)), 4),
-                    "FY": round(us.kN_to_force(H_kN * math.sin(rad)), 4),
-                    "FZ": round(-us.kN_to_force(c_case.P_vertical_kN), 4),
-                    "MX": round(-us.kNm_to_moment(M_eff_kNm * math.sin(rad)), 4),
-                    "MY": round(us.kNm_to_moment(M_eff_kNm * math.cos(rad)), 4),
-                    "MZ": round(us.kNm_to_moment(c_case.T_torsion_kNm), 4),
+                    "FX": _sig_round(us.kN_to_force(H_kN * math.cos(rad)), 8),
+                    "FY": _sig_round(us.kN_to_force(H_kN * math.sin(rad)), 8),
+                    "FZ": 0.0,
+                    "MX": _sig_round(-us.kNm_to_moment(M_eff_kNm * math.sin(rad)), 8),
+                    "MY": _sig_round(us.kNm_to_moment(M_eff_kNm * math.cos(rad)), 8),
+                    "MZ": _sig_round(us.kNm_to_moment(c_case.T_torsion_kNm), 8),
+                }
+            )
+
+        if has_buoyancy:
+            cnld_items.append(
+                {
+                    "ID": 7,
+                    "LCNAME": "BUOY",
+                    "GROUP_NAME": "",
+                    "FX": 0.0,
+                    "FY": 0.0,
+                    "FZ": _sig_round(us.kN_to_force(u_buoy_kN), 8),
+                    "MX": 0.0,
+                    "MY": 0.0,
+                    "MZ": 0.0,
                 }
             )
 
@@ -633,7 +753,7 @@ class MidasGenNxAdapter:
         _add(
             "POST",
             "/db/CNLD",
-            f"마스트 중앙 절점(Node #{mast_center_node_id}) 0°/45° 타워크레인 집중하중 재하",
+            f"마스트 중앙 절점(Node #{mast_center_node_id}) 0°/45° 타워크레인 집중하중(수직·수평 분리) 재하",
             cnld_payload,
         )
 
@@ -648,22 +768,41 @@ class MidasGenNxAdapter:
             nonlocal lcom_idx
             for idx_f, (c_name, f_set) in enumerate(factor_dict.items(), start=1):
                 l_state = f_set.resolved_load_state(c_name)
-                crane_lcs = ["TC_OUT_0", "TC_OUT_45"] if l_state == "out_of_service" else ["TC_IN_0", "TC_IN_45"]
-                crane_factor = 1.0 if (design_input.crane_loads.is_factored and is_ult) else f_set.crane_M
-                for tc_lc in crane_lcs:
+                tc_v_lc = "TC_OUT_V" if l_state == "out_of_service" else "TC_IN_V"
+                crane_lat_lcs = ["TC_OUT_0", "TC_OUT_45"] if l_state == "out_of_service" else ["TC_IN_0", "TC_IN_45"]
+
+                if not design_input.crane_loads.is_factored:
+                    f_p = float(f_set.crane_P)
+                    f_lat = float(f_set.crane_M)
+                elif is_ult:
+                    f_p = 1.0
+                    f_lat = 1.0
+                else:
+                    div = (
+                        consts.factored_input_conversion.out_of_service_divisor
+                        if l_state == "out_of_service"
+                        else consts.factored_input_conversion.in_service_divisor
+                    )
+                    f_p = round(float(f_set.crane_P) / div, 6)
+                    f_lat = round(float(f_set.crane_M) / div, 6)
+
+                for tc_lc in crane_lat_lcs:
                     ang_suffix = "45" if tc_lc.endswith("45") else "0"
-                    # Keep LCOM NAME compact (<= 10 chars) to satisfy MIDAS GEN NX name length limits
                     lc_title = f"{prefix}{idx_f}_{ang_suffix}"
+                    vcomb_entries = [
+                        {"ANAL": "ST", "LCNAME": "DL", "FACTOR": f_set.dead_cap},
+                        {"ANAL": "ST", "LCNAME": tc_v_lc, "FACTOR": f_p},
+                        {"ANAL": "ST", "LCNAME": tc_lc, "FACTOR": f_lat},
+                    ]
+                    if has_buoyancy:
+                        vcomb_entries.append({"ANAL": "ST", "LCNAME": "BUOY", "FACTOR": f_set.buoyancy})
                     lcom_assign[str(lcom_idx)] = {
                         "NAME": lc_title,
                         "ACTIVE": "ACTIVE",
                         "bCB": False,
                         "iTYPE": 0,
                         "DESC": f"{'Ultimate' if is_ult else 'Service'} {c_name} ({ang_suffix} deg)",
-                        "vCOMB": [
-                            {"ANAL": "ST", "LCNAME": "DL", "FACTOR": f_set.dead_cap},
-                            {"ANAL": "ST", "LCNAME": tc_lc, "FACTOR": crane_factor},
-                        ],
+                        "vCOMB": vcomb_entries,
                     }
                     load_combo_names.append(lc_title)
                     lcom_idx += 1
@@ -933,11 +1072,35 @@ def _find_col(df: pd.DataFrame, candidates: list[str]) -> str | None:
     return None
 
 
+def _filter_service_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """Filter /post/TABLE DataFrame to SVC combinations when both SVC and ULT rows are present."""
+    if df.empty:
+        return df
+    c_load = _find_col(df, ["Load", "LoadCase", "Load Case"])
+    if not c_load:
+        return df
+    load_series = df[c_load].astype(str).str.upper()
+    svc_mask = load_series.str.contains("SVC", na=False)
+    if svc_mask.any():
+        return df[svc_mask].copy()
+    ult_mask = load_series.str.contains("ULT", na=False)
+    if ult_mask.any() and (~ult_mask).any():
+        return df[~ult_mask].copy()
+    return df
+
+
+def _col_to_float_array(df: pd.DataFrame, col_name: str) -> np.ndarray:
+    """Safely convert a DataFrame column to finite float array (ignoring '', '-', 'N/A')."""
+    series = pd.to_numeric(df[col_name], errors="coerce")
+    arr = series.to_numpy(dtype=float)
+    return arr[np.isfinite(arr)]
+
+
 def extract_midas_summary_metrics(
     displacement_resp: dict[str, Any] | None = None,
     beamforce_resp: dict[str, Any] | None = None,
 ) -> dict[str, float | None]:
-    """Extract governing pile metrics in SI (kN, mm, kN·m) from GEN NX /post/TABLE responses."""
+    """Extract governing service-level pile metrics in SI (kN, mm, kN·m) from GEN NX /post/TABLE responses."""
     metrics: dict[str, float | None] = {
         "max_compression_kN": None,
         "max_uplift_kN": None,
@@ -947,50 +1110,63 @@ def extract_midas_summary_metrics(
     }
 
     if displacement_resp:
-        df_disp, u_disp = parse_post_table_response(displacement_resp)
+        df_disp_raw, u_disp = parse_post_table_response(displacement_resp)
+        df_disp = _filter_service_rows(df_disp_raw)
         c_dx = _find_col(df_disp, ["DX", "Dx"])
         c_dy = _find_col(df_disp, ["DY", "Dy"])
         if c_dx and c_dy and not df_disp.empty:
-            dx_vals = df_disp[c_dx].to_numpy(dtype=float)
-            dy_vals = df_disp[c_dy].to_numpy(dtype=float)
-            max_lat_user = float(np.max(np.hypot(dx_vals, dy_vals)))
-            metrics["max_disp_mm"] = u_disp.dist_to_m(max_lat_user) * 1000.0
+            dx_s = pd.to_numeric(df_disp[c_dx], errors="coerce")
+            dy_s = pd.to_numeric(df_disp[c_dy], errors="coerce")
+            valid = dx_s.notna() & dy_s.notna()
+            if valid.any():
+                max_lat_user = float(np.max(np.hypot(dx_s[valid].to_numpy(dtype=float), dy_s[valid].to_numpy(dtype=float))))
+                metrics["max_disp_mm"] = u_disp.dist_to_m(max_lat_user) * 1000.0
 
     if beamforce_resp:
-        df_bf, u_bf = parse_post_table_response(beamforce_resp)
+        df_bf_raw, u_bf = parse_post_table_response(beamforce_resp)
+        df_bf = _filter_service_rows(df_bf_raw)
         if not df_bf.empty:
-            # MIDAS Beam Force convention: Axial < 0 is compression, Axial > 0 is tension (uplift)
             c_axial = _find_col(df_bf, ["Axial", "FX", "Fx", "N"])
             if c_axial:
-                ax_kN = np.array([u_bf.force_to_kN(v) for v in df_bf[c_axial].to_numpy(dtype=float)])
-                metrics["max_compression_kN"] = float(max(0.0, -float(np.min(ax_kN))))
-                metrics["max_uplift_kN"] = float(max(0.0, float(np.max(ax_kN))))
+                ax_raw = _col_to_float_array(df_bf, c_axial)
+                if ax_raw.size > 0:
+                    ax_kN = np.array([u_bf.force_to_kN(v) for v in ax_raw])
+                    metrics["max_compression_kN"] = float(max(0.0, -float(np.min(ax_kN))))
+                    metrics["max_uplift_kN"] = float(max(0.0, float(np.max(ax_kN))))
 
             c_vy = _find_col(df_bf, ["Shear-y", "Fy", "FY", "Vy"])
             c_vz = _find_col(df_bf, ["Shear-z", "Fz", "FZ", "Vz"])
             if c_vy and c_vz:
-                vy = df_bf[c_vy].to_numpy(dtype=float)
-                vz = df_bf[c_vz].to_numpy(dtype=float)
-                metrics["max_shear_kN"] = u_bf.force_to_kN(float(np.max(np.hypot(vy, vz))))
+                vy_s = pd.to_numeric(df_bf[c_vy], errors="coerce")
+                vz_s = pd.to_numeric(df_bf[c_vz], errors="coerce")
+                valid = vy_s.notna() & vz_s.notna()
+                if valid.any():
+                    metrics["max_shear_kN"] = u_bf.force_to_kN(
+                        float(np.max(np.hypot(vy_s[valid].to_numpy(dtype=float), vz_s[valid].to_numpy(dtype=float))))
+                    )
             elif c_vy or c_vz:
                 col_v = c_vy or c_vz
                 assert col_v is not None
-                metrics["max_shear_kN"] = u_bf.force_to_kN(
-                    float(np.max(np.abs(df_bf[col_v].to_numpy(dtype=float))))
-                )
+                arr_v = _col_to_float_array(df_bf, col_v)
+                if arr_v.size > 0:
+                    metrics["max_shear_kN"] = u_bf.force_to_kN(float(np.max(np.abs(arr_v))))
 
             c_my = _find_col(df_bf, ["Moment-y", "My", "MY"])
             c_mz = _find_col(df_bf, ["Moment-z", "Mz", "MZ"])
             if c_my and c_mz:
-                my = df_bf[c_my].to_numpy(dtype=float)
-                mz = df_bf[c_mz].to_numpy(dtype=float)
-                metrics["max_moment_kNm"] = u_bf.moment_to_kNm(float(np.max(np.hypot(my, mz))))
+                my_s = pd.to_numeric(df_bf[c_my], errors="coerce")
+                mz_s = pd.to_numeric(df_bf[c_mz], errors="coerce")
+                valid = my_s.notna() & mz_s.notna()
+                if valid.any():
+                    metrics["max_moment_kNm"] = u_bf.moment_to_kNm(
+                        float(np.max(np.hypot(my_s[valid].to_numpy(dtype=float), mz_s[valid].to_numpy(dtype=float))))
+                    )
             elif c_my or c_mz:
                 col_m = c_my or c_mz
                 assert col_m is not None
-                metrics["max_moment_kNm"] = u_bf.moment_to_kNm(
-                    float(np.max(np.abs(df_bf[col_m].to_numpy(dtype=float))))
-                )
+                arr_m = _col_to_float_array(df_bf, col_m)
+                if arr_m.size > 0:
+                    metrics["max_moment_kNm"] = u_bf.moment_to_kNm(float(np.max(np.abs(arr_m))))
 
     return metrics
 
@@ -1010,6 +1186,7 @@ def build_phase1_vs_midas_comparison(
         displacement_resp=displacement_resp,
         beamforce_resp=beamforce_resp,
     )
+    allow_up_user = us.kN_to_force(max(evaluation.pile.resolved_uplift_kN, 1.0))
 
     items = [
         (
@@ -1017,48 +1194,69 @@ def build_phase1_vs_midas_comparison(
             f_lbl,
             us.kN_to_force(evaluation.governing_max_comp_kN),
             None if midas_si["max_compression_kN"] is None else us.kN_to_force(midas_si["max_compression_kN"]),
+            beamforce_resp is not None,
+            False,
         ),
         (
             "말뚝 최대 인발력 (Uplift)",
             f_lbl,
             us.kN_to_force(evaluation.governing_max_uplift_kN),
             None if midas_si["max_uplift_kN"] is None else us.kN_to_force(midas_si["max_uplift_kN"]),
+            beamforce_resp is not None,
+            True,
         ),
         (
             "말뚝 두부 최대 수평변위",
             "mm",
             evaluation.fem_result.max_disp_mm,
             midas_si["max_disp_mm"],
+            displacement_resp is not None,
+            False,
         ),
         (
             "말뚝 최대 휨모멘트",
             m_lbl,
             us.kNm_to_moment(evaluation.fem_result.max_moment_kNm),
             None if midas_si["max_moment_kNm"] is None else us.kNm_to_moment(midas_si["max_moment_kNm"]),
+            beamforce_resp is not None,
+            False,
         ),
         (
             "말뚝 최대 전단력",
             f_lbl,
             us.kN_to_force(evaluation.fem_result.max_shear_kN),
             None if midas_si["max_shear_kN"] is None else us.kN_to_force(midas_si["max_shear_kN"]),
+            beamforce_resp is not None,
+            False,
         ),
     ]
 
     rows: list[dict[str, Any]] = []
-    for label, unit_txt, p1_val, p2_val in items:
+    for label, unit_txt, p1_val, p2_val, has_resp_obj, is_uplift in items:
         if p2_val is None:
+            abs_diff = None
             diff_pct = None
-            status = "GEN NX 해석 대기 (Dry-Run)"
+            status = "해석 결과 없음 (하중조합 확인)" if has_resp_obj else "GEN NX 해석 대기 (Dry-Run)"
         else:
-            denom = max(abs(p1_val), 1e-6)
-            diff_pct = ((p2_val - p1_val) / denom) * 100.0
-            status = "정합 (≤10%)" if abs(diff_pct) <= 10.0 else "차이 검토 필요 (>10%)"
+            abs_diff = p2_val - p1_val
+            if is_uplift and abs(p1_val) < 0.05 * allow_up_user:
+                diff_pct = None if abs(p1_val) < 1e-6 else ((p2_val - p1_val) / abs(p1_val)) * 100.0
+                pct_of_allow = (abs(abs_diff) / allow_up_user) * 100.0
+                if abs(abs_diff) <= 0.25 * allow_up_user:
+                    status = f"미소 인발 (허용치의 {pct_of_allow:.1f}%)"
+                else:
+                    status = f"차이 검토 필요 (허용치의 {pct_of_allow:.1f}%)"
+            else:
+                denom = max(abs(p1_val), 1e-6)
+                diff_pct = ((p2_val - p1_val) / denom) * 100.0
+                status = "정합 (≤10%)" if abs(diff_pct) <= 10.0 else "차이 검토 필요 (>10%)"
         rows.append(
             {
                 "비교 항목": label,
                 "단위": unit_txt,
                 "Phase 1 (Python 1D FEM)": round(p1_val, 3),
                 "Phase 2 (MIDAS GEN NX)": None if p2_val is None else round(p2_val, 3),
+                "절대 차이": None if abs_diff is None else round(abs_diff, 3),
                 "차이 (%)": None if diff_pct is None else round(diff_pct, 2),
                 "검토 상태": status,
             }

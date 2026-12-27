@@ -45,53 +45,62 @@ def plot_plan_layout(
     Wm = design_input.crane_loads.mast_base_width_m
     D = pile.diameter_m
 
+    Bx_u = us.m_to_dist(Bx)
+    By_u = us.m_to_dist(By)
+    Wm_u = us.m_to_dist(Wm)
+    D_u = us.m_to_dist(D)
+    d_lbl = us.dist_label
+    coord_fmt = ",.0f" if us.dist == "MM" else (", .1f".replace(" ", "") if us.dist == "CM" else "+.2f")
+
     fig, ax = plt.subplots(figsize=(6.8, 6.4), dpi=120)
 
     # 1. Pile cap outer boundary
     cap_rect = patches.Rectangle(
-        (-0.5 * Bx, -0.5 * By),
-        Bx,
-        By,
+        (-0.5 * Bx_u, -0.5 * By_u),
+        Bx_u,
+        By_u,
         linewidth=2.0,
         edgecolor="#1E3A8A",
         facecolor="#EFF6FF",
         alpha=0.88,
         label=(
-            f"기초판 ({us.m_to_dist(Bx):,.2f} × {us.m_to_dist(By):,.2f} {us.dist_label}, "
-            f"H={us.m_to_dist(geom.cap_thickness_m):,.2f} {us.dist_label})"
+            f"기초판 ({Bx_u:,.2f} × {By_u:,.2f} {d_lbl}, "
+            f"H={us.m_to_dist(geom.cap_thickness_m):,.2f} {d_lbl})"
         ),
     )
     ax.add_patch(cap_rect)
 
     # 2. Tower crane mast base footprint (reference face for KDS flexure & shear critical sections)
     mast_rect = patches.Rectangle(
-        (-0.5 * Wm, -0.5 * Wm),
-        Wm,
-        Wm,
+        (-0.5 * Wm_u, -0.5 * Wm_u),
+        Wm_u,
+        Wm_u,
         linewidth=2.0,
         edgecolor="#374151",
         facecolor="#D1D5DB",
         alpha=0.85,
-        label=f"마스트 외곽 ({us.m_to_dist(Wm):,.2f} × {us.m_to_dist(Wm):,.2f} {us.dist_label})",
+        label=f"마스트 외곽 ({Wm_u:,.2f} × {Wm_u:,.2f} {d_lbl})",
     )
     ax.add_patch(mast_rect)
 
     # 3. Individual PHC piles
     for idx, c in enumerate(geom.coordinates):
+        cx_u = us.m_to_dist(c.x_m)
+        cy_u = us.m_to_dist(c.y_m)
         circ = patches.Circle(
-            (c.x_m, c.y_m),
-            radius=0.5 * D,
+            (cx_u, cy_u),
+            radius=0.5 * D_u,
             linewidth=1.8,
             edgecolor="#1D4ED8",
             facecolor="#93C5FD",
             zorder=4,
-            label=f"말뚝 ({pile.name}, D={D:.3f}m)" if idx == 0 else None,
+            label=f"말뚝 ({pile.name}, D={D_u:,.1f}{d_lbl})" if idx == 0 else None,
         )
         ax.add_patch(circ)
         ax.text(
-            c.x_m,
-            c.y_m,
-            f"P{c.id}\n({c.x_m:+.2f},{c.y_m:+.2f})",
+            cx_u,
+            cy_u,
+            f"P{c.id}\n({cx_u:{coord_fmt}},{cy_u:{coord_fmt}})",
             ha="center",
             va="center",
             fontsize=7.5,
@@ -103,12 +112,12 @@ def plot_plan_layout(
     ax.axhline(0, color="#9CA3AF", linewidth=0.8, linestyle=":")
     ax.axvline(0, color="#9CA3AF", linewidth=0.8, linestyle=":")
 
-    lim = max(Bx, By) * 0.65 + 0.5
+    lim = max(Bx_u, By_u) * 0.65 + us.m_to_dist(0.5)
     ax.set_xlim(-lim, lim)
     ax.set_ylim(-lim, lim)
     ax.set_aspect("equal", adjustable="box")
-    ax.set_xlabel("X 좌표 (m)")
-    ax.set_ylabel("Y 좌표 (m)")
+    ax.set_xlabel(f"X 좌표 ({d_lbl})")
+    ax.set_ylabel(f"Y 좌표 ({d_lbl})")
     ax.set_title(
         f"기초판·말뚝 평면 배치도 — {geom.pattern_name}",
         fontsize=11,

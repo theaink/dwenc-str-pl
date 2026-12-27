@@ -36,7 +36,9 @@ def render_equipment_svg(
     js_spacing = float(common.get("js_spacing", 2.0) or 2.0)
     im = float(common.get("Im", 1.30))
 
-    model_esc = escape(str(res.get("model", "")))
+    raw_model = str(res.get("model", ""))
+    model_esc = escape(raw_model)
+    model_short_esc = escape(raw_model[:15])
     zone_esc = escape(str(res.get("zone", "")))
     cat = str(res.get("category", ""))
     cat_esc = escape(cat)
@@ -260,7 +262,7 @@ def render_equipment_svg(
     )
     equip_svg = (
         f'<rect x="{eq_cx - box_w/2:.1f}" y="72" width="{box_w}" height="40" rx="7" fill="#1e3a8a" stroke="#0f172a" stroke-width="1.4"/>'
-        f'<text x="{eq_cx}" y="89" text-anchor="middle" font-size="10.5" font-weight="800" fill="#ffffff">{model_esc[:15]}</text>'
+        f'<text x="{eq_cx}" y="89" text-anchor="middle" font-size="10.5" font-weight="800" fill="#ffffff">{model_short_esc}</text>'
         f'<text x="{eq_cx}" y="104" text-anchor="middle" font-size="9" font-weight="600" fill="#bfdbfe">P={res["total_weight_kN"]:.1f}kN×{im:.2f}</text>'
         f'<circle cx="{eq_w1_x}" cy="119" r="9.5" fill="#334155" stroke="#0f172a" stroke-width="1.5"/>'
         f'<circle cx="{eq_w1_x}" cy="119" r="3.5" fill="#cbd5e1"/>'

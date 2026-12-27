@@ -138,31 +138,17 @@ class PlatformModule:
 
 
 def _load_beam_joint():
-    import importlib
     import modules.beam_joint.page as mod
-    importlib.reload(mod)
     return mod.render
 
 
 def _load_equip_load():
-    import importlib
-    import modules.equip_load.db as edb
-    import modules.equip_load.engine as eng
-    import modules.equip_load.diagram as diag
-    import modules.equip_load.report as rep
     import modules.equip_load.page as mod
-    importlib.reload(edb)
-    importlib.reload(eng)
-    importlib.reload(diag)
-    importlib.reload(rep)
-    importlib.reload(mod)
     return mod.render
 
 
 def _load_tower_crane_pile():
-    import importlib
     import modules.tower_crane_pile.page as mod
-    importlib.reload(mod)
     return mod.render
 
 
