@@ -128,7 +128,23 @@ def _compute_combo_reactions_fast(
     P_crane_f = f_P * crane_case.P_vertical_kN
     W_cap_f = factors.dead_cap * W_cap
     U_buoy_f = factors.buoyancy * U_buoy
-    P_total = P_crane_f + W_cap_f - U_buoy_f
+
+    # 인접 건물 기둥 추가 축하중 (일체화 기초):
+    # - 압축·극한 조합(dead_cap >= 1.0): 골조 하중 동시 작용 반영 (압축 불리측 포락)
+    # - 인발 검토 조합(dead_cap < 1.0, 예: 0.9D): 시공 초기 기둥 미시공(P_col=0) 가정 (인발 불리측 포락)
+    include_extra_cols = (factors.dead_cap >= 1.0 - 1e-6) and bool(geometry.extra_column_loads)
+    col_factor = factors.dead_cap if is_ultimate else 1.0
+    P_extra_f = 0.0
+    Mx_extra_f = 0.0
+    My_extra_f = 0.0
+    if include_extra_cols:
+        for ec in geometry.extra_column_loads:
+            p_c = col_factor * max(0.0, float(ec.P_service_kN))
+            P_extra_f += p_c
+            Mx_extra_f += p_c * float(ec.x_m)
+            My_extra_f += p_c * float(ec.y_m)
+
+    P_total = P_crane_f + W_cap_f - U_buoy_f + P_extra_f
 
     H_f = f_H * abs(crane_case.H_horizontal_kN)
     # Over 360-deg full slewing, signed counter-jib M (e.g. -31.91 tm at 85 deg) has magnitude |M|
@@ -177,8 +193,8 @@ def _compute_combo_reactions_fast(
     sin_t = np.sin(rad_arr)
 
     cap_cx, cap_cy = geometry.cap_centroid_xy_m
-    rhs_x = M_total * cos_t - P_total * x_bar + (W_cap_f - U_buoy_f) * cap_cx
-    rhs_y = M_total * sin_t - P_total * y_bar + (W_cap_f - U_buoy_f) * cap_cy
+    rhs_x = M_total * cos_t - P_total * x_bar + (W_cap_f - U_buoy_f) * cap_cx + Mx_extra_f
+    rhs_y = M_total * sin_t - P_total * y_bar + (W_cap_f - U_buoy_f) * cap_cy + My_extra_f
     beta_x = (I_yy * rhs_x - I_xy * rhs_y) / det_I
     beta_y = (-I_xy * rhs_x + I_xx * rhs_y) / det_I
 
@@ -1384,6 +1400,14 @@ def evaluate_single_design(
         )
         if poly_warn not in eval_warnings:
             eval_warnings.append(poly_warn)
+    if geometry.extra_column_loads:
+        tot_ec_kN = sum(ec.P_service_kN for ec in geometry.extra_column_loads)
+        col_warn = (
+            f"인접 건물 기둥 추가 축하중 {len(geometry.extra_column_loads)}개소(합계 {tot_ec_kN:,.1f} kN) 반영 — "
+            f"압축·단면 검토는 기둥하중 동시작용, 인발 검토(0.9D)는 시공 초기 미작용으로 보수적 포락 검토되었습니다."
+        )
+        if col_warn not in eval_warnings:
+            eval_warnings.append(col_warn)
     if fem_reasons:
         fem_warn = (
             f"마스트 중앙부 국부 휨집중 초과 ({'; '.join(fem_reasons)}) — "

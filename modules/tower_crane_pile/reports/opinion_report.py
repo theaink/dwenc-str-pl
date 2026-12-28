@@ -81,13 +81,28 @@ def default_tc_opinion_notes_text(
     geom = evaluation.geometry
     pile = evaluation.pile
     dc = design_input.design_constraints
-    return "\n".join([
+    items = [
         f"말뚝 길이 및 지지력 확인: 구조해석 모델링에 적용한 말뚝 길이는 참고용 가정치이므로, 현장 지반조건에 따라 설계 허용압축지지력({pile.allowable_compression_kN:,.0f} kN) 100% 및 허용인발지지력(10%, {pile.resolved_uplift_kN:,.0f} kN) 이상을 만족하는 관입 길이를 현장에서 확인 후 시공하고 동재하/정재하시험으로 검증할 것.",
         f"말뚝 두부 정착 상세: PHC 말뚝 두부 보강철근 및 기초판 정착 상세는 인발력({evaluation.governing_max_uplift_kN:,.1f} kN)과 두부 결합조건({geom.pile_head_condition})에 부합하도록 시공하고 두부 매립깊이(100 mm 이상)를 준수할 것.",
         f"기초판 배근 및 콘크리트 품질: 기초판 치수({geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m, fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa)와 상·하부 주철근 배근을 준수하고 정착길이를 확보할 것.",
+    ]
+    if geom.is_irregular_cap:
+        items.append(
+            "비정형 일체기초 보강 및 타설: 타워 기초와 인접 기초 일체화 시 1회 동시 타설(수직 이어치기 금지)하고, 두께 단차 구간은 상·하부 주철근을 정착길이(ld) 이상 관통 정착하며, 오목 모서리(꺾임부)에는 45° 사보강근을 추가 배근할 것."
+        )
+    if geom.extra_column_loads:
+        col_desc = ", ".join(
+            f"{ec.label}({ec.x_m:+.2f},{ec.y_m:+.2f}m: {ec.P_service_kN:,.0f}kN)"
+            for ec in geom.extra_column_loads
+        )
+        items.append(
+            f"인접 건물 기둥 추가 축하중 반영: 일체화 영역 내 기둥 축하중 [{col_desc}]에 대해 압축·단면은 동시 작용, 인발(0.9D)은 시공 초기 미작용 조건으로 포락 검토하였으므로 시공 단계별 하중 조건을 준수할 것."
+        )
+    items.extend([
         "타워크레인 앵커(Fixing Angle) 별도 확인: 기초판 내 타워크레인 마스트 고정용 앵커볼트·픽싱앵글 상세는 타워크레인 제조사 제공 도면 및 시방서에 따라 별도 시공·검측할 것.",
         "최종 날인 및 승인: 본 검토서는 사전 설계·검토용이며, 최종 시공 전 관계전문기술자(구조·토질 및 기초기술사)의 확인 및 날인이 필수입니다.",
     ])
+    return "\n".join(items)
 
 
 def _format_notes_html(raw_text: str) -> str:

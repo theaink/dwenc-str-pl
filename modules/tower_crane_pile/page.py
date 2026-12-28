@@ -55,6 +55,7 @@ from modules.tower_crane_pile.models.schemas import (
     AutoDesignInput,
     CandidatePile,
     DesignGeometry,
+    ExtraColumnLoad,
     MidasBoundaryConfig,
     OptimizationResult,
     PileCoordinate,
@@ -75,6 +76,7 @@ _TOP_REBAR_MODE_OPTIONS: list[tuple[str, str]] = [
 ]
 _TOP_REBAR_LABEL_BY_CODE: dict[str, str] = dict(_TOP_REBAR_MODE_OPTIONS)
 _TOP_REBAR_CODE_BY_LABEL: dict[str, str] = {lbl: code for code, lbl in _TOP_REBAR_MODE_OPTIONS}
+from modules.tower_crane_pile.visuals.cad_sketchpad import render_cad_polygon_sketchpad
 from modules.tower_crane_pile.visuals.interactive_view import (
     build_cad_plan_svg,
     build_combined_plan_and_3d_html,
@@ -2400,15 +2402,61 @@ def render() -> None:
                                     st.session_state["tc_man_poly_ver"] = 0
 
                                 st.markdown("---")
-                                ph1, pb1, pb2, pb3, pb4, pb5 = st.columns([2.0, 0.95, 0.9, 0.9, 0.95, 1.0], gap="small", vertical_alignment="center")
+                                # 배경 도면용 현재 STEP 2 말뚝 목록
+                                cur_piles_src_df = st.session_state.get("tc_man_coords_df")
+                                if cur_piles_src_df is None or cur_piles_src_df.empty:
+                                    bg_piles = [
+                                        {
+                                            "id": c.id,
+                                            "x": float(c.x_m),
+                                            "y": float(c.y_m),
+                                            "d": float(base_pile.diameter_m),
+                                            "edgeR": float(edge_offset_m),
+                                            "isCenter": bool(c.is_center_pile),
+                                        }
+                                        for c in preset_coords
+                                    ]
+                                else:
+                                    bg_piles = [
+                                        {
+                                            "id": i + 1,
+                                            "x": float(r["x_m"]),
+                                            "y": float(r["y_m"]),
+                                            "d": float(base_pile.diameter_m),
+                                            "edgeR": float(edge_offset_m),
+                                            "isCenter": bool(r.get("is_center_pile", False)),
+                                        }
+                                        for i, (_, r) in enumerate(cur_piles_src_df.dropna(subset=["x_m", "y_m"]).iterrows())
+                                    ]
+
+                                init_poly_pts = [
+                                    (float(r["x_m"]), float(r["y_m"]))
+                                    for _, r in st.session_state["tc_man_poly_df"].dropna(subset=["x_m", "y_m"]).iterrows()
+                                ]
+                                wmx_bg, wmy_bg = design_input.crane_loads.effective_mast_dims_m()
+                                drawn_pts = render_cad_polygon_sketchpad(
+                                    init_polygon=init_poly_pts,
+                                    piles_payload=bg_piles,
+                                    mast_wx_m=wmx_bg,
+                                    mast_wy_m=wmy_bg,
+                                    bx_ref_m=man_bx,
+                                    by_ref_m=man_by,
+                                    h_cap_m=man_hc,
+                                    key="tc_cad_poly_sketch",
+                                )
+                                if drawn_pts is not None:
+                                    st.session_state["tc_man_poly_df"] = pd.DataFrame(
+                                        [{"선택": False, "x_m": x, "y_m": y} for x, y in drawn_pts]
+                                    )
+                                    st.session_state["tc_man_poly_ver"] += 1
+                                    st.toast(f"CAD 스케치 꼭짓점 {len(drawn_pts)}개를 좌표표에 반영했습니다.", icon="✅")
+                                    st.rerun()
+
+                                ph1, pb1, pb4, pb5 = st.columns([2.8, 1.0, 1.0, 1.0], gap="small", vertical_alignment="center")
                                 with ph1:
-                                    st.markdown("**📐 비정형 기초판 외곽 꼭짓점 좌표 (마스트 중심 = 0,0 / 반시계·시계 순)**")
+                                    st.markdown("**📋 비정형 기초판 꼭짓점 좌표표 (위 CAD 스케치 자동 연동 · 소수점 미세 조정 가능)**")
                                 with pb1:
                                     poly_rect_clicked = st.button("⬜ 직사각형", width="stretch", key="tc_poly_preset_rect")
-                                with pb2:
-                                    poly_l_clicked = st.button("📐 L자형", width="stretch", key="tc_poly_preset_l")
-                                with pb3:
-                                    poly_cham_clicked = st.button("⬡ 모따기", width="stretch", key="tc_poly_preset_cham")
                                 with pb4:
                                     poly_add_clicked = st.button("➕ 꼭짓점 추가", width="stretch", key="tc_poly_add_btn")
                                 with pb5:
@@ -2420,45 +2468,14 @@ def render() -> None:
                                     width="stretch",
                                     column_config={
                                         "선택": st.column_config.CheckboxColumn("삭제선택", width="small"),
-                                        "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.1, format="%.2f"),
-                                        "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.1, format="%.2f"),
+                                        "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.05, format="%.3f"),
+                                        "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.05, format="%.3f"),
                                     },
                                     key=f"tc_man_poly_editor_{st.session_state['tc_man_poly_ver']}",
                                 )
 
                                 if poly_rect_clicked:
                                     st.session_state["tc_man_poly_df"] = _rect_poly_df(man_bx, man_by)
-                                    st.session_state["tc_man_poly_ver"] += 1
-                                    st.rerun()
-                                elif poly_l_clicked:
-                                    hx = round(0.5 * man_bx, 2)
-                                    hy = round(0.5 * man_by, 2)
-                                    cut_x = round(max(1.2, 0.35 * hx), 2)
-                                    cut_y = round(max(1.2, 0.35 * hy), 2)
-                                    st.session_state["tc_man_poly_df"] = pd.DataFrame([
-                                        {"선택": False, "x_m": -hx, "y_m": -hy},
-                                        {"선택": False, "x_m": hx, "y_m": -hy},
-                                        {"선택": False, "x_m": hx, "y_m": cut_y},
-                                        {"선택": False, "x_m": cut_x, "y_m": cut_y},
-                                        {"선택": False, "x_m": cut_x, "y_m": hy},
-                                        {"선택": False, "x_m": -hx, "y_m": hy},
-                                    ])
-                                    st.session_state["tc_man_poly_ver"] += 1
-                                    st.rerun()
-                                elif poly_cham_clicked:
-                                    hx = round(0.5 * man_bx, 2)
-                                    hy = round(0.5 * man_by, 2)
-                                    ch = round(min(1.2, 0.28 * min(hx, hy)), 2)
-                                    st.session_state["tc_man_poly_df"] = pd.DataFrame([
-                                        {"선택": False, "x_m": -hx + ch, "y_m": -hy},
-                                        {"선택": False, "x_m": hx - ch, "y_m": -hy},
-                                        {"선택": False, "x_m": hx, "y_m": -hy + ch},
-                                        {"선택": False, "x_m": hx, "y_m": hy - ch},
-                                        {"선택": False, "x_m": hx - ch, "y_m": hy},
-                                        {"선택": False, "x_m": -hx + ch, "y_m": hy},
-                                        {"선택": False, "x_m": -hx, "y_m": hy - ch},
-                                        {"선택": False, "x_m": -hx, "y_m": -hy + ch},
-                                    ])
                                     st.session_state["tc_man_poly_ver"] += 1
                                     st.rerun()
                                 elif poly_add_clicked:
@@ -2555,6 +2572,74 @@ def render() -> None:
                                     st.session_state["tc_man_coords_ver"] += 1
                                     st.rerun()
 
+                            # 인접 건물 기둥 추가 축하중 (일체화 기초 선택 입력)
+                            if "tc_man_extra_cols_df" not in st.session_state:
+                                st.session_state["tc_man_extra_cols_df"] = pd.DataFrame(
+                                    columns=["선택", "label", "x_m", "y_m", "P_user"]
+                                )
+                            if "tc_man_extra_cols_ver" not in st.session_state:
+                                st.session_state["tc_man_extra_cols_ver"] = 0
+
+                            has_extra_cols = len(st.session_state["tc_man_extra_cols_df"]) > 0
+                            with st.expander(
+                                f"🏢 인접 건물 기둥 추가 축하중 ({len(st.session_state['tc_man_extra_cols_df'])}개소 · 일체화 기초 검토 시 선택 입력)",
+                                expanded=has_extra_cols,
+                            ):
+                                ec_h1, ec_b1, ec_b2 = st.columns([2.8, 1.0, 1.1], gap="small", vertical_alignment="center")
+                                with ec_h1:
+                                    st.caption(
+                                        f"💡 압축·단면은 기둥하중 동시작용, 인발(0.9D)은 시공 초기 미작용으로 자동 포락됩니다 (단위: `{f_lbl_man}`)."
+                                    )
+                                with ec_b1:
+                                    add_col_btn = st.button("➕ 기둥 추가", width="stretch", key="tc_man_add_col_btn")
+                                with ec_b2:
+                                    del_col_btn = st.button(
+                                        "🗑️ 선택 삭제",
+                                        width="stretch",
+                                        disabled=not has_extra_cols,
+                                        key="tc_man_del_col_btn",
+                                    )
+                                edited_cols_df = st.data_editor(
+                                    st.session_state["tc_man_extra_cols_df"],
+                                    num_rows="dynamic",
+                                    width="stretch",
+                                    column_config={
+                                        "선택": st.column_config.CheckboxColumn("삭제선택", width="small"),
+                                        "label": st.column_config.TextColumn("기둥명", width="small"),
+                                        "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.1, format="%.3f"),
+                                        "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.1, format="%.3f"),
+                                        "P_user": st.column_config.NumberColumn(
+                                            f"사용 축하중 P ({f_lbl_man})", min_value=0.0, step=10.0, format="%.1f"
+                                        ),
+                                    },
+                                    key=f"tc_man_extra_cols_editor_{st.session_state['tc_man_extra_cols_ver']}",
+                                )
+                                if add_col_btn:
+                                    cur_ec = edited_cols_df.copy()
+                                    if "선택" not in cur_ec.columns:
+                                        cur_ec.insert(0, "선택", False)
+                                    cur_ec["선택"] = cur_ec["선택"].fillna(False).astype(bool)
+                                    next_idx = len(cur_ec) + 1
+                                    new_ec = pd.DataFrame([{
+                                        "선택": False,
+                                        "label": f"C{next_idx}",
+                                        "x_m": -2.5,
+                                        "y_m": -2.0,
+                                        "P_user": round(unit_sys.kN_to_force(500.0), 1),
+                                    }])
+                                    st.session_state["tc_man_extra_cols_df"] = pd.concat([cur_ec, new_ec], ignore_index=True)
+                                    st.session_state["tc_man_extra_cols_ver"] += 1
+                                    st.rerun()
+                                if del_col_btn:
+                                    cur_ec = edited_cols_df.copy().reset_index(drop=True)
+                                    sel_ec = cur_ec["선택"].fillna(False).astype(bool) if "선택" in cur_ec.columns else pd.Series([False] * len(cur_ec))
+                                    kept_ec = cur_ec.loc[~sel_ec].reset_index(drop=True) if sel_ec.any() else cur_ec.iloc[:-1].reset_index(drop=True)
+                                    if "선택" in kept_ec.columns:
+                                        kept_ec["선택"] = False
+                                    st.session_state["tc_man_extra_cols_df"] = kept_ec
+                                    st.session_state["tc_man_extra_cols_ver"] += 1
+                                    st.rerun()
+
                             run_manual_calc = st.button(
                                 "🧮 수동 배치 검증 실행",
                                 type="primary",
@@ -2598,6 +2683,28 @@ def render() -> None:
                                     preserved_p["선택"] = False
                                     st.session_state["tc_man_poly_df"] = preserved_p
 
+                                extra_cols_list: list[ExtraColumnLoad] = []
+                                clean_ec = edited_cols_df.dropna(subset=["x_m", "y_m", "P_user"]) if edited_cols_df is not None and not edited_cols_df.empty else pd.DataFrame()
+                                if not clean_ec.empty:
+                                    preserved_ec = clean_ec.copy().reset_index(drop=True)
+                                    preserved_ec["선택"] = False
+                                    st.session_state["tc_man_extra_cols_df"] = preserved_ec
+                                    for idx_ec, (_, r_ec) in enumerate(clean_ec.iterrows(), start=1):
+                                        p_kN = unit_sys.force_to_kN(max(0.0, float(r_ec["P_user"])))
+                                        if p_kN > 1e-6:
+                                            extra_cols_list.append(
+                                                ExtraColumnLoad(
+                                                    label=str(r_ec.get("label") or f"C{idx_ec}").strip(),
+                                                    x_m=float(r_ec["x_m"]),
+                                                    y_m=float(r_ec["y_m"]),
+                                                    P_service_kN=p_kN,
+                                                )
+                                            )
+                                else:
+                                    st.session_state["tc_man_extra_cols_df"] = pd.DataFrame(
+                                        columns=["선택", "label", "x_m", "y_m", "P_user"]
+                                    )
+
                                 manual_coords = [
                                     PileCoordinate(
                                         id=idx + 1,
@@ -2633,6 +2740,7 @@ def render() -> None:
                                     coordinates=manual_coords,
                                     pile_head_condition=head_cond,
                                     cap_polygon_xy_m=poly_pts_arg,
+                                    extra_column_loads=extra_cols_list,
                                 )
                                 try:
                                     with st.spinner("수동 배치 360° 선회 해석 및 KDS 구조검토 중..."):

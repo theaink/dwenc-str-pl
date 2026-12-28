@@ -418,6 +418,15 @@ def polygon_slice_width_at_y(pts: list[tuple[float, float]], y_cut: float) -> fl
     return sum(xs[k + 1] - xs[k] for k in range(0, len(xs) - 1, 2))
 
 
+class ExtraColumnLoad(BaseModel):
+    """인접 건물 독립기초 일체화 시 추가 작용하는 건물 기둥 축하중 (마스트 중심 기준 좌표)."""
+
+    label: str = "C1"
+    x_m: float
+    y_m: float
+    P_service_kN: float = Field(..., ge=0.0)
+
+
 class PileCoordinate(BaseModel):
     id: int
     x_m: float
@@ -437,6 +446,7 @@ class DesignGeometry(BaseModel):
     coordinates: list[PileCoordinate]
     pile_head_condition: Literal["fixed", "pinned"] = "fixed"
     cap_polygon_xy_m: list[tuple[float, float]] | None = None
+    extra_column_loads: list[ExtraColumnLoad] = Field(default_factory=list)
 
     @property
     def is_irregular_cap(self) -> bool:

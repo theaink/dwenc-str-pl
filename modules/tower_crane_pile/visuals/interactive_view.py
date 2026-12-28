@@ -283,6 +283,20 @@ def build_cad_plan_svg(
             f'<text x="{lx:.2f}" y="{ly:.2f}" text-anchor="middle" font-size="8.6" font-weight="800" fill="#ffffff">P{c.id}</text>'
         )
 
+    # 5b. Extra adjacent building column markers (if any)
+    for ec in geom.extra_column_loads:
+        ecx = tx(ec.x_m)
+        ecy = ty(ec.y_m)
+        col_sz = max(0.55 * scale, 12.0)
+        parts.append(
+            f'<rect x="{ecx - 0.5 * col_sz:.2f}" y="{ecy - 0.5 * col_sz:.2f}" '
+            f'width="{col_sz:.2f}" height="{col_sz:.2f}" fill="#ffedd5" stroke="#ea580c" stroke-width="1.8"/>'
+        )
+        parts.append(
+            f'<text x="{ecx:.2f}" y="{ecy - 0.5 * col_sz - 4:.2f}" text-anchor="middle" '
+            f'font-size="8.4" font-weight="800" fill="#c2410c">{escape(ec.label)} ({ec.P_service_kN:,.0f}kN)</text>'
+        )
+
     # 6. Bottom architectural title block & specification legend
     tb_y = H - 56.0
     parts.append(
