@@ -99,6 +99,7 @@ class PileCapDesignConstants(BaseModel):
     top_cover_to_rebar_center_m: float
     min_shrinkage_temp_rho_total_fy400: float
     min_shrinkage_temp_rho_total_floor: float
+    max_shrinkage_temp_as_total_mm2_per_m: float = 1800.0
     face_share_of_total_min_rho: float
     one_way_shear_coeff: float
     two_way_punching_coeff_max: float
@@ -108,7 +109,16 @@ class PileCapDesignConstants(BaseModel):
     alpha_s_interior: float
     alpha_s_edge: float
     alpha_s_corner: float
+    kds22_alpha_s_interior: float = 1.0
+    kds22_alpha_s_edge: float = 1.33
+    kds22_alpha_s_corner: float = 2.0
+    kds22_ks_min: float = 0.75
+    kds22_ks_max: float = 1.10
+    kds22_kbo_max: float = 1.25
+    kds22_rho_min: float = 0.005
+    kds22_rho_max: float = 0.030
     rebar_candidates_mm: list[int]
+    top_rebar_candidates_mm: list[int] = Field(default_factory=lambda: [10, 13, 16, 19, 22, 25, 29, 32])
     min_mast_edge_clearance_m: float = 0.25
     apply_shear_size_effect_lambda_s: bool = False
 
@@ -180,9 +190,16 @@ class DesignConstants(BaseModel):
 
 
 @lru_cache(maxsize=8)
+def _load_design_constants_cached(target_str: str, mtime_ns: int) -> DesignConstants:
+    _ = mtime_ns
+    with Path(target_str).open("r", encoding="utf-8") as fp:
+        raw = yaml.safe_load(fp)
+    return DesignConstants.model_validate(raw)
+
+
 def load_design_constants(yaml_path: str | Path | None = None) -> DesignConstants:
     """Load and validate all KDS & engineering constants from config/design_constants.yaml."""
     target = Path(yaml_path) if yaml_path is not None else DEFAULT_CONSTANTS_PATH
-    with target.open("r", encoding="utf-8") as fp:
-        raw = yaml.safe_load(fp)
-    return DesignConstants.model_validate(raw)
+    resolved = target.resolve()
+    mtime_ns = resolved.stat().st_mtime_ns
+    return _load_design_constants_cached(str(resolved), mtime_ns)

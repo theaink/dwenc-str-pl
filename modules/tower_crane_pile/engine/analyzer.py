@@ -314,22 +314,124 @@ def _kds_two_way_vc_MPa(
     d_m: float,
     b0_m: float,
     constants: DesignConstants,
+    rho_avg: float = 0.005,
 ) -> float:
-    """KDS 14 20 22 nominal two-way punching shear stress vc (MPa)."""
+    """KDS 14 20 22 (4.11.2 (2), 식 4.11-1~4.11-8 & 4.11.2 (5)) 2방향 뚫림전단 공칭전단응력 vc (MPa)."""
     lam = constants.material_constants.concrete_lambda
-    sqrt_fck = math.sqrt(fck_MPa)
     pcd = constants.pile_cap_design
-    vc1 = pcd.two_way_punching_coeff_max * lam * sqrt_fck
-    vc2 = pcd.two_way_punching_coeff_beta * (1.0 + 2.0 / max(beta_ratio, 1.0)) * lam * sqrt_fck
-    vc3 = pcd.two_way_punching_coeff_alpha * ((alpha_s * d_m / max(b0_m, 1e-6)) + 2.0) * lam * sqrt_fck
-    return min(vc1, vc2, vc3)
+    d_mm = max(d_m * 1000.0, 1.0)
+    k_s = min(pcd.kds22_ks_max, max(pcd.kds22_ks_min, (300.0 / d_mm) ** 0.25))
+    k_bo = min(
+        pcd.kds22_kbo_max,
+        4.0 / math.sqrt(max(alpha_s * (b0_m / max(d_m, 1e-6)), 1e-9)),
+    )
+    f_te = 0.2 * math.sqrt(fck_MPa)
+    f_cc = (2.0 / 3.0) * fck_MPa
+    cot_psi = math.sqrt(f_te * (f_te + f_cc)) / max(f_te, 1e-9)
+    rho_eff = min(pcd.kds22_rho_max, max(pcd.kds22_rho_min, rho_avg))
+    cu_over_d = 25.0 * math.sqrt(rho_eff / fck_MPa) - 300.0 * (rho_eff / fck_MPa)
+    vc_eq = lam * k_s * k_bo * f_te * cot_psi * cu_over_d
+    vc_cap = 0.58 * fck_MPa * cu_over_d
+    return min(vc_eq, vc_cap)
+
+
+_KDS_STRESS_BLOCK_TABLE: tuple[tuple[float, float, float, float], ...] = (
+    # (fck_MPa, eps_cu, eta, beta1) — KDS 14 20 20 표 4.1-2 등가직사각형 응력분포 변수
+    (40.0, 0.0033, 1.00, 0.80),
+    (50.0, 0.0032, 0.97, 0.80),
+    (60.0, 0.0031, 0.95, 0.76),
+    (70.0, 0.0030, 0.91, 0.74),
+    (80.0, 0.0029, 0.87, 0.72),
+    (90.0, 0.0028, 0.84, 0.70),
+)
+
+
+def _kds_stress_block_params(fck_MPa: float) -> tuple[float, float, float]:
+    """KDS 14 20 20 표 4.1-2 (eps_cu, eta, beta1) 반환 (40~90 MPa 선형보간)."""
+    if fck_MPa <= _KDS_STRESS_BLOCK_TABLE[0][0]:
+        _, eps_cu, eta, beta1 = _KDS_STRESS_BLOCK_TABLE[0]
+        return eps_cu, eta, beta1
+    if fck_MPa >= _KDS_STRESS_BLOCK_TABLE[-1][0]:
+        _, eps_cu, eta, beta1 = _KDS_STRESS_BLOCK_TABLE[-1]
+        return eps_cu, eta, beta1
+    for i in range(len(_KDS_STRESS_BLOCK_TABLE) - 1):
+        f0, e0, n0, b0 = _KDS_STRESS_BLOCK_TABLE[i]
+        f1, e1, n1, b1 = _KDS_STRESS_BLOCK_TABLE[i + 1]
+        if f0 <= fck_MPa <= f1:
+            t = (fck_MPa - f0) / (f1 - f0)
+            return e0 + t * (e1 - e0), n0 + t * (n1 - n0), b0 + t * (b1 - b0)
+    return 0.0033, 1.00, 0.80
 
 
 def _kds_beta1(fck_MPa: float) -> float:
-    """KDS 14 20 20 equivalent rectangular stress-block factor beta_1."""
-    if fck_MPa <= 28.0:
-        return 0.80
-    return max(0.65, 0.80 - 0.05 * ((fck_MPa - 28.0) / 7.0))
+    """KDS 14 20 20 표 4.1-2 등가직사각형 응력블록 계수 beta_1."""
+    return _kds_stress_block_params(fck_MPa)[2]
+
+
+_KS_REBAR_NOMINAL_AREA_MM2: dict[int, float] = {
+    10: 71.33,
+    13: 126.7,
+    16: 198.6,
+    19: 286.5,
+    22: 387.1,
+    25: 506.7,
+    29: 642.4,
+    32: 794.2,
+    35: 956.6,
+}
+
+
+def _rebar_nominal_area_mm2(dia_mm: int) -> float:
+    """Return KS D 3504 nominal deformed bar cross-sectional area (mm²)."""
+    return _KS_REBAR_NOMINAL_AREA_MM2.get(int(dia_mm), math.pi * (dia_mm**2) / 4.0)
+
+
+def _kds_total_shrinkage_temp_as_per_m(
+    cap_thickness_m: float,
+    fy_MPa: float,
+    constants: DesignConstants,
+) -> float:
+    """KDS 14 20 50 (4.6.2 (1)~(2)) 단위 폭 m당 총 수축·온도철근 단면적(mm²/m, 상한 1,800)."""
+    pcd = constants.pile_cap_design
+    rho_total = pcd.min_shrinkage_temp_rho_total_fy400 * min(1.0, 400.0 / fy_MPa)
+    rho_total = max(rho_total, pcd.min_shrinkage_temp_rho_total_floor)
+    return min(
+        rho_total * 1000.0 * (cap_thickness_m * 1000.0),
+        pcd.max_shrinkage_temp_as_total_mm2_per_m,
+    )
+
+
+def _kds_flexural_capacity_per_m_kNm(
+    as_per_m_mm2: float,
+    d_m: float,
+    fck_MPa: float,
+    fy_MPa: float,
+    phi_b: float,
+) -> float:
+    """단위 폭(1m)당 배근 철근량 As(mm²/m)의 설계휨강도 φMn (kN·m/m, KDS 14 20 20 표 4.1-2 반영)."""
+    if as_per_m_mm2 <= 1e-6 or d_m <= 1e-6:
+        return 0.0
+    _, eta, _ = _kds_stress_block_params(fck_MPa)
+    f_c_eff = 0.85 * eta * fck_MPa
+    d_mm = d_m * 1000.0
+    a_mm = (as_per_m_mm2 * fy_MPa) / (f_c_eff * 1000.0)
+    if a_mm >= d_mm:
+        a_mm = 0.75 * d_mm
+    return phi_b * as_per_m_mm2 * fy_MPa * (d_mm - 0.5 * a_mm) * 1e-6
+
+
+def _extract_provided_as_per_m(spec: str, fallback_mm2_per_m: float) -> float:
+    """배근 문자열(예: 'HD22@200 (1,936 mm²/m)')에서 실제 배근량(mm²/m)을 추출."""
+    if "(" in spec and "mm²/m" in spec:
+        try:
+            inner = spec.split("(", 1)[1].split("mm²/m", 1)[0]
+            num_token = inner.split("<", 1)[0].strip().replace(",", "")
+            val = float(num_token)
+            if val >= 0.0:
+                return val
+        except ValueError:
+            pass
+    return max(0.0, fallback_mm2_per_m)
 
 
 def _solve_flexural_reinforcement(
@@ -340,32 +442,46 @@ def _solve_flexural_reinforcement(
     fck_MPa: float,
     fy_MPa: float,
     constants: DesignConstants,
+    *,
+    is_top_face: bool = False,
 ) -> tuple[float, float, float, float, str, bool]:
-    """Return (phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, rebar_spec, rebar_ok)."""
+    """Return (phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, rebar_spec, rebar_ok).
+
+    - 하부 주철근(is_top_face=False): KDS 14 20 50 (4.6.2) 수축·온도철근 총량 100%(상한 1,800 mm²/m)와
+      하부 휨 소요량 중 큰 값으로 배근.
+    - 상부 인장철근(is_top_face=True): 하부에서 수축·온도철근을 100% 확보하므로, 상부는 실제 상부 휨
+      소요량(As_req)을 만족하는 최소 배근(HD10@300, HD13@300 등)으로 산정.
+    """
     phi_b = constants.strength_reduction_factors.flexure_tension_controlled
     mat = constants.material_constants
     pcd = constants.pile_cap_design
 
-    beta1 = _kds_beta1(fck_MPa)
-    c_max_m = (mat.epsilon_cu / (mat.epsilon_cu + mat.min_net_tensile_strain)) * d_m
+    eps_cu, eta, beta1 = _kds_stress_block_params(fck_MPa)
+    f_c_eff = 0.85 * eta * fck_MPa
+    eps_y = fy_MPa / mat.es_rebar_MPa
+    # KDS 14 20 20 (4.1.2 (5)): 휨부재 최소 허용 순인장변형률 (fy<=400: 0.004, fy>400: 2*eps_y)
+    eps_t_min = max(mat.min_net_tensile_strain, 2.0 * eps_y)
+    c_max_m = (eps_cu / (eps_cu + eps_t_min)) * d_m
     a_max_m = beta1 * c_max_m
-    phi_Mn_max_kNm = phi_b * 0.85 * fck_MPa * width_m * a_max_m * (d_m - 0.5 * a_max_m) * 1000.0
+    phi_Mn_max_kNm = phi_b * f_c_eff * width_m * a_max_m * (d_m - 0.5 * a_max_m) * 1000.0
 
-    rho_total = pcd.min_shrinkage_temp_rho_total_fy400 * min(1.0, 400.0 / fy_MPa)
-    rho_total = max(rho_total, pcd.min_shrinkage_temp_rho_total_floor)
-    rho_face = rho_total * pcd.face_share_of_total_min_rho
-    As_min_face_mm2 = rho_face * (width_m * 1000.0) * (cap_thickness_m * 1000.0)
+    if is_top_face:
+        as_min_face_per_m = 0.0
+    else:
+        as_total_per_m = _kds_total_shrinkage_temp_as_per_m(cap_thickness_m, fy_MPa, constants)
+        as_min_face_per_m = as_total_per_m * pcd.face_share_of_total_min_rho
+    As_min_face_mm2 = as_min_face_per_m * width_m
 
     if Mu_kNm <= 1e-6:
         As_req_mm2 = 0.0
     else:
         Rn_MPa = (Mu_kNm / 1000.0) / (phi_b * width_m * (d_m**2))
-        term = 1.0 - (2.0 * Rn_MPa) / (0.85 * fck_MPa)
+        term = 1.0 - (2.0 * Rn_MPa) / f_c_eff
         if term <= 0.0:
-            As_req_mm2 = (0.85 * fck_MPa * (width_m * 1000.0) * (a_max_m * 1000.0) / fy_MPa) * 2.0
+            As_req_mm2 = (f_c_eff * (width_m * 1000.0) * (a_max_m * 1000.0) / fy_MPa) * 2.0
         else:
             As_req_mm2 = (
-                (0.85 * fck_MPa * (width_m * 1000.0) * (d_m * 1000.0))
+                (f_c_eff * (width_m * 1000.0) * (d_m * 1000.0))
                 / fy_MPa
                 * (1.0 - math.sqrt(term))
             )
@@ -373,23 +489,55 @@ def _solve_flexural_reinforcement(
     As_design_mm2 = max(As_req_mm2, As_min_face_mm2)
     As_per_m = As_design_mm2 / max(width_m, 1e-6)
 
+    if is_top_face and As_per_m <= 1e-6:
+        return phi_Mn_max_kNm, 0.0, 0.0, 0.0, "배근 불필요 (인발 없음)", True
+
     chosen_spec = ""
     rebar_ok = True
-    standard_spacings = [250, 200, 150, 125]
-    for dia in pcd.rebar_candidates_mm:
-        bar_area = math.pi * (dia**2) / 4.0
-        for sp in standard_spacings:
-            provided_per_m = bar_area * (1000.0 / sp)
-            if provided_per_m >= As_per_m - 1e-6:
-                chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+    candidates = pcd.top_rebar_candidates_mm if is_top_face else pcd.rebar_candidates_mm
+
+    if is_top_face:
+        # 상부근: 실무 선호 간격(@300, @250, @200) 중 소요량 충족 + 최소 물량 조합 우선 탐색 (D10은 @300/@250 우선)
+        top_options: list[tuple[float, int, int]] = []
+        for dia in candidates:
+            bar_area = _rebar_nominal_area_mm2(dia)
+            spacings = [300, 250] if dia == 10 else [300, 250, 200]
+            for sp in spacings:
+                provided_per_m = bar_area * (1000.0 / sp)
+                if provided_per_m >= As_per_m - 1e-6:
+                    top_options.append((provided_per_m, -sp, dia))
+        if top_options:
+            best_prov, neg_sp, best_dia = min(top_options)
+            chosen_spec = f"HD{best_dia}@{-neg_sp} ({best_prov:,.0f} mm²/m)"
+        if not chosen_spec:
+            for dia in candidates:
+                bar_area = _rebar_nominal_area_mm2(dia)
+                for sp in [150, 125]:
+                    provided_per_m = bar_area * (1000.0 / sp)
+                    if provided_per_m >= As_per_m - 1e-6:
+                        chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                        break
+                if chosen_spec:
+                    break
+    else:
+        # 하부 주철근: 시공성 우수한 표준 간격(@250, @200)을 먼저 직경 오름차순으로 탐색한 뒤 조밀 간격(@150, @125) 탐색
+        for spacing_tier in ([250, 200], [150, 125]):
+            for dia in candidates:
+                bar_area = _rebar_nominal_area_mm2(dia)
+                for sp in spacing_tier:
+                    provided_per_m = bar_area * (1000.0 / sp)
+                    if provided_per_m >= As_per_m - 1e-6:
+                        chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                        break
+                if chosen_spec:
+                    break
+            if chosen_spec:
                 break
-        if chosen_spec:
-            break
 
     # 1단 표준 간격 초과 시 1단 @100/@75 → 2단 배근 순차 탐색 (배근 부족 시 NG 플래그)
     if not chosen_spec:
-        for dia in pcd.rebar_candidates_mm[-2:]:
-            bar_area = math.pi * (dia**2) / 4.0
+        for dia in candidates[-2:]:
+            bar_area = _rebar_nominal_area_mm2(dia)
             for sp in [100, 75]:
                 provided_per_m = bar_area * (1000.0 / sp)
                 if provided_per_m >= As_per_m - 1e-6:
@@ -399,8 +547,8 @@ def _solve_flexural_reinforcement(
                 break
 
     if not chosen_spec:
-        for dia in pcd.rebar_candidates_mm[-3:]:
-            bar_area = math.pi * (dia**2) / 4.0
+        for dia in candidates[-3:]:
+            bar_area = _rebar_nominal_area_mm2(dia)
             for sp in [200, 150, 125, 100]:
                 provided_per_m = 2.0 * bar_area * (1000.0 / sp)
                 if provided_per_m >= As_per_m - 1e-6:
@@ -410,8 +558,8 @@ def _solve_flexural_reinforcement(
                 break
 
     if not chosen_spec:
-        dia = pcd.rebar_candidates_mm[-1]
-        bar_area = math.pi * (dia**2) / 4.0
+        dia = candidates[-1]
+        bar_area = _rebar_nominal_area_mm2(dia)
         provided_per_m = 2.0 * bar_area * (1000.0 / 100.0)
         rebar_ok = provided_per_m >= As_per_m - 1e-6
         chosen_spec = f"2단 HD{dia}@100 ({provided_per_m:,.0f} < 필요 {As_per_m:,.0f} mm²/m — 배근초과)"
@@ -456,15 +604,6 @@ def evaluate_pile_cap_kds(
     c1 = min(Bx, W_m + d_bot)
     c2 = min(By, W_m + d_bot)
     b0_mast = 2.0 * (c1 + c2)
-    vc_mast = _kds_two_way_vc_MPa(
-        fck_MPa=fck,
-        beta_ratio=max(c1, c2) / max(min(c1, c2), 1e-6),
-        alpha_s=pcd.alpha_s_interior,
-        d_m=d_bot,
-        b0_m=b0_mast,
-        constants=constants,
-    ) * lambda_s
-    phi_vc_mast = phi_v * vc_mast
 
     J_cx = (d_bot * (c1**3)) / 6.0 + (c1 * (d_bot**3)) / 6.0 + (c2 * d_bot * (c1**2)) / 2.0
     J_cy = (d_bot * (c2**3)) / 6.0 + (c2 * (d_bot**3)) / 6.0 + (c1 * d_bot * (c2**2)) / 2.0
@@ -472,7 +611,7 @@ def evaluate_pile_cap_kds(
     all_inside_mast = bool(np.all(inside_mast_perim))
 
     pile_b0_list: list[float] = []
-    pile_phi_Vc_list: list[float] = []
+    pile_alpha_list: list[float] = []
     for i in range(n_piles):
         ex = max(0.0, 0.5 * Bx - abs(float(xs[i])))
         ey = max(0.0, 0.5 * By - abs(float(ys[i])))
@@ -482,24 +621,15 @@ def evaluate_pile_cap_kds(
         b0_corner = 0.25 * math.pi * (D + d_bot) + ex + ey
         b0_eff, alpha_eff = min(
             [
-                (b0_int, pcd.alpha_s_interior),
-                (b0_edge_x, pcd.alpha_s_edge),
-                (b0_edge_y, pcd.alpha_s_edge),
-                (b0_corner, pcd.alpha_s_corner),
+                (b0_int, pcd.kds22_alpha_s_interior),
+                (b0_edge_x, pcd.kds22_alpha_s_edge),
+                (b0_edge_y, pcd.kds22_alpha_s_edge),
+                (b0_corner, pcd.kds22_alpha_s_corner),
             ],
             key=lambda item: item[0],
         )
-        vc_p = _kds_two_way_vc_MPa(
-            fck_MPa=fck,
-            beta_ratio=1.0,
-            alpha_s=alpha_eff,
-            d_m=d_bot,
-            b0_m=b0_eff,
-            constants=constants,
-        ) * lambda_s
         pile_b0_list.append(b0_eff)
-        pile_phi_Vc_list.append(phi_v * vc_p * b0_eff * d_bot * 1000.0)
-    pile_phi_Vc_arr = np.asarray(pile_phi_Vc_list, dtype=float)
+        pile_alpha_list.append(alpha_eff)
 
     lam = constants.material_constants.concrete_lambda
     vc_1way_MPa = pcd.one_way_shear_coeff * lam * math.sqrt(fck) * lambda_s
@@ -524,11 +654,8 @@ def evaluate_pile_cap_kds(
 
     max_mast_vu_MPa = 0.0
     mast_combo_gov = ""
-    gov_pile_dc = -1.0
-    gov_pile_Vu = 0.0
-    gov_pile_phi_Vc = pile_phi_Vc_list[0]
-    gov_pile_b0 = pile_b0_list[0]
-    pile_combo_gov = ""
+    pile_max_N_comp = np.zeros(n_piles, dtype=float)
+    pile_max_combo: list[str] = [""] * n_piles
     max_Vu_1way_x = 0.0
     max_Vu_1way_y = 0.0
     one_way_combo_gov = ""
@@ -578,15 +705,13 @@ def evaluate_pile_cap_kds(
             max_mast_vu_MPa = float(vu_mast_vec[idx_mv])
             mast_combo_gov = f"{c_name} ({angs[idx_mv]:.0f}°)"
 
-        dc_p_mat = N_comp / np.maximum(pile_phi_Vc_arr[None, :], 1e-6)
-        flat_p = int(np.argmax(dc_p_mat))
-        a_p, idx_p = divmod(flat_p, n_piles)
-        if float(dc_p_mat[a_p, idx_p]) > gov_pile_dc:
-            gov_pile_dc = float(dc_p_mat[a_p, idx_p])
-            gov_pile_Vu = float(N_comp[a_p, idx_p])
-            gov_pile_phi_Vc = pile_phi_Vc_list[idx_p]
-            gov_pile_b0 = pile_b0_list[idx_p]
-            pile_combo_gov = f"{c_name} ({angs[a_p]:.0f}°, Pile #{coords[idx_p].id})"
+        col_idx_max = np.argmax(N_comp, axis=0)
+        col_val_max = N_comp[col_idx_max, np.arange(n_piles)]
+        for i_p in range(n_piles):
+            val_p = float(col_val_max[i_p])
+            if val_p > float(pile_max_N_comp[i_p]) or not pile_max_combo[i_p]:
+                pile_max_N_comp[i_p] = val_p
+                pile_max_combo[i_p] = f"{c_name} ({angs[int(col_idx_max[i_p])]:.0f}°, Pile #{coords[i_p].id})"
 
         vx_vec = np.maximum(
             0.0, np.maximum(N_comp @ w_pos_x - overhang_w_x, N_comp @ w_neg_x - overhang_w_x)
@@ -629,17 +754,111 @@ def evaluate_pile_cap_kds(
         one_way_gov_Vu, one_way_gov_phi_Vc = max_Vu_1way_y, phi_Vc_1way_y
 
     phi_Mn_bot_x, As_req_bot_x, As_min_x, As_des_bot_x, spec_bot_x, _ = _solve_flexural_reinforcement(
-        Mu_kNm=Mu_bot_x, width_m=By, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy, constants=constants
+        Mu_kNm=Mu_bot_x, width_m=By, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
+        constants=constants, is_top_face=False,
     )
     phi_Mn_bot_y, As_req_bot_y, As_min_y, As_des_bot_y, spec_bot_y, _ = _solve_flexural_reinforcement(
-        Mu_kNm=Mu_bot_y, width_m=Bx, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy, constants=constants
+        Mu_kNm=Mu_bot_y, width_m=Bx, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
+        constants=constants, is_top_face=False,
     )
-    phi_Mn_top_x, As_req_top_x, _, As_des_top_x, spec_top_x, _ = _solve_flexural_reinforcement(
-        Mu_kNm=Mu_top_x, width_m=By, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy, constants=constants
+    phi_Mn_top_x, As_req_top_x, As_min_top_x, As_des_top_x, spec_top_x, _ = _solve_flexural_reinforcement(
+        Mu_kNm=Mu_top_x, width_m=By, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
+        constants=constants, is_top_face=True,
     )
-    phi_Mn_top_y, As_req_top_y, _, As_des_top_y, spec_top_y, _ = _solve_flexural_reinforcement(
-        Mu_kNm=Mu_top_y, width_m=Bx, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy, constants=constants
+    phi_Mn_top_y, As_req_top_y, As_min_top_y, As_des_top_y, spec_top_y, _ = _solve_flexural_reinforcement(
+        Mu_kNm=Mu_top_y, width_m=Bx, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
+        constants=constants, is_top_face=True,
     )
+
+    as_prov_bot_x = _extract_provided_as_per_m(spec_bot_x, As_des_bot_x / max(By, 1e-6))
+    as_prov_bot_y = _extract_provided_as_per_m(spec_bot_y, As_des_bot_y / max(Bx, 1e-6))
+    as_prov_top_x = _extract_provided_as_per_m(spec_top_x, As_des_top_x / max(By, 1e-6))
+    as_prov_top_y = _extract_provided_as_per_m(spec_top_y, As_des_top_y / max(Bx, 1e-6))
+
+    # KDS 14 20 22 (4.11.2 (2), 식 4.11-1~4.11-8): 실제 배근 평균 주인장철근비 ρ 반영 2방향 뚫림전단 강도
+    rho_bot_avg = 0.5 * (as_prov_bot_x + as_prov_bot_y) / max(1000.0 * d_bot * 1000.0, 1e-6)
+    vc_mast = _kds_two_way_vc_MPa(
+        fck_MPa=fck,
+        beta_ratio=max(c1, c2) / max(min(c1, c2), 1e-6),
+        alpha_s=pcd.kds22_alpha_s_interior,
+        d_m=d_bot,
+        b0_m=b0_mast,
+        constants=constants,
+        rho_avg=rho_bot_avg,
+    )
+    phi_vc_mast = phi_v * vc_mast
+
+    pile_phi_Vc_list: list[float] = []
+    for i in range(n_piles):
+        vc_p = _kds_two_way_vc_MPa(
+            fck_MPa=fck,
+            beta_ratio=1.0,
+            alpha_s=pile_alpha_list[i],
+            d_m=d_bot,
+            b0_m=pile_b0_list[i],
+            constants=constants,
+            rho_avg=rho_bot_avg,
+        )
+        pile_phi_Vc_list.append(phi_v * vc_p * pile_b0_list[i] * d_bot * 1000.0)
+    pile_phi_Vc_arr = np.asarray(pile_phi_Vc_list, dtype=float)
+    pile_dc_arr = pile_max_N_comp / np.maximum(pile_phi_Vc_arr, 1e-6)
+    idx_gov_p = int(np.argmax(pile_dc_arr))
+    gov_pile_Vu = float(pile_max_N_comp[idx_gov_p])
+    gov_pile_phi_Vc = pile_phi_Vc_list[idx_gov_p]
+    gov_pile_b0 = pile_b0_list[idx_gov_p]
+    pile_combo_gov = pile_max_combo[idx_gov_p]
+
+    # KDS 14 20 70 (4.1.2.3) & KDS 14 20 22 (4.11.7): 마스트 유효폭 내 불균형모멘트 휨 전달 검토
+    phi_b = constants.strength_reduction_factors.flexure_tension_controlled
+    gamma_f = max(0.0, 1.0 - pcd.unbalanced_moment_gamma_v)
+    b_eff_x = min(By, W_m + 3.0 * H_cap)
+    b_eff_y = min(Bx, W_m + 3.0 * H_cap)
+
+    max_Mu_unbal = 0.0
+    unbal_combo = "-"
+    for c_name, summary in ultimate_combos.items():
+        if summary.M_crane_factored_kNm > max_Mu_unbal:
+            max_Mu_unbal = summary.M_crane_factored_kNm
+            unbal_combo = c_name
+
+    unbal_Muf_kNm = gamma_f * max_Mu_unbal
+
+    phi_Mn_bot_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_x, d_bot, fck, fy, phi_b)
+    phi_Mn_bot_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_y, d_bot, fck, fy, phi_b)
+    phi_Mn_top_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_x, d_top, fck, fy, phi_b)
+    phi_Mn_top_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_y, d_top, fck, fy, phi_b)
+
+    phi_Mn_eff_x = (phi_Mn_bot_x_per_m + phi_Mn_top_x_per_m) * b_eff_x
+    phi_Mn_eff_y = (phi_Mn_bot_y_per_m + phi_Mn_top_y_per_m) * b_eff_y
+    if phi_Mn_eff_x <= phi_Mn_eff_y:
+        unbal_phi_Mn_eff = phi_Mn_eff_x
+        unbal_b_eff = b_eff_x
+    else:
+        unbal_phi_Mn_eff = phi_Mn_eff_y
+        unbal_b_eff = b_eff_y
+    unbal_transfer_dc = unbal_Muf_kNm / max(unbal_phi_Mn_eff, 1e-6) if unbal_Muf_kNm > 1e-6 else 0.0
+
+    # KDS 14 20 70 (4.1.3.4 표 4.1-2): 보 없는 2방향 판(αf=0) 중앙 주열대(폭 B/2) 75% 휨집중 검토
+    cs_width_x = 0.5 * By
+    cs_width_y = 0.5 * Bx
+    cs_mu_x_per_m = (0.75 * Mu_bot_x) / max(cs_width_x, 1e-6)
+    cs_mu_y_per_m = (0.75 * Mu_bot_y) / max(cs_width_y, 1e-6)
+    cs_dc_x = cs_mu_x_per_m / max(phi_Mn_bot_x_per_m, 1e-6) if cs_mu_x_per_m > 1e-6 else 0.0
+    cs_dc_y = cs_mu_y_per_m / max(phi_Mn_bot_y_per_m, 1e-6) if cs_mu_y_per_m > 1e-6 else 0.0
+    if cs_dc_x >= cs_dc_y:
+        col_strip_width_m = cs_width_x
+        col_strip_Mu_per_m = cs_mu_x_per_m
+        col_strip_phi_Mn_per_m = phi_Mn_bot_x_per_m
+        col_strip_dc = cs_dc_x
+    else:
+        col_strip_width_m = cs_width_y
+        col_strip_Mu_per_m = cs_mu_y_per_m
+        col_strip_phi_Mn_per_m = phi_Mn_bot_y_per_m
+        col_strip_dc = cs_dc_y
+
+    B_max = max(Bx, By)
+    cap_to_mast_ratio = B_max / max(W_m, 1e-6)
+    cap_slenderness_ratio = B_max / max(H_cap, 1e-6)
 
     return PileCapDesignResult(
         d_bot_m=d_bot,
@@ -683,6 +902,20 @@ def evaluate_pile_cap_kds(
         rebar_spec_top_y=spec_top_y,
         flexure_bot_combo=flex_bot_combo or "-",
         flexure_top_combo=flex_top_combo or "-",
+        As_min_top_x_mm2=As_min_top_x,
+        As_min_top_y_mm2=As_min_top_y,
+        unbal_gamma_f=gamma_f,
+        unbal_b_eff_m=unbal_b_eff,
+        unbal_Muf_kNm=unbal_Muf_kNm,
+        unbal_phi_Mn_eff_kNm=unbal_phi_Mn_eff,
+        unbal_transfer_dc=unbal_transfer_dc,
+        unbal_combo=unbal_combo,
+        col_strip_width_m=col_strip_width_m,
+        col_strip_Mu_per_m_kNm=col_strip_Mu_per_m,
+        col_strip_phi_Mn_per_m_kNm=col_strip_phi_Mn_per_m,
+        col_strip_dc=col_strip_dc,
+        cap_to_mast_ratio=cap_to_mast_ratio,
+        cap_slenderness_ratio=cap_slenderness_ratio,
     )
 
 
@@ -925,7 +1158,7 @@ def evaluate_single_design(
             ),
             is_ok=(cap_res.mast_punching_vu_MPa <= cap_res.mast_punching_phi_vc_MPa + 1e-6),
             governing_combo=cap_res.mast_punching_combo,
-            note=f"b0={cap_res.mast_b0_m:.2f}m, d={cap_res.d_bot_m:.2f}m (편심모멘트 반영)",
+            note=f"KDS 14 20 22(4.11.2) b0={cap_res.mast_b0_m:.2f}m, d={cap_res.d_bot_m:.2f}m (ks·kbo·cu 반영)",
         ),
         CheckItemResult(
             code="cap_punching_pile",
@@ -939,7 +1172,7 @@ def evaluate_single_design(
             ),
             is_ok=(cap_res.pile_punching_Vu_kN <= cap_res.pile_punching_phi_Vc_kN + 1e-6),
             governing_combo=cap_res.pile_punching_combo,
-            note=f"유효둘레 b0={cap_res.pile_b0_m:.2f}m",
+            note=f"KDS 14 20 22(4.11.2) 유효둘레 b0={cap_res.pile_b0_m:.2f}m (ks·kbo·cu 반영)",
         ),
         CheckItemResult(
             code="cap_one_way_shear",
@@ -967,6 +1200,21 @@ def evaluate_single_design(
             is_ok=(gov_Mu <= gov_phi_Mn + 1e-6) and rebar_spec_ok,
             governing_combo=gov_flex_combo,
             note=f"지배: {gov_rebar_note} | 상부: {cap_res.rebar_spec_top_x}",
+        ),
+        CheckItemResult(
+            code="cap_unbalanced_flexure",
+            name="기초판 불균형모멘트 휨 전달 (마스트 유효폭)",
+            category="pile_cap",
+            demand=round(cap_res.unbal_Muf_kNm, 2),
+            capacity=round(cap_res.unbal_phi_Mn_eff_kNm, 2),
+            unit="kN·m",
+            dc_ratio=round(cap_res.unbal_transfer_dc, 4),
+            is_ok=(cap_res.unbal_transfer_dc <= 1.0 + 1e-6),
+            governing_combo=cap_res.unbal_combo or "-",
+            note=(
+                f"KDS 14 20 22(4.11.7) γf={cap_res.unbal_gamma_f:.2f}, "
+                f"유효폭 b_eff={cap_res.unbal_b_eff_m:.2f}m (전면상부+후면하부)"
+            ),
         ),
     ]
 
@@ -1036,6 +1284,43 @@ def evaluate_single_design(
             )
         )
 
+    # KDS 공식 기반 2차 판요소(FEM) 검증 및 중앙부 보강근(ADD) 권장 판정 (임의 컷오프 미사용, D/C > 1.0 기준)
+    min_cap_side_for_ecc = min(geometry.cap_width_x_m, geometry.cap_width_y_m)
+    max_ecc_ratio = 0.0
+    for s_sum in service_combos.values():
+        if s_sum.P_total_kN > 1e-6 and min_cap_side_for_ecc > 1e-6:
+            ecc_r = (s_sum.M_total_at_cap_bottom_kNm / s_sum.P_total_kN) / min_cap_side_for_ecc
+            if ecc_r > max_ecc_ratio:
+                max_ecc_ratio = ecc_r
+
+    fem_reasons: list[str] = []
+    if cap_res.col_strip_dc > 1.0 + 1e-6:
+        fem_reasons.append(
+            f"KDS 14 20 70(4.1.3.4) 중앙 주열대(폭 {cap_res.col_strip_width_m:.2f}m, 75% 분배) "
+            f"휨집중 D/C={cap_res.col_strip_dc:.2f} > 1.00"
+        )
+    if cap_res.unbal_transfer_dc > 1.0 + 1e-6:
+        fem_reasons.append(
+            f"KDS 14 20 22(4.11.7) 불균형모멘트 휨 전달 D/C={cap_res.unbal_transfer_dc:.2f} > 1.00"
+        )
+
+    cap_res = cap_res.model_copy(
+        update={
+            "eccentricity_ratio_e_over_B": round(max_ecc_ratio, 4),
+            "fem_2nd_check_reasons": fem_reasons,
+        }
+    )
+
+    eval_warnings = list(warnings or [])
+    if fem_reasons:
+        fem_warn = (
+            f"마스트 중앙부 국부 휨집중 초과 ({'; '.join(fem_reasons)}) — "
+            f"중앙 주열대(폭 {cap_res.col_strip_width_m:.2f}m) 하부 보강근(ADD) 추가 및 "
+            f"전문가 모드 MIDAS GEN NX 2차 판요소 검증을 권장합니다."
+        )
+        if fem_warn not in eval_warnings:
+            eval_warnings.append(fem_warn)
+
     failed_codes = [c.code for c in checks if not c.is_ok]
     failed_reasons = [
         f"{c.name} 초과 ({c.demand:,.2f} > {c.capacity:,.2f} {c.unit}, D/C={c.dc_ratio:.2f})"
@@ -1049,7 +1334,7 @@ def evaluate_single_design(
         pile=pile,
         geometry=geometry,
         is_all_ok=is_all_ok,
-        warnings=list(warnings or []),
+        warnings=eval_warnings,
         failed_codes=failed_codes,
         failed_reasons=failed_reasons,
         checks=checks,

@@ -1,0 +1,84 @@
+{
+  "updated_at": "2026-12-28 11:35:45",
+  "source": "국가건설기준센터(KCSC) Open API",
+  "count": 7,
+  "documents": [
+    {
+      "code_type": "KDS",
+      "code": "115015",
+      "full_code": "1010115015",
+      "name": "깊은기초 설계기준(일반설계법)",
+      "version": "2025",
+      "update_date": "2025-12-29T14:55:04.33673",
+      "synced_at": "2026-12-28 11:35:45",
+      "section_count": 225,
+      "file": "KDS_115015.json"
+    },
+    {
+      "code_type": "KDS",
+      "code": "142020",
+      "full_code": "1010142020",
+      "name": "콘크리트구조 휨 및 압축 설계기준",
+      "version": "2022",
+      "update_date": "2022-01-13T14:11:00",
+      "synced_at": "2026-12-28 11:35:45",
+      "section_count": 360,
+      "file": "KDS_142020.json"
+    },
+    {
+      "code_type": "KDS",
+      "code": "142022",
+      "full_code": "1010142022",
+      "name": "콘크리트구조 전단 및 비틀림 설계기준",
+      "version": "2022",
+      "update_date": "2022-01-13T14:11:00",
+      "synced_at": "2026-12-28 11:35:45",
+      "section_count": 487,
+      "file": "KDS_142022.json"
+    },
+    {
+      "code_type": "KDS",
+      "code": "142050",
+      "full_code": "1010142050",
+      "name": "콘크리트구조 철근상세 설계기준",
+      "version": "2022",
+      "update_date": "2022-01-13T14:12:00",
+      "synced_at": "2026-12-28 11:35:45",
+      "section_count": 248,
+      "file": "KDS_142050.json"
+    },
+    {
+      "code_type": "KDS",
+      "code": "142052",
+      "full_code": "1010142052",
+      "name": "콘크리트구조 정착 및 이음 설계기준",
+      "version": "2024",
+      "update_date": "2024-12-31T10:54:00",
+      "synced_at": "2026-12-28 11:35:45",
+      "section_count": 279,
+      "file": "KDS_142052.json"
+    },
+    {
+      "code_type": "KDS",
+      "code": "142070",
+      "full_code": "1010142070",
+      "name": "콘크리트 슬래브와 기초판 설계기준",
+      "version": "2021",
+      "update_date": "2021-02-18T15:11:00",
+      "synced_at": "2026-12-28 11:35:45",
+      "section_count": 360,
+      "file": "KDS_142070.json"
+    },
+    {
+      "code_type": "KDS",
+      "code": "411200",
+      "full_code": "10204112",
+      "name": "건축물 설계하중",
+      "version": "2022",
+      "update_date": "2022-10-13T18:07:00",
+      "synced_at": "2026-12-28 11:35:45",
+      "section_count": 1577,
+      "file": "KDS_411200.json"
+    }
+  ]
+}

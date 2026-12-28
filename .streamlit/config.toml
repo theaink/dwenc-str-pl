@@ -11,10 +11,10 @@ enableXsrfProtection = true
 gatherUsageStats = false
 
 [theme]
-primaryColor = "#137fec"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#eff6ff"
-textColor = "#0f172a"
+primaryColor = "#0A4F4D"
+backgroundColor = "#F7F8F9"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#111827"
 
 [client]
 toolbarMode = "minimal"

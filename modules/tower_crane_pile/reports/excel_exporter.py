@@ -500,8 +500,8 @@ def generate_excel_report(
         [
             ["하부 주철근 (X방향)", us.kNm_to_moment(cap.Mu_bot_x_kNm), us.kNm_to_moment(cap.phi_Mn_max_bot_x_kNm), cap.d_bot_m, cap.As_req_bot_x_mm2, cap.As_min_face_x_mm2, cap.As_design_bot_x_mm2, cap.rebar_spec_bot_x, cap.flexure_bot_combo],
             ["하부 주철근 (Y방향)", us.kNm_to_moment(cap.Mu_bot_y_kNm), us.kNm_to_moment(cap.phi_Mn_max_bot_y_kNm), cap.d_bot_m, cap.As_req_bot_y_mm2, cap.As_min_face_y_mm2, cap.As_design_bot_y_mm2, cap.rebar_spec_bot_y, cap.flexure_bot_combo],
-            ["상부 인장철근 (X방향)", us.kNm_to_moment(cap.Mu_top_x_kNm), us.kNm_to_moment(cap.phi_Mn_max_top_x_kNm), cap.d_top_m, cap.As_req_top_x_mm2, cap.As_min_face_x_mm2, cap.As_design_top_x_mm2, cap.rebar_spec_top_x, cap.flexure_top_combo],
-            ["상부 인장철근 (Y방향)", us.kNm_to_moment(cap.Mu_top_y_kNm), us.kNm_to_moment(cap.phi_Mn_max_top_y_kNm), cap.d_top_m, cap.As_req_top_y_mm2, cap.As_min_face_y_mm2, cap.As_design_top_y_mm2, cap.rebar_spec_top_y, cap.flexure_top_combo],
+            ["상부 인장철근 (X방향)", us.kNm_to_moment(cap.Mu_top_x_kNm), us.kNm_to_moment(cap.phi_Mn_max_top_x_kNm), cap.d_top_m, cap.As_req_top_x_mm2, cap.As_min_top_x_mm2, cap.As_design_top_x_mm2, cap.rebar_spec_top_x, cap.flexure_top_combo],
+            ["상부 인장철근 (Y방향)", us.kNm_to_moment(cap.Mu_top_y_kNm), us.kNm_to_moment(cap.phi_Mn_max_top_y_kNm), cap.d_top_m, cap.As_req_top_y_mm2, cap.As_min_top_y_mm2, cap.As_design_top_y_mm2, cap.rebar_spec_top_y, cap.flexure_top_combo],
         ],
         num_formats={2: "#,##0.1", 3: "#,##0.1", 4: "0.000", 5: "#,##0", 6: "#,##0", 7: "#,##0"},
     )

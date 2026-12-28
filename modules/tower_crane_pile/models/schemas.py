@@ -449,6 +449,22 @@ class PileCapDesignResult(BaseModel):
     rebar_spec_top_y: str
     flexure_bot_combo: str
     flexure_top_combo: str
+    As_min_top_x_mm2: float = 0.0
+    As_min_top_y_mm2: float = 0.0
+    unbal_gamma_f: float = 0.60
+    unbal_b_eff_m: float = 0.0
+    unbal_Muf_kNm: float = 0.0
+    unbal_phi_Mn_eff_kNm: float = 0.0
+    unbal_transfer_dc: float = 0.0
+    unbal_combo: str = ""
+    col_strip_width_m: float = 0.0
+    col_strip_Mu_per_m_kNm: float = 0.0
+    col_strip_phi_Mn_per_m_kNm: float = 0.0
+    col_strip_dc: float = 0.0
+    eccentricity_ratio_e_over_B: float = 0.0
+    cap_to_mast_ratio: float = 0.0
+    cap_slenderness_ratio: float = 0.0
+    fem_2nd_check_reasons: list[str] = Field(default_factory=list)
 
 
 class CheckItemResult(BaseModel):

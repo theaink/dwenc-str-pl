@@ -18,6 +18,7 @@ from core.auth import (
     unlock_admin_mode,
     verify_admin_security_code,
 )
+from core.kds_store import render_kds_reference_viewer
 from core.theme import (
     render_html_preview,
     render_input_panel_header,
@@ -289,9 +290,9 @@ def _handle_unit_change_if_needed(state_si: Dict[str, Any]) -> UnitSystem:
 
 def _render_disclaimer_banner(text: str) -> None:
     st.markdown(
-        f'<div style="background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #d97706; '
-        f'border-radius:10px; padding:0.62rem 1.0rem; margin:0.35rem 0 0.75rem 0; '
-        f'color:#78350f; font-size:0.82rem; font-weight:600; line-height:1.45;">'
+        f'<div style="background:var(--color-warning-bg); border:1px solid rgba(217, 119, 6, 0.28); border-left:4px solid var(--color-warning); '
+        f'border-radius:var(--radius-lg); padding:0.62rem 1.0rem; margin:0.35rem 0 0.75rem 0; '
+        f'color:var(--color-warning-text); font-size:0.82rem; font-weight:600; line-height:1.45;">'
         f'⚠️ <b>[엔지니어링 면책 고지]</b> {escape(text)}'
         f"</div>",
         unsafe_allow_html=True,
@@ -321,7 +322,7 @@ def _convert_check_row(ck, us: UnitSystem) -> dict[str, object]:
     }
 
 
-def _render_kpi_card(label: str, val_html: str, foot_text: str, foot_color: str = "#475569") -> None:
+def _render_kpi_card(label: str, val_html: str, foot_text: str, foot_color: str = "var(--color-text-secondary)") -> None:
     st.markdown(
         f'<div class="dw-kpi-card">'
         f'<div class="dw-kpi-top">'
@@ -346,9 +347,22 @@ def _render_design_detail(
     f_lbl = unit_sys.force_label
     m_lbl = unit_sys.moment_label
 
+    cap = design.cap_result
+
+    def _short_rebar_spec(spec: str) -> str:
+        return spec.split(" (")[0].strip() if " (" in spec else spec.strip()
+
+    bot_x_s = _short_rebar_spec(cap.rebar_spec_bot_x)
+    bot_y_s = _short_rebar_spec(cap.rebar_spec_bot_y)
+    top_x_s = _short_rebar_spec(cap.rebar_spec_top_x)
+    top_y_s = _short_rebar_spec(cap.rebar_spec_top_y)
+    bot_req_pm = max(cap.As_req_bot_x_mm2 / max(geom.cap_width_y_m, 1e-6), cap.As_req_bot_y_mm2 / max(geom.cap_width_x_m, 1e-6))
+    bot_min_pm = max(cap.As_min_face_x_mm2 / max(geom.cap_width_y_m, 1e-6), cap.As_min_face_y_mm2 / max(geom.cap_width_x_m, 1e-6))
+    top_req_pm = max(cap.As_req_top_x_mm2 / max(geom.cap_width_y_m, 1e-6), cap.As_req_top_y_mm2 / max(geom.cap_width_x_m, 1e-6))
+
     c1, c2, c3, c4, c5 = st.columns(5, gap="small")
     with c1:
-        status_col = "#15803d" if design.is_all_ok else "#dc2626"
+        status_col = "var(--color-success-text)" if design.is_all_ok else "var(--color-danger)"
         status_txt = "OK (적합)" if design.is_all_ok else "NG (부적합)"
         _render_kpi_card(
             "종합 판정",
@@ -359,9 +373,9 @@ def _render_design_detail(
     with c2:
         _render_kpi_card(
             "말뚝 규격 / 본수",
-            f'{geom.n_piles}본 <span style="font-size:0.92rem; font-weight:700; color:#64748b;">({escape(geom.pile_head_condition)})</span>',
+            f'{geom.n_piles}본 <span style="font-size:0.92rem; font-weight:700; color:var(--color-text-muted);">({escape(geom.pile_head_condition)})</span>',
             f"{design.pile.name} | L={geom.pile_length_m:.1f}m",
-            foot_color="#137fec",
+            foot_color="var(--color-brand-primary)",
         )
     with c3:
         _render_kpi_card(
@@ -370,33 +384,44 @@ def _render_design_detail(
             f"콘크리트 체적 {design.concrete_volume_m3:.1f} m³",
         )
     with c4:
-        comp_ok = design.governing_max_comp_kN <= design.pile.allowable_compression_kN + 1e-6
+        bot_val_html = (
+            f'<span style="font-size:1.22rem;">{escape(bot_x_s)}</span> '
+            f'<span style="font-size:0.78rem; font-weight:700; color:var(--color-text-muted);">(X·Y 동일)</span>'
+            if bot_x_s == bot_y_s
+            else f'<span style="font-size:1.0rem;">X {escape(bot_x_s)} / Y {escape(bot_y_s)}</span>'
+        )
+        bot_gov = "휨지배" if bot_req_pm >= bot_min_pm - 1e-6 else "수축·온도 100%"
         _render_kpi_card(
-            f"말뚝 최대 압축 P_max ({f_lbl})",
-            f"{unit_sys.kN_to_force(design.governing_max_comp_kN):,.1f}",
-            f"허용 {unit_sys.kN_to_force(design.pile.allowable_compression_kN):,.1f} {f_lbl}",
-            foot_color="#15803d" if comp_ok else "#dc2626",
+            "기초판 하부 배근 (X/Y)",
+            bot_val_html,
+            f"필요 {bot_req_pm:,.0f} · 최소 {bot_min_pm:,.0f} mm²/m ({bot_gov})",
+            foot_color="var(--color-brand-primary)",
         )
     with c5:
-        p_min_signed = (
-            -design.governing_max_uplift_kN
-            if design.governing_max_uplift_kN > 1e-6
-            else min(s.min_axial_kN for s in design.service_combos.values())
+        top_val_html = (
+            f'<span style="font-size:1.22rem;">{escape(top_x_s)}</span> '
+            f'<span style="font-size:0.78rem; font-weight:700; color:var(--color-text-muted);">(X·Y 동일)</span>'
+            if top_x_s == top_y_s
+            else f'<span style="font-size:1.0rem;">X {escape(top_x_s)} / Y {escape(top_y_s)}</span>'
         )
-        up_ok = design.governing_max_uplift_kN <= design.pile.resolved_uplift_kN + 1e-6
+        top_foot_txt = (
+            f"상부 휨필요 {top_req_pm:,.0f} mm²/m (실소요 최소배근)"
+            if top_req_pm > 1e-6
+            else "상부 인장 미발생"
+        )
         _render_kpi_card(
-            f"말뚝 최소/인발 P_min ({f_lbl})",
-            f"{unit_sys.kN_to_force(p_min_signed):+,.1f}",
-            f"허용인발(10%) -{unit_sys.kN_to_force(design.pile.resolved_uplift_kN):,.1f} {f_lbl}",
-            foot_color="#15803d" if up_ok else "#dc2626",
+            "기초판 상부 배근 (X/Y)",
+            top_val_html,
+            top_foot_txt,
+            foot_color="var(--color-text-secondary)",
         )
 
     if design.is_all_ok:
         st.markdown(
             f'<div class="dw-conclusion-ok">'
             f"<div>"
-            f'<div style="font-size:0.78rem; font-weight:800; color:#1e40af; letter-spacing:0.02em;">검토결과 요약</div>'
-            f'<div style="font-size:0.94rem; font-weight:800; color:#1e3a8a; margin-top:4px;">'
+            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-brand-primary); letter-spacing:0.02em;">검토결과 요약</div>'
+            f'<div style="font-size:0.94rem; font-weight:800; color:var(--color-text-primary); margin-top:4px;">'
             f"{escape(design.pile.name)} {geom.n_piles}본 ({escape(geom.pattern_name)}) 및 기초판 "
             f"{geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m 구성으로 "
             f"360° 선회 말뚝 지지력·수평변위 및 기초판 1·2방향 전단·휨 강도를 모두 만족합니다 (최대 D/C = {design.max_dc_ratio:.3f})."
@@ -410,8 +435,8 @@ def _render_design_detail(
         st.markdown(
             f'<div class="dw-conclusion-ng">'
             f"<div>"
-            f'<div style="font-size:0.78rem; font-weight:800; color:#991b1b; letter-spacing:0.02em;">부적합(NG) 항목 감지</div>'
-            f'<div style="font-size:0.94rem; font-weight:800; color:#b91c1c; margin-top:4px;">'
+            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text); letter-spacing:0.02em;">부적합(NG) 항목 감지</div>'
+            f'<div style="font-size:0.94rem; font-weight:800; color:var(--color-danger-text); margin-top:4px;">'
             f"{reasons_txt} (최대 D/C = {design.max_dc_ratio:.3f})"
             f"</div></div>"
             f'<div class="dw-decision-pill-ng">설계 보강 필요 (NG)</div>'
@@ -432,9 +457,9 @@ def _render_design_detail(
         consts,
         unit_sys,
         widget_id=f"tc_pair_{key_prefix}",
-        panel_height_px=580,
+        panel_height_px=600,
     )
-    render_html_preview(combined_html, height=590)
+    render_html_preview(combined_html, height=612)
 
     with st.expander(
         "📊 상세 검토 결과 (KDS 구조·지반 체크리스트 · 기초판 상·하부 배근)",
@@ -519,7 +544,7 @@ def _render_design_detail(
                     f"φMn,max ({m_lbl})": unit_sys.kNm_to_moment(cap.phi_Mn_max_top_x_kNm),
                     "유효깊이 d (m)": cap.d_top_m,
                     "필요 As,req (mm²)": cap.As_req_top_x_mm2,
-                    "최소 As,min (mm²)": cap.As_min_face_x_mm2,
+                    "최소 As,min (mm²)": cap.As_min_face_x_mm2 if cap.As_min_top_x_mm2 is None else cap.As_min_top_x_mm2,
                     "설계 As (mm²)": cap.As_design_top_x_mm2,
                     "추천 배근": cap.rebar_spec_top_x,
                 },
@@ -529,7 +554,7 @@ def _render_design_detail(
                     f"φMn,max ({m_lbl})": unit_sys.kNm_to_moment(cap.phi_Mn_max_top_y_kNm),
                     "유효깊이 d (m)": cap.d_top_m,
                     "필요 As,req (mm²)": cap.As_req_top_y_mm2,
-                    "최소 As,min (mm²)": cap.As_min_face_y_mm2,
+                    "최소 As,min (mm²)": cap.As_min_face_y_mm2 if cap.As_min_top_y_mm2 is None else cap.As_min_top_y_mm2,
                     "설계 As (mm²)": cap.As_design_top_y_mm2,
                     "추천 배근": cap.rebar_spec_top_y,
                 },
@@ -548,6 +573,23 @@ def _render_design_detail(
             ),
             width="stretch",
             hide_index=True,
+        )
+        muf_disp = unit_sys.kNm_to_moment(cap.unbal_Muf_kNm)
+        phi_eff_disp = unit_sys.kNm_to_moment(cap.unbal_phi_Mn_eff_kNm)
+        cs_mu_disp = unit_sys.kNm_to_moment(cap.col_strip_Mu_per_m_kNm)
+        cs_phi_disp = unit_sys.kNm_to_moment(cap.col_strip_phi_Mn_per_m_kNm)
+        fem_badge = (
+            " · ⚠️ **중앙부 ADD 보강 및 MIDAS 2차 판요소 검증 권장**"
+            if cap.fem_2nd_check_reasons
+            else " · ✅ 일반 전폭 배근 충분 (D/C ≤ 1.0)"
+        )
+        st.caption(
+            f"📌 **중앙 주열대 휨집중 (KDS 14 20 70 4.1.3.4 표 4.1-2, 75% 분배):** "
+            f"주열대 폭 `B/2 = {cap.col_strip_width_m:.2f} m` · "
+            f"`Mu,cs = {cs_mu_disp:,.1f} / φMn = {cs_phi_disp:,.1f} {m_lbl}/m` (`D/C = {cap.col_strip_dc:.3f}`){fem_badge}  \n"
+            f"📐 **불균형모멘트 휨 전달 (KDS 14 20 22 4.11.7):** "
+            f"유효폭 `b_eff = {cap.unbal_b_eff_m:.2f} m` (`γf = {cap.unbal_gamma_f:.2f}`) · "
+            f"`Muf = {muf_disp:,.1f} / φMn,eff = {phi_eff_disp:,.1f} {m_lbl}` (`D/C = {cap.unbal_transfer_dc:.3f}`)"
         )
 
     with st.expander(
@@ -1135,7 +1177,7 @@ def _render_midas_workspace(
                 "생성 요소 (Beam / Plate)",
                 f"{len(bundle.pile_beam_elem_ids)} / {len(bundle.cap_plate_elem_ids)}",
                 f"말뚝 모델링 길이 L={geom.pile_length_m:.1f} m",
-                foot_color="#137fec",
+                foot_color="var(--color-admin-primary)",
             )
         with mc3:
             _render_kpi_card(
@@ -1269,8 +1311,11 @@ def _render_kds_criteria_tab(consts: DesignConstants) -> None:
         },
         {
             "검토 구분": "기초판 1·2방향 전단 및 휨 배근",
-            "적용 산정식 / 원리": "계수하중 기준 마스트·외곽말뚝 2방향 펀칭전단(φ=0.75), 1방향 전단(λs 선택 가능), 상·하부 복배근(φ=0.85, 2단 자동 확장)",
-            "설계기준 / 기본값": "KDS 14 20 20 · KDS 14 20 22 (fck=24 MPa, fy=600 MPa 기본)",
+            "적용 산정식 / 원리": (
+                "KDS 14 20 22(4.11.2) 2방향 뚫림전단(ks·kbo·cu 반영, φ=0.75) · (4.2-1) 1방향 전단 · (4.11.7) 불균형모멘트 휨 전달 · "
+                "KDS 14 20 20(표 4.1-2, 4.1.2) 휨설계 · KDS 14 20 50(4.6.2) 수축·온도철근 100%(상한 1,800 mm²/m) 하부 배치 및 상부 실소요 최소배근"
+            ),
+            "설계기준 / 기본값": "KDS 14 20 20 · KDS 14 20 22 · KDS 14 20 50 (KS D 3504 공칭단면적)",
             "비고": "인발·들뜸 시 상부 인장철근 및 마스트 외곽 최소 폭 자동 검토",
         },
     ]
@@ -1314,6 +1359,11 @@ def _render_kds_criteria_tab(consts: DesignConstants) -> None:
                 "비고": f"기본 Ra={sz.default_allowable_compression_kN:,.0f} kN · Ma={sz.allowable_moment_kNm:,.0f} kN·m · Va={sz.allowable_shear_kN:,.0f} kN",
             })
         st.dataframe(pd.DataFrame(phi_rows), width="stretch", hide_index=True)
+
+    render_kds_reference_viewer(
+        default_codes=["115015", "142020", "142022", "142050", "142070", "411200"],
+        key_prefix="tc_kds_viewer",
+    )
 
 
 def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, Any]) -> tuple[
@@ -1795,8 +1845,8 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
         with act_c1:
             st.caption(
                 "💡 자동 최적화 추천 기준: **5본 → 9본 우선** (5본 과소 시 7본 보완) · "
-                "**최소 5% 안전여유 (`D/C < 0.95`)** · **강체 형상비 (`폭/두께 ≤ 6.0`)**  \n"
-                "**폭 0.2m 단위 · 두께 1.0 / 1.2 / 1.5 / 1.8 / 2.0m**"
+                "**최소 5% 안전여유 (`D/C < 0.95`)**  \n"
+                "**강체 형상비 (`폭/두께 ≤ 6.0`)** · **폭 0.2m 단위 · 두께 1.0 / 1.2 / 1.5 / 1.8 / 2.0m**"
             )
         with act_c2:
             run_calc_top = st.button(
@@ -1863,18 +1913,9 @@ def render() -> None:
                     badge_text=f"{consts.design_code} 기준 적용",
                     status_text=f"단위계: {unit_sys.force}/{unit_sys.dist} · {mode_badge}",
                 )
-                lp_disp = (
-                    resolve_lateral_model_pile_length(design_input, consts)
-                    if design_input is not None
-                    else float(state_si["pile_length_m"])
-                )
                 render_page_header(
                     title="타워크레인 PHC 말뚝기초 구조검토 시스템",
                     subtitle="PHC D500·D600 중심 1본 + 외곽 1.25D 자동 최적 설계 · 고유 기종 DB · A4 구조검토의견서",
-                    right_pill_html=(
-                        f'모델링 길이: <span style="color:#137fec; font-weight:900;">L={lp_disp:.1f}m</span> '
-                        f'| 선단: <b>{escape(selected_tip_preset.layer_name or "상부동일")}</b>'
-                    ),
                 )
                 _render_disclaimer_banner(consts.disclaimer_text)
 
@@ -1924,26 +1965,27 @@ def render() -> None:
                     right_badge="",
                     step_label="STEP 2",
                 )
-                ok_col = "#15803d" if opt_result.passed_count > 0 else "#dc2626"
-                ok_bg = "#dcfce7" if opt_result.passed_count > 0 else "#fee2e2"
+                ok_col = "var(--color-success-text)" if opt_result.passed_count > 0 else "var(--color-danger-text)"
+                ok_bg = "var(--color-success-bg)" if opt_result.passed_count > 0 else "var(--color-danger-soft)"
                 cand_names = escape(" / ".join(p.name for p in snap_input.candidate_piles))
                 st.markdown(
                     f"""
                     <div style="
                         display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
-                        background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;
-                        padding:7px 14px; margin:0.1rem 0 0.55rem 0; font-size:0.78rem; color:#475569;
+                        background:var(--color-bg-surface); border:1px solid var(--color-border-default); border-radius:var(--radius-xl);
+                        padding:8px 14px; margin:0.1rem 0 0.55rem 0; font-size:0.78rem; color:var(--color-text-secondary);
+                        box-shadow:var(--shadow-xs);
                     ">
                       <div style="display:flex; flex-wrap:wrap; align-items:center; gap:14px;">
-                        <span>후보 규격 <b style="color:#0f172a;">{len(snap_input.candidate_piles)}종</b> <span style="color:#64748b;">({cand_names})</span></span>
-                        <span style="color:#cbd5e1;">|</span>
-                        <span>총 탐색 <b style="color:#0f172a;">{opt_result.total_candidates_explored:,}개</b> <span style="color:#64748b;">(구조검토 {opt_result.structural_evaluated_count:,}개)</span></span>
-                        <span style="color:#cbd5e1;">|</span>
-                        <span>기초판 폭 제약 제외 <b style="color:#0f172a;">{opt_result.geometry_filtered_count:,}개</b> <span style="color:#64748b;">(최대 {snap_input.design_constraints.max_cap_width_m:.1f}m)</span></span>
+                        <span>후보 규격 <b style="color:var(--color-text-primary);">{len(snap_input.candidate_piles)}종</b> <span style="color:var(--color-text-muted);">({cand_names})</span></span>
+                        <span style="color:var(--color-border-strong);">|</span>
+                        <span>총 탐색 <b style="color:var(--color-text-primary);">{opt_result.total_candidates_explored:,}개</b> <span style="color:var(--color-text-muted);">(구조검토 {opt_result.structural_evaluated_count:,}개)</span></span>
+                        <span style="color:var(--color-border-strong);">|</span>
+                        <span>기초판 폭 제약 제외 <b style="color:var(--color-text-primary);">{opt_result.geometry_filtered_count:,}개</b> <span style="color:var(--color-text-muted);">(최대 {snap_input.design_constraints.max_cap_width_m:.1f}m)</span></span>
                       </div>
                       <span style="
                           background:{ok_bg}; color:{ok_col}; font-weight:800;
-                          padding:2px 10px; border-radius:999px; font-size:0.77rem; white-space:nowrap;
+                          padding:2px 10px; border-radius:var(--radius-pill); font-size:0.77rem; white-space:nowrap;
                       ">전 항목 통과(OK) {opt_result.passed_count:,}개</span>
                     </div>
                     """,
@@ -1955,8 +1997,8 @@ def render() -> None:
                     st.markdown(
                         f'<div class="dw-conclusion-ng">'
                         f"<div>"
-                        f'<div style="font-size:0.78rem; font-weight:800; color:#991b1b;">자동 설계 탐색 결과</div>'
-                        f'<div style="font-size:0.94rem; font-weight:800; color:#b91c1c; margin-top:4px;">{escape(opt_result.bottleneck_summary)}</div>'
+                        f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text);">자동 설계 탐색 결과</div>'
+                        f'<div style="font-size:0.94rem; font-weight:800; color:var(--color-danger-text); margin-top:4px;">{escape(opt_result.bottleneck_summary)}</div>'
                         f"</div>"
                         f'<div class="dw-decision-pill-ng">유효 설계안 없음 (NG)</div>'
                         f"</div>",

@@ -193,7 +193,7 @@ def _badge_html(text: str, level: str) -> str:
         "ng": "badge-ng",
     }.get(level, "badge-ok")
     if level == "muted":
-        return f'<span style="background:#f1f5f9; color:#475569; padding:3px 9px; border-radius:999px; font-weight:700; font-size:0.76rem;">{safe_txt}</span>'
+        return f'<span style="background:var(--color-bg-muted); color:var(--color-text-secondary); padding:3px 9px; border-radius:var(--radius-pill); font-weight:700; font-size:0.76rem;">{safe_txt}</span>'
     return f'<span class="{cls}">{safe_txt}</span>'
 
 

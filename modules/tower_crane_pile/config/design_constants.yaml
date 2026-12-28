@@ -11,8 +11,8 @@ material_constants:
   concrete_poisson_ratio: 0.18
   pile_poisson_ratio: 0.20
   es_rebar_MPa: 200000.0              # 철근 탄성계수
-  epsilon_cu: 0.003                   # 콘크리트 극한압축변형률 (KDS 14 20 20)
-  min_net_tensile_strain: 0.004       # 휨부재 최소 허용 순인장변형률 (KDS 14 20 20)
+  epsilon_cu: 0.0033                  # 콘크리트 극한압축변형률 (KDS 14 20 20 표 4.1-2, fck<=40MPa)
+  min_net_tensile_strain: 0.004       # 휨부재 최소 허용 순인장변형률 하한 (KDS 14 20 20 4.1.2(5): fy>400 시 2*eps_y 적용)
 
 # PHC 말뚝 표준 카탈로그 기본 제원 (허용압축지지력은 사용자가 직접 설정하며, 허용인발은 압축의 10% 자동 연동)
 phc_pile_catalog:
@@ -121,18 +121,28 @@ pile_cap_design:
   pile_embedment_m: 0.10                          # 말뚝 두부 기초판 매립 깊이 (m)
   bottom_rebar_offset_from_pile_head_m: 0.08      # 말뚝 두부 상단~하부 주철근 도심 거리 (m)
   top_cover_to_rebar_center_m: 0.10               # 기초판 상면~상부 주철근 도심 거리 (m)
-  min_shrinkage_temp_rho_total_fy400: 0.0020      # KDS 14 20 50 총 수축·온도철근비 (상·하부 합산, fy<=400MPa)
+  min_shrinkage_temp_rho_total_fy400: 0.0020      # KDS 14 20 50 (4.6.2) 총 수축·온도철근비 (fy<=400MPa)
   min_shrinkage_temp_rho_total_floor: 0.0014      # 고강도 철근 적용 시 총 수축·온도철근비 하한
-  face_share_of_total_min_rho: 0.50               # 상·하부 복배근 시 각 면 최소철근 분담비
-  one_way_shear_coeff: 0.1666667                  # (1/6) * lambda * sqrt(fck)
-  two_way_punching_coeff_max: 0.33                # 0.33 * lambda * sqrt(fck)
-  two_way_punching_coeff_beta: 0.17               # 0.17 * (1 + 2/beta) * lambda * sqrt(fck)
-  two_way_punching_coeff_alpha: 0.083             # 0.083 * (alpha_s * d / b0 + 2) * lambda * sqrt(fck)
-  unbalanced_moment_gamma_v: 0.40                 # 정사각형 마스트 편심전단 전달계수 (KDS 14 20 22)
-  alpha_s_interior: 40.0
-  alpha_s_edge: 30.0
-  alpha_s_corner: 20.0
-  rebar_candidates_mm: [19, 22, 25, 29, 32]
+  max_shrinkage_temp_as_total_mm2_per_m: 1800.0   # KDS 14 20 50 (4.6.2-(2)) 단위폭당 수축·온도철근 상한 (1,800 mm²/m)
+  face_share_of_total_min_rho: 1.00               # 수축·온도철근 총량 100% 하부근 배치 (상부근은 실소요 휨 최소배근)
+  one_way_shear_coeff: 0.1666667                  # KDS 14 20 22 식 (4.2-1): (1/6) * lambda * sqrt(fck)
+  two_way_punching_coeff_max: 0.33                # (구 기준 하위호환 필드)
+  two_way_punching_coeff_beta: 0.17               # (구 기준 하위호환 필드)
+  two_way_punching_coeff_alpha: 0.083             # (구 기준 하위호환 필드)
+  unbalanced_moment_gamma_v: 0.40                 # 정사각형 마스트 편심전단 전달계수 (KDS 14 20 22 4.11.7)
+  alpha_s_interior: 40.0                          # (구 기준 하위호환 필드)
+  alpha_s_edge: 30.0                              # (구 기준 하위호환 필드)
+  alpha_s_corner: 20.0                            # (구 기준 하위호환 필드)
+  kds22_alpha_s_interior: 1.0                     # KDS 14 20 22 식 (4.11-4) 내부기둥 alpha_s
+  kds22_alpha_s_edge: 1.33                        # KDS 14 20 22 식 (4.11-4) 외부기둥(연단) alpha_s
+  kds22_alpha_s_corner: 2.0                       # KDS 14 20 22 식 (4.11-4) 모서리기둥 alpha_s
+  kds22_ks_min: 0.75                              # KDS 14 20 22 식 (4.11-3) 두께계수 하한
+  kds22_ks_max: 1.10                              # KDS 14 20 22 식 (4.11-3) 두께계수 상한
+  kds22_kbo_max: 1.25                             # KDS 14 20 22 식 (4.11-4) 둘레길이계수 상한
+  kds22_rho_min: 0.005                            # KDS 14 20 22 4.11.2(2) 식 (4.11-7) 철근비 하한(0.005 이하 시 0.005 적용)
+  kds22_rho_max: 0.030                            # KDS 14 20 22 4.11.2(2) 식 (4.11-7) 철근비 상한
+  rebar_candidates_mm: [16, 19, 22, 25, 29, 32]
+  top_rebar_candidates_mm: [10, 13, 16, 19, 22, 25, 29, 32]
   min_mast_edge_clearance_m: 0.25                 # 마스트 외곽~기초판 연단 최소 기하 여유거리 (m)
   apply_shear_size_effect_lambda_s: false         # KDS 14 20 22 후판 전단 크기효과계수(λs) 선택 옵션
 

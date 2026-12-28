@@ -23,8 +23,15 @@ def render_home() -> None:
             f"""
             <div class="dw-hero-compact">
                 <div>
+                    <div class="dw-hero-brand-row">
+                        <svg width="22" height="22" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                            <circle cx="14" cy="14" r="13" fill="#0A4F4D"/>
+                            <path d="M9 19V9h5.2c3.2 0 5.3 1.95 5.3 5s-2.1 5-5.3 5H9zm2.6-2.2h2.45c1.72 0 2.78-1.02 2.78-2.8s-1.06-2.8-2.78-2.8H11.6v5.6z" fill="#FFFFFF"/>
+                        </svg>
+                        <span class="dw-hero-wordmark">DAEWOO E&amp;C · STRUCTURAL CODE</span>
+                    </div>
                     <h2>건축구조 기술지원 통합 플랫폼</h2>
-                    <p>현장 구조검토 모듈을 선택해 즉시 검토하고 의견서를 출력하세요.</p>
+                    <p>현장 구조검토 모듈을 선택해 KDS 기준 자동 검토와 기술검토 의견서를 즉시 출력하세요.</p>
                 </div>
                 <div class="dw-hero-stats">
                     <div class="dw-hero-stat">
@@ -109,7 +116,7 @@ def render_home() -> None:
                         <div class="dw-picto-thumb">{picto}</div>
                         <div class="dw-picto-body">
                             <div class="dw-mod-head">
-                                <div class="dw-mod-title" style="font-size:0.97rem; color:#334155;">{up['name']}</div>
+                                <div class="dw-mod-title" style="font-size:0.97rem; color:var(--color-text-secondary);">{up['name']}</div>
                                 <span class="dw-badge-soon">예정</span>
                             </div>
                             <div class="dw-mod-desc-short" style="font-size:0.81rem; margin-bottom:0.35rem;">{up['summary']}</div>

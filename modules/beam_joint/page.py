@@ -213,8 +213,8 @@ def render() -> None:
             f'<div class="dw-topbar">'
             f'<div><span class="dw-topbar-badge">KDS 구조기준 적용</span></div>'
             f'<div class="dw-topbar-right">'
-            f'<span style="color:#617589; font-size:0.8rem;">{dxf_status_str}</span>'
-            f'<span style="color:#cbd5e1;">|</span>'
+            f'<span style="color:var(--color-text-muted); font-size:0.8rem;">{dxf_status_str}</span>'
+            f'<span style="color:var(--color-border-strong);">|</span>'
             f"<span>대우건설 건축기술팀</span>"
             f"</div></div>"
             f'<div class="dw-page-header">'
@@ -222,7 +222,7 @@ def render() -> None:
             f"<h1>RC 보 이어치기 보강 검토 시스템</h1>"
             f"<p>CAD(DXF) 보 일람표 · KDS 기준 이어치기 전단마찰 보강 검토</p>"
             f"</div>"
-            f'<div class="dw-member-pill">검토 대상 부재: <span style="color:#137fec; font-weight:900;">{sel_lbl_esc}</span></div>'
+            f'<div class="dw-member-pill">검토 대상 부재: <span style="color:var(--color-brand-primary); font-weight:800;">{sel_lbl_esc}</span></div>'
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -282,8 +282,8 @@ def render() -> None:
                     floors_str = escape(", ".join(floors_found))
                     dxf_fn_disp = escape(str(st.session_state.dxf_filename or ""))
                     st.markdown(
-                        f'<div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; '
-                        f'padding:0.45rem 0.7rem; margin-top:0.2rem; color:#065f46; font-size:0.75rem; line-height:1.4;">'
+                        f'<div style="background:var(--color-success-bg); border:1px solid rgba(22, 163, 74, 0.28); border-radius:var(--radius-md); '
+                        f'padding:0.45rem 0.7rem; margin-top:0.2rem; color:var(--color-success-text); font-size:0.75rem; line-height:1.4;">'
                         f'✅ <b>{dxf_fn_disp}</b> — 부재 <b>{len(st.session_state.extracted_beams)}개</b> · 층 <b>{floors_str}</b>'
                         f"</div>",
                         unsafe_allow_html=True,
@@ -578,7 +578,7 @@ def render() -> None:
                         vis_pill_html = '<span class="dw-pill-blue">원설계 단면 (보강 불필요)</span>'
                     elif cur_svg_mode == "보강근 반영 (배근 후)":
                         vis_pill_html = (
-                            f'<span class="dw-pill-blue" style="background:#dcfce7; color:#15803d; border-color:#86efac;">'
+                            f'<span class="dw-pill-blue" style="background:var(--color-success-bg); color:var(--color-success-text); padding:2px 8px; border-radius:var(--radius-pill);">'
                             f'보강근 반영 (+{res["add_ea"]}-D{active_bar})</span>'
                         )
                     else:
@@ -686,23 +686,23 @@ def render() -> None:
                         f"{rec_cap_txt} | 현재 위치 $x = {joint_x:.0f}$ mm → $V_u(x) = {res['Vu']:.1f}$ kN"
                     )
                     if vj_rec["in_rec"] is True:
-                        rec_badge_bg, rec_badge_fg = "#dcfce7", "#15803d"
+                        rec_badge_bg, rec_badge_fg = "var(--color-success-bg)", "var(--color-success-text)"
                     elif vj_rec["in_rec"] is False:
-                        rec_badge_bg, rec_badge_fg = "#fef3c7", "#b45309"
+                        rec_badge_bg, rec_badge_fg = "var(--color-warning-bg)", "var(--color-warning-text)"
                     else:
-                        rec_badge_bg, rec_badge_fg = "#e2e8f0", "#334155"
+                        rec_badge_bg, rec_badge_fg = "var(--color-bg-muted)", "var(--color-text-secondary)"
                     st.markdown(
-                        f'<div style="background:#f0f9ff; border:1px solid #bae6fd; border-left:5px solid #0284c7; '
-                        f'border-radius:12px; padding:0.85rem 1.15rem; margin:0.45rem 0 0.75rem 0;">'
+                        f'<div style="background:var(--color-brand-primary-soft); border:1px solid rgba(10, 79, 77, 0.22); border-left:4px solid var(--color-brand-primary); '
+                        f'border-radius:var(--radius-xl); padding:0.85rem 1.15rem; margin:0.45rem 0 0.75rem 0;">'
                         f'<div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:4px;">'
-                        f'<div style="font-size:0.88rem; font-weight:800; color:#0c4a6e;">📍 {escape(vj_rec["headline"])}</div>'
+                        f'<div style="font-size:0.88rem; font-weight:800; color:var(--color-brand-primary);">📍 {escape(vj_rec["headline"])}</div>'
                         f'<span style="background:{rec_badge_bg}; color:{rec_badge_fg}; font-size:0.78rem; font-weight:800; '
-                        f'padding:2px 10px; border-radius:999px; white-space:nowrap;">{escape(vj_rec["status_label"])}</span>'
+                        f'padding:2px 10px; border-radius:var(--radius-pill); white-space:nowrap;">{escape(vj_rec["status_label"])}</span>'
                         f"</div>"
-                        f'<div style="font-size:0.83rem; font-weight:500; color:#1e3a5f; line-height:1.45;">'
+                        f'<div style="font-size:0.83rem; font-weight:500; color:var(--color-text-body); line-height:1.45;">'
                         f"단부 전단위험단면·부모멘트(-M)·지진 등 횡력 집중 구간(보춤 D 이내)을 회피하고, 휨모멘트 변곡점 부근에서 안정적으로 시공하기 위한 권장 위치입니다."
                         f"</div>"
-                        f'<div style="font-size:0.78rem; color:#475569; margin-top:3px;">'
+                        f'<div style="font-size:0.78rem; color:var(--color-text-secondary); margin-top:3px;">'
                         f"※ 작은보 교차부(집중하중)나 횡력 지배 부재는 '구조계산서 기반 검토'로 실제 Vu를 확인하세요."
                         f"</div></div>",
                         unsafe_allow_html=True,
@@ -720,16 +720,16 @@ def render() -> None:
                 phivs_val = 0.75 * min(res["Vs"], res["Vs_max"])
                 if ("보수적" in calc_method) or ("1차 현장" in calc_method):
                     vu_kpi_delta = "1차 현장 검토: 단면 ΦVn 100% 가정 적용"
-                    vu_foot_col = "#137fec"
+                    vu_foot_col = "var(--color-brand-primary)"
                 elif is_vj_pos_mode:
                     vu_kpi_delta = f"2차 본사 검토: x={joint_x:.0f}mm (감소계수 {res['reduction_factor']:.2f}, ΦVn의 {res['reduction_factor'] * 100:.0f}%)"
-                    vu_foot_col = "#137fec"
+                    vu_foot_col = "var(--color-brand-primary)"
                 else:
                     vu_kpi_delta = f"계산서 입력 Vu (전단 강도비 Vu/ΦVn = {res['dc_shear'] * 100:.0f}%)"
-                    vu_foot_col = "#137fec" if res["dc_shear"] <= 1.0 else "#dc2626"
+                    vu_foot_col = "var(--color-brand-primary)" if res["dc_shear"] <= 1.0 else "var(--color-danger)"
 
                 diff_area = res["Ast"] - res["Avf"]
-                sf_foot_col = "#16a34a" if res["sf_ok"] else "#dc2626"
+                sf_foot_col = "var(--color-success-text)" if res["sf_ok"] else "var(--color-danger)"
                 if not res["sf_max_ok"]:
                     sf_val_str = "상한강도 초과 (NG)"
                     sf_delta_str = f"Vu({res['Vu']:.0f}) > ΦVn,sf,max({res['Vn_sf_max']:.0f} kN)"
@@ -746,9 +746,9 @@ def render() -> None:
                         f'<div class="dw-kpi-card">'
                         f'<div class="dw-kpi-top">'
                         f'<div class="dw-kpi-label">설계 전단강도 (ΦVn)</div>'
-                        f'<div class="dw-kpi-val">{res["phiVn"]:.1f} <span style="font-size:1rem; font-weight:700; color:#64748b;">kN</span></div>'
+                        f'<div class="dw-kpi-val">{res["phiVn"]:.1f} <span style="font-size:1rem; font-weight:700; color:var(--color-text-muted);">kN</span></div>'
                         f"</div>"
-                        f'<div class="dw-kpi-foot" style="color:#137fec;"><span>ΦVc {phivc_val:.1f} + ΦVs {phivs_val:.1f} kN</span></div>'
+                        f'<div class="dw-kpi-foot" style="color:var(--color-brand-primary);"><span>ΦVc {phivc_val:.1f} + ΦVs {phivs_val:.1f} kN</span></div>'
                         f"</div>",
                         unsafe_allow_html=True,
                     )
@@ -757,7 +757,7 @@ def render() -> None:
                         f'<div class="dw-kpi-card">'
                         f'<div class="dw-kpi-top">'
                         f'<div class="dw-kpi-label">적용 전단력 (Vu)</div>'
-                        f'<div class="dw-kpi-val">{res["Vu"]:.1f} <span style="font-size:1rem; font-weight:700; color:#64748b;">kN</span></div>'
+                        f'<div class="dw-kpi-val">{res["Vu"]:.1f} <span style="font-size:1rem; font-weight:700; color:var(--color-text-muted);">kN</span></div>'
                         f"</div>"
                         f'<div class="dw-kpi-foot" style="color:{vu_foot_col};"><span>{escape(vu_kpi_delta)}</span></div>'
                         f"</div>",
@@ -768,7 +768,7 @@ def render() -> None:
                         f'<div class="dw-kpi-card">'
                         f'<div class="dw-kpi-top">'
                         f'<div class="dw-kpi-label">보유 vs 요구 전단마찰 철근량</div>'
-                        f'<div class="dw-kpi-val">{res["Ast"]:.0f} <span style="font-size:1.1rem; font-weight:700; color:#94a3b8;">/ {res["Avf"]:.0f} mm²</span></div>'
+                        f'<div class="dw-kpi-val">{res["Ast"]:.0f} <span style="font-size:1.1rem; font-weight:700; color:var(--color-text-tertiary);">/ {res["Avf"]:.0f} mm²</span></div>'
                         f"</div>"
                         f'<div class="dw-kpi-foot" style="color:{sf_foot_col};"><span>차이: {diff_area:+.0f} mm² (D/C {res["dc_sf"]:.2f})</span></div>'
                         f"</div>",
@@ -790,8 +790,8 @@ def render() -> None:
                     st.markdown(
                         f'<div class="dw-conclusion-ok">'
                         f"<div>"
-                        f'<div style="font-size:0.78rem; font-weight:800; color:#1e40af; letter-spacing:0.02em;">검토결과</div>'
-                        f'<div style="font-size:0.95rem; font-weight:800; color:#1e3a8a; margin-top:4px;">'
+                        f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-brand-primary); letter-spacing:0.02em;">검토결과</div>'
+                        f'<div style="font-size:0.95rem; font-weight:800; color:var(--color-text-primary); margin-top:4px;">'
                         f'현재 인장측 주근({res["tension_bars"]}-D{active_bar}, Ast={res["Ast"]:.0f} mm²)만으로 요구 전단마찰 철근량(Avf={res["Avf"]:.0f} mm²)을 만족하여 추가 보강근이 필요하지 않습니다.'
                         f"</div></div>"
                         f'<div class="dw-decision-pill-ok">보강 불필요 (OK)</div>'
@@ -807,8 +807,8 @@ def render() -> None:
                     st.markdown(
                         f'<div class="dw-conclusion-ng">'
                         f"<div>"
-                        f'<div style="font-size:0.78rem; font-weight:800; color:#991b1b; letter-spacing:0.02em;">검토결과</div>'
-                        f'<div style="font-size:0.95rem; font-weight:800; color:#b91c1c; margin-top:4px;">'
+                        f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text); letter-spacing:0.02em;">검토결과</div>'
+                        f'<div style="font-size:0.95rem; font-weight:800; color:var(--color-danger-text); margin-top:4px;">'
                         f'적용 전단력(Vu={res["Vu"]:.1f} kN)이 KDS 14 20 22 전단마찰 상한강도(ΦVn,sf,max={res["Vn_sf_max"]:.1f} kN)를 초과합니다. '
                         f"단면 확대, 콘크리트 강도 상향 또는 이어치기 위치 조정이 필요합니다.{sf_max_add_tail}"
                         f"</div></div>"
@@ -820,8 +820,8 @@ def render() -> None:
                     st.markdown(
                         f'<div class="dw-conclusion-ng">'
                         f"<div>"
-                        f'<div style="font-size:0.78rem; font-weight:800; color:#991b1b; letter-spacing:0.02em;">검토결과</div>'
-                        f'<div style="font-size:0.95rem; font-weight:800; color:#b91c1c; margin-top:4px;">'
+                        f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text); letter-spacing:0.02em;">검토결과</div>'
+                        f'<div style="font-size:0.95rem; font-weight:800; color:var(--color-danger-text); margin-top:4px;">'
                         f'요구 전단마찰 철근량(Avf={res["Avf"]:.0f} mm²) 대비 보유 주근량(Ast={res["Ast"]:.0f} mm²)이 {res["add_area"]:.0f} mm² 부족합니다. '
                         f"이어치기면에 D{active_bar} 철근 최소 {res['add_ea']}EA를 추가 배근하거나 구조 담당에게 문의하세요."
                         f"</div></div>"
@@ -1036,22 +1036,22 @@ def render() -> None:
                     with m1:
                         st.markdown(
                             f'<div class="dw-kpi-card"><div class="dw-kpi-top"><div class="dw-kpi-label">검토 단면 총수</div>'
-                            f'<div class="dw-kpi-val">{total_cnt} <span style="font-size:1rem; color:#64748b;">개소</span></div></div>'
-                            f'<div class="dw-kpi-foot" style="color:#137fec;"><span>필터링된 전체 검토 대상</span></div></div>',
+                            f'<div class="dw-kpi-val">{total_cnt} <span style="font-size:1rem; color:var(--color-text-muted);">개소</span></div></div>'
+                            f'<div class="dw-kpi-foot" style="color:var(--color-brand-primary);"><span>필터링된 전체 검토 대상</span></div></div>',
                             unsafe_allow_html=True,
                         )
                     with m2:
                         st.markdown(
                             f'<div class="dw-kpi-card"><div class="dw-kpi-top"><div class="dw-kpi-label">안전 (무보강 OK)</div>'
-                            f'<div class="dw-kpi-val" style="color:#137fec;">{ok_cnt} <span style="font-size:1rem; color:#64748b;">개소</span></div></div>'
-                            f'<div class="dw-kpi-foot" style="color:#137fec;"><span>비율: {(ok_cnt / max(total_cnt, 1)) * 100:.1f}%</span></div></div>',
+                            f'<div class="dw-kpi-val" style="color:var(--color-brand-primary);">{ok_cnt} <span style="font-size:1rem; color:var(--color-text-muted);">개소</span></div></div>'
+                            f'<div class="dw-kpi-foot" style="color:var(--color-brand-primary);"><span>비율: {(ok_cnt / max(total_cnt, 1)) * 100:.1f}%</span></div></div>',
                             unsafe_allow_html=True,
                         )
                     with m3:
                         st.markdown(
                             f'<div class="dw-kpi-card"><div class="dw-kpi-top"><div class="dw-kpi-label">보강 필요 (NG)</div>'
-                            f'<div class="dw-kpi-val" style="color:{"#dc2626" if ng_cnt > 0 else "#111418"};">{ng_cnt} <span style="font-size:1rem; color:#64748b;">개소</span></div></div>'
-                            f'<div class="dw-kpi-foot" style="color:{"#dc2626" if ng_cnt > 0 else "#16a34a"};"><span>{"다우얼바 보강 또는 위치 조정 대상" if ng_cnt > 0 else "전 단면 안전"}</span></div></div>',
+                            f'<div class="dw-kpi-val" style="color:{"var(--color-danger)" if ng_cnt > 0 else "var(--color-text-primary)"};">{ng_cnt} <span style="font-size:1rem; color:var(--color-text-muted);">개소</span></div></div>'
+                            f'<div class="dw-kpi-foot" style="color:{"var(--color-danger)" if ng_cnt > 0 else "var(--color-success-text)"};"><span>{"다우얼바 보강 또는 위치 조정 대상" if ng_cnt > 0 else "전 단면 안전"}</span></div></div>',
                             unsafe_allow_html=True,
                         )
 
@@ -1448,7 +1448,7 @@ def render() -> None:
                 n_vj_appx = sum(1 for it in vj_report_items if it.get("include_appx"))
                 with va_c2:
                     st.markdown(
-                        f"<div style='text-align:right; padding-top:1.35rem; font-size:0.84rem; font-weight:700; color:#1e3a8a;'>"
+                        f"<div style='text-align:right; padding-top:1.35rem; font-size:0.84rem; font-weight:700; color:var(--color-brand-primary);'>"
                         f"수록 부재 <b>{len(vj_report_items)}개소</b> · 별첨 <b>{n_vj_appx}페이지</b></div>",
                         unsafe_allow_html=True,
                     )
@@ -1619,10 +1619,10 @@ def render() -> None:
 
                     if is_hj_precision_selected and not hj_can_render:
                         st.markdown(
-                            '<div style="background:#ffffff; border:1px solid #bfdbfe; border-left:5px solid #137fec; '
-                            'border-radius:12px; padding:1.0rem 1.25rem; margin:0.6rem 0 0.75rem 0; box-shadow:0 4px 14px rgba(19,127,236,0.08);">'
-                            '<div style="font-size:0.95rem; font-weight:800; color:#1e3a8a; margin-bottom:0.25rem;">🔒 관리자 전용 정밀 검토 모드 잠금</div>'
-                            '<div style="font-size:0.84rem; color:#475569; line-height:1.5;">'
+                            '<div style="background:var(--color-bg-surface); border:1px solid var(--color-border-default); border-left:4px solid var(--color-admin-primary); '
+                            'border-radius:var(--radius-xl); padding:1.0rem 1.25rem; margin:0.6rem 0 0.75rem 0; box-shadow:var(--shadow-xs);">'
+                            '<div style="font-size:0.95rem; font-weight:800; color:var(--color-admin-primary); margin-bottom:0.25rem;">🔒 관리자 전용 정밀 검토 모드 잠금</div>'
+                            '<div style="font-size:0.84rem; color:var(--color-text-secondary); line-height:1.5;">'
                             "타설 높이(<b>h_joint</b>)별 균열단면 압축대(<b>c</b>) 전단흐름 저감(<b>αq</b>) 및 영구 압축력 반영 검토는 "
                             "관리자 코드 인증 후 활성화됩니다."
                             "</div></div>",
@@ -1850,7 +1850,7 @@ def render() -> None:
                         unsafe_allow_html=True,
                     )
 
-                    hj_status_col = "#16a34a" if hj_res["hj_ok"] else "#dc2626"
+                    hj_status_col = "var(--color-success-text)" if hj_res["hj_ok"] else "var(--color-danger)"
                     if not hj_res["hj_max_ok"]:
                         hj_judge_label = "압괴상한 초과 (NG)"
                         hj_judge_sub = f"Vnh,1m({hj_res['Vnh_1m_kN']:.0f}) > Vnh,max({hj_res['Vnh_max_1m_kN']:.0f} kN/m)"
@@ -1872,23 +1872,23 @@ def render() -> None:
                         st.markdown(
                             f'<div class="dw-kpi-card"><div class="dw-kpi-top">'
                             f'<div class="dw-kpi-label">공칭전단강도 (Vn)</div>'
-                            f'<div class="dw-kpi-val">{hj_res["Vn_eff_kN"]:.1f} <span style="font-size:1rem; font-weight:700; color:#64748b;">kN</span></div>'
-                            f'</div><div class="dw-kpi-foot" style="color:#137fec;"><span>Vc {hj_res["Vc_kN"]:.1f} + Vs {hj_res["Vs_kN"]:.1f} kN</span></div></div>',
+                            f'<div class="dw-kpi-val">{hj_res["Vn_eff_kN"]:.1f} <span style="font-size:1rem; font-weight:700; color:var(--color-text-muted);">kN</span></div>'
+                            f'</div><div class="dw-kpi-foot" style="color:var(--color-brand-primary);"><span>Vc {hj_res["Vc_kN"]:.1f} + Vs {hj_res["Vs_kN"]:.1f} kN</span></div></div>',
                             unsafe_allow_html=True,
                         )
                     with hk2:
                         st.markdown(
                             f'<div class="dw-kpi-card"><div class="dw-kpi-top">'
                             f'<div class="dw-kpi-label">1m당 작용 수평전단력 (Vnh,1m)</div>'
-                            f'<div class="dw-kpi-val">{hj_res["Vnh_1m_kN"]:.1f} <span style="font-size:1rem; font-weight:700; color:#64748b;">kN/m</span></div>'
-                            f'</div><div class="dw-kpi-foot" style="color:#137fec;"><span>전단흐름 저감계수 αq = {hj_res["alpha_q"]:.3f}</span></div></div>',
+                            f'<div class="dw-kpi-val">{hj_res["Vnh_1m_kN"]:.1f} <span style="font-size:1rem; font-weight:700; color:var(--color-text-muted);">kN/m</span></div>'
+                            f'</div><div class="dw-kpi-foot" style="color:var(--color-brand-primary);"><span>전단흐름 저감계수 αq = {hj_res["alpha_q"]:.3f}</span></div></div>',
                             unsafe_allow_html=True,
                         )
                     with hk3:
                         st.markdown(
                             f'<div class="dw-kpi-card"><div class="dw-kpi-top">'
                             f'<div class="dw-kpi-label">기존 스터럽 보유 vs 총 필요량</div>'
-                            f'<div class="dw-kpi-val">{hj_res["Asv_1m_eq"]:.0f} <span style="font-size:1.05rem; font-weight:700; color:#94a3b8;">/ {hj_res["Avf_total"]:.0f} mm²/m</span></div>'
+                            f'<div class="dw-kpi-val">{hj_res["Asv_1m_eq"]:.0f} <span style="font-size:1.05rem; font-weight:700; color:var(--color-text-tertiary);">/ {hj_res["Avf_total"]:.0f} mm²/m</span></div>'
                             f'</div><div class="dw-kpi-foot" style="color:{hj_status_col};"><span>영구압축 감소 Avf,P = {hj_res["Avf_P"]:.0f} mm²/m</span></div></div>',
                             unsafe_allow_html=True,
                         )
@@ -1903,10 +1903,10 @@ def render() -> None:
 
                     if is_hj_precision_selected:
                         st.markdown(
-                            f'<div style="background:#f0f9ff; border:1px solid #bae6fd; border-left:5px solid #0284c7; '
-                            f'border-radius:12px; padding:0.95rem 1.25rem; margin:0.65rem 0;">'
-                            f'<div style="font-size:0.8rem; font-weight:800; color:#0369a1; margin-bottom:4px;">💡 일반 검토 대비 정밀 검토(Q/I) 철근량 절감 효과</div>'
-                            f'<div style="font-size:0.9rem; font-weight:700; color:#0c4a6e;">'
+                            f'<div style="background:var(--color-brand-primary-soft); border:1px solid rgba(10, 79, 77, 0.22); border-left:4px solid var(--color-brand-primary); '
+                            f'border-radius:var(--radius-xl); padding:0.95rem 1.25rem; margin:0.65rem 0;">'
+                            f'<div style="font-size:0.8rem; font-weight:800; color:var(--color-brand-primary); margin-bottom:4px;">💡 일반 검토 대비 정밀 검토(Q/I) 철근량 절감 효과</div>'
+                            f'<div style="font-size:0.9rem; font-weight:700; color:var(--color-text-primary);">'
                             f'• 1m당 총 필요 전단마찰철근량: <b>{hj_res["Avf_total_std"]:.0f}</b> → <b>{hj_res["Avf_total_prec"]:.0f} mm²/m</b> '
                             f'(절감량 <b>ΔAvf = {hj_res["delta_Avf_total"]:.0f} mm²/m</b>, 절감률 <b>{hj_res["saving_pct_total"]:.1f}%</b>)<br/>'
                             f'• 1m당 추가 보강근 소요량: <b>{hj_res["Avf_req_std"]:.0f}</b> → <b>{hj_res["Avf_req_prec"]:.0f} mm²/m</b> '
@@ -1919,8 +1919,8 @@ def render() -> None:
                         st.markdown(
                             f'<div class="dw-conclusion-ok">'
                             f"<div>"
-                            f'<div style="font-size:0.78rem; font-weight:800; color:#1e40af; letter-spacing:0.02em;">검토결과</div>'
-                            f'<div style="font-size:0.95rem; font-weight:800; color:#1e3a8a; margin-top:4px;">'
+                            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-brand-primary); letter-spacing:0.02em;">검토결과</div>'
+                            f'<div style="font-size:0.95rem; font-weight:800; color:var(--color-text-primary); margin-top:4px;">'
                             f'기존 스터럽({hj_st_legs}-D{hj_st_dia}@{hj_st_spacing:.0f}, Asv,1m={hj_res["Asv_1m"]:.0f} mm²/m)만으로 '
                             f'1m당 필요 수평전단마찰 철근량(Avf,total={hj_res["Avf_total"]:.0f} mm²/m) 및 상·하부 정착 조건을 만족하여 추가 보강근이 불필요합니다.'
                             f"</div></div>"
@@ -1956,8 +1956,8 @@ def render() -> None:
                         st.markdown(
                             f'<div class="dw-conclusion-ng">'
                             f"<div>"
-                            f'<div style="font-size:0.78rem; font-weight:800; color:#991b1b; letter-spacing:0.02em;">검토결과</div>'
-                            f'<div style="font-size:0.95rem; font-weight:800; color:#b91c1c; margin-top:4px;">{hj_ng_msg}</div></div>'
+                            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text); letter-spacing:0.02em;">검토결과</div>'
+                            f'<div style="font-size:0.95rem; font-weight:800; color:var(--color-danger-text); margin-top:4px;">{hj_ng_msg}</div></div>'
                             f'<div class="dw-decision-pill-ng">{hj_ng_pill}</div>'
                             f"</div>",
                             unsafe_allow_html=True,
@@ -1972,7 +1972,7 @@ def render() -> None:
                                 unsafe_allow_html=True,
                             )
                             st_warn = (
-                                '<br/><span style="color:#b45309; font-size:0.82rem; font-weight:600;">'
+                                '<br/><span style="color:var(--color-warning-text); font-size:0.82rem; font-weight:600;">'
                                 "※ 50mm 미만 과밀 배근 우려 → 스터럽 가닥수 증대 또는 추가 다우얼바 보강 권장</span>"
                                 if hj_res["s_req_practical"] < 50
                                 else ""
@@ -1980,20 +1980,20 @@ def render() -> None:
                             dowel_trs = (
                                 ""
                                 if hj_res["dowel_options"]
-                                else '<tr><td colspan="6" style="padding:10px; text-align:center; color:#b91c1c; font-weight:700;">철근 추가 소요 없음 — 콘크리트 압괴 상한 초과(단면 확대 또는 강도 상향 필요)</td></tr>'
+                                else '<tr><td colspan="6" style="padding:10px; text-align:center; color:var(--color-danger-text); font-weight:700;">철근 추가 소요 없음 — 콘크리트 압괴 상한 초과(단면 확대 또는 강도 상향 필요)</td></tr>'
                             )
                             for opt in hj_res["dowel_options"]:
                                 is_sel_row = opt["보강근 규격"] == f"D{cur_anch_dia_pre}"
-                                row_bg = "background:#eff6ff;" if is_sel_row else ""
-                                spec_col = "color:#1d4ed8; font-weight:800;" if is_sel_row else "color:#1e293b; font-weight:700;"
+                                row_bg = "background:var(--color-brand-primary-soft);" if is_sel_row else ""
+                                spec_col = "color:var(--color-brand-primary); font-weight:800;" if is_sel_row else "color:var(--color-text-primary); font-weight:700;"
                                 dowel_trs += (
-                                    f'<tr style="{row_bg} border-bottom:1px solid #f1f5f9;">'
+                                    f'<tr style="{row_bg} border-bottom:1px solid var(--color-border-subtle);">'
                                     f'<td style="padding:7px 10px; {spec_col}">{escape(opt["보강근 규격"])}</td>'
-                                    f'<td style="padding:7px 10px; text-align:right; color:#475569;">{opt["단면적 (mm²/본)"]:.2f}</td>'
-                                    f'<td style="padding:7px 10px; text-align:center; font-weight:700; color:#1e293b;">{escape(opt["1m당 최소 본수 (EA/m)"])}</td>'
-                                    f'<td style="padding:7px 10px; text-align:center; color:#334155;">{escape(opt["1열(1가닥) 배근 간격"])}</td>'
-                                    f'<td style="padding:7px 10px; text-align:center; color:#334155;">{escape(opt["2열(양측 2가닥) 배근 간격"])}</td>'
-                                    f'<td style="padding:7px 10px; text-align:right; font-weight:700; color:#0f172a;">{opt["확보 보강 단면적 (mm²/m)"]:.1f}</td>'
+                                    f'<td style="padding:7px 10px; text-align:right; color:var(--color-text-secondary);">{opt["단면적 (mm²/본)"]:.2f}</td>'
+                                    f'<td style="padding:7px 10px; text-align:center; font-weight:700; color:var(--color-text-primary);">{escape(opt["1m당 최소 본수 (EA/m)"])}</td>'
+                                    f'<td style="padding:7px 10px; text-align:center; color:var(--color-text-body);">{escape(opt["1열(1가닥) 배근 간격"])}</td>'
+                                    f'<td style="padding:7px 10px; text-align:center; color:var(--color-text-body);">{escape(opt["2열(양측 2가닥) 배근 간격"])}</td>'
+                                    f'<td style="padding:7px 10px; text-align:right; font-weight:700; color:var(--color-text-primary);">{opt["확보 보강 단면적 (mm²/m)"]:.1f}</td>'
                                     f"</tr>"
                                 )
                             st.markdown(
@@ -2012,7 +2012,7 @@ def render() -> None:
                                 f'<div style="overflow-x:auto; flex:1;">'
                                 f'<table style="width:100%; border-collapse:collapse; font-size:0.84rem; margin-top:4px;">'
                                 f"<thead>"
-                                f'<tr style="background:#f8fafc; border-top:1px solid #e2e8f0; border-bottom:1.5px solid #e2e8f0; color:#475569; font-size:0.78rem;">'
+                                f'<tr style="background:var(--color-bg-subtle); border-top:1px solid var(--color-border-default); border-bottom:1.5px solid var(--color-border-default); color:var(--color-text-secondary); font-size:0.78rem;">'
                                 f'<th style="padding:7px 10px; text-align:left; font-weight:700;">규격</th>'
                                 f'<th style="padding:7px 10px; text-align:right; font-weight:700;">단면적<br/>(mm²/본)</th>'
                                 f'<th style="padding:7px 10px; text-align:center; font-weight:700;">최소 본수<br/>(EA/m)</th>'
@@ -2143,8 +2143,8 @@ def render() -> None:
                         st.markdown(
                             f'<div class="dw-kpi-card" style="min-height:132px; height:132px;"><div class="dw-kpi-top">'
                             f'<div class="dw-kpi-label">일자(직선) 인장정착길이 (ld)</div>'
-                            f'<div class="dw-kpi-val">{anch_res["ld"]:.0f} <span style="font-size:0.95rem; font-weight:700; color:#64748b;">mm</span></div>'
-                            f'</div><div class="dw-kpi-foot" style="color:#137fec;">'
+                            f'<div class="dw-kpi-val">{anch_res["ld"]:.0f} <span style="font-size:0.95rem; font-weight:700; color:var(--color-text-muted);">mm</span></div>'
+                            f'</div><div class="dw-kpi-foot" style="color:var(--color-brand-primary);">'
                             f'<span>필요높이 ld+c = <b>{anch_res["req_h_straight"]:.0f} mm</b>{ld_min_note}</span>'
                             f"</div></div>",
                             unsafe_allow_html=True,
@@ -2154,8 +2154,8 @@ def render() -> None:
                         st.markdown(
                             f'<div class="dw-kpi-card" style="min-height:132px; height:132px;"><div class="dw-kpi-top">'
                             f'<div class="dw-kpi-label">90° 표준갈고리 정착길이 (ldh)</div>'
-                            f'<div class="dw-kpi-val">{anch_res["ldh"]:.0f} <span style="font-size:0.95rem; font-weight:700; color:#64748b;">mm</span></div>'
-                            f'</div><div class="dw-kpi-foot" style="color:#0284c7;">'
+                            f'<div class="dw-kpi-val">{anch_res["ldh"]:.0f} <span style="font-size:0.95rem; font-weight:700; color:var(--color-text-muted);">mm</span></div>'
+                            f'</div><div class="dw-kpi-foot" style="color:var(--color-admin-primary);">'
                             f'<span>필요높이 ldh+{anch_res["ldh_cover_eff"]:.0f} = <b>{anch_res["req_h_hook"]:.0f} mm</b> ({cov_07_lbl})</span>'
                             f"</div></div>",
                             unsafe_allow_html=True,
@@ -2165,9 +2165,9 @@ def render() -> None:
                             f'<div class="dw-kpi-card" style="min-height:132px; height:132px;"><div class="dw-kpi-top">'
                             f'<div class="dw-kpi-label">90° 표준갈고리 상세 & 감소계수</div>'
                             f'<div class="dw-kpi-val" style="font-size:0.95rem; line-height:1.38;">'
-                            f'90° 끝단 연장: ≥ {anch_res["hook_90_ext"]:.0f} mm <span style="font-size:0.78rem; color:#64748b;">(12db)</span><br/>'
-                            f'초과저감 ψ_excess = {anch_res["excess_factor"]:.3f} <span style="font-size:0.78rem; color:#64748b;">(ψg={anch_res["psi_g"]:.2f})</span>'
-                            f'</div></div><div class="dw-kpi-foot" style="color:#475569;">'
+                            f'90° 끝단 연장: ≥ {anch_res["hook_90_ext"]:.0f} mm <span style="font-size:0.78rem; color:var(--color-text-muted);">(12db)</span><br/>'
+                            f'초과저감 ψ_excess = {anch_res["excess_factor"]:.3f} <span style="font-size:0.78rem; color:var(--color-text-muted);">(ψg={anch_res["psi_g"]:.2f})</span>'
+                            f'</div></div><div class="dw-kpi-foot" style="color:var(--color-text-secondary);">'
                             f'<span>하한: 일자 ≥300mm / 90° ≥max(8db,150)={anch_res["ldh_min"]:.0f}mm</span>'
                             f"</div></div>",
                             unsafe_allow_html=True,
@@ -2182,15 +2182,15 @@ def render() -> None:
                         hk_m = z_data["hook90"]
                         st_margin_txt = f"OK (여유 +{st_m['margin']:.1f} mm)" if st_m["ok"] else f"NG (부족 {st_m['margin']:.1f} mm)"
                         hk_margin_txt = f"OK (여유 +{hk_m['margin']:.1f} mm)" if hk_m["ok"] else f"NG (부족 {hk_m['margin']:.1f} mm)"
-                        st_excess_li = f"<br/><span style='color:#475569; font-size:0.83rem;'>↳ 초과배근 검토: {escape(st_m['excess_msg'])}</span>" if not st_m["ok"] else ""
-                        hk_excess_li = f"<br/><span style='color:#475569; font-size:0.83rem;'>↳ 초과배근 검토: {escape(hk_m['excess_msg'])}</span>" if not hk_m["ok"] else ""
+                        st_excess_li = f"<br/><span style='color:var(--color-text-secondary); font-size:0.83rem;'>↳ 초과배근 검토: {escape(st_m['excess_msg'])}</span>" if not st_m["ok"] else ""
+                        hk_excess_li = f"<br/><span style='color:var(--color-text-secondary); font-size:0.83rem;'>↳ 초과배근 검토: {escape(hk_m['excess_msg'])}</span>" if not hk_m["ok"] else ""
                         hk_cov_formula = f"h - max(c,50) = {z_data['h_zone']:.0f} - {hk_m['c_eff']:.0f}" if anch_res["use_cover_07"] else f"h - c = {z_data['h_zone']:.0f} - {hk_m['c_eff']:.0f}"
                         if z_data["badge_cls"] == "badge-ok":
-                            concl_bg, concl_bd, concl_fg = "#eff6ff", "#137fec", "#1e3a8a"
+                            concl_bg, concl_bd, concl_fg = "var(--color-brand-primary-soft)", "var(--color-brand-primary)", "var(--color-brand-primary)"
                         elif z_data["badge_cls"] == "badge-warn":
-                            concl_bg, concl_bd, concl_fg = "#f0f9ff", "#0284c7", "#0c4a6e"
+                            concl_bg, concl_bd, concl_fg = "var(--color-admin-primary-soft)", "var(--color-admin-primary)", "var(--color-text-primary)"
                         else:
-                            concl_bg, concl_bd, concl_fg = "#fef2f2", "#dc2626", "#991b1b"
+                            concl_bg, concl_bd, concl_fg = "var(--color-danger-soft)", "var(--color-danger)", "var(--color-danger-text)"
                         anch_zone_cards.append(
                             f'<div class="status-card" style="height:100%; display:flex; flex-direction:column; margin-bottom:0;">'
                             f'<h4><span><span class="dw-accent-bar" style="height:15px; margin-right:8px; vertical-align:middle;"></span>{escape(z_title)}</span>'
@@ -2417,22 +2417,22 @@ def render() -> None:
                         with hm1:
                             st.markdown(
                                 f'<div class="dw-kpi-card"><div class="dw-kpi-top"><div class="dw-kpi-label">수평 이어치기 검토 총수</div>'
-                                f'<div class="dw-kpi-val">{hb_tot} <span style="font-size:1rem; color:#64748b;">개소</span></div></div>'
-                                f'<div class="dw-kpi-foot" style="color:#137fec;"><span>적용 모드: {"정밀(Q/I)" if is_hj_precision_selected else "일반(표준)"}</span></div></div>',
+                                f'<div class="dw-kpi-val">{hb_tot} <span style="font-size:1rem; color:var(--color-text-muted);">개소</span></div></div>'
+                                f'<div class="dw-kpi-foot" style="color:var(--color-brand-primary);"><span>적용 모드: {"정밀(Q/I)" if is_hj_precision_selected else "일반(표준)"}</span></div></div>',
                                 unsafe_allow_html=True,
                             )
                         with hm2:
                             st.markdown(
                                 f'<div class="dw-kpi-card"><div class="dw-kpi-top"><div class="dw-kpi-label">안전 (무보강 OK)</div>'
-                                f'<div class="dw-kpi-val" style="color:#137fec;">{hb_ok} <span style="font-size:1rem; color:#64748b;">개소</span></div></div>'
-                                f'<div class="dw-kpi-foot" style="color:#137fec;"><span>비율: {(hb_ok / max(hb_tot, 1)) * 100:.1f}%</span></div></div>',
+                                f'<div class="dw-kpi-val" style="color:var(--color-brand-primary);">{hb_ok} <span style="font-size:1rem; color:var(--color-text-muted);">개소</span></div></div>'
+                                f'<div class="dw-kpi-foot" style="color:var(--color-brand-primary);"><span>비율: {(hb_ok / max(hb_tot, 1)) * 100:.1f}%</span></div></div>',
                                 unsafe_allow_html=True,
                             )
                         with hm3:
                             st.markdown(
                                 f'<div class="dw-kpi-card"><div class="dw-kpi-top"><div class="dw-kpi-label">보강·조정 필요 (NG)</div>'
-                                f'<div class="dw-kpi-val" style="color:{"#dc2626" if hb_ng > 0 else "#111418"};">{hb_ng} <span style="font-size:1rem; color:#64748b;">개소</span></div></div>'
-                                f'<div class="dw-kpi-foot" style="color:{"#dc2626" if hb_ng > 0 else "#16a34a"};"><span>{"스터럽 간격 축소·다우얼바 또는 정착 조정" if hb_ng > 0 else "전 단면 안전"}</span></div></div>',
+                                f'<div class="dw-kpi-val" style="color:{"var(--color-danger)" if hb_ng > 0 else "var(--color-text-primary)"};">{hb_ng} <span style="font-size:1rem; color:var(--color-text-muted);">개소</span></div></div>'
+                                f'<div class="dw-kpi-foot" style="color:{"var(--color-danger)" if hb_ng > 0 else "var(--color-success-text)"};"><span>{"스터럽 간격 축소·다우얼바 또는 정착 조정" if hb_ng > 0 else "전 단면 안전"}</span></div></div>',
                                 unsafe_allow_html=True,
                             )
 
@@ -2779,7 +2779,7 @@ def render() -> None:
                     n_hj_appx = sum(1 for it in hj_report_items if it.get("include_appx"))
                     with ha_c2:
                         st.markdown(
-                            f"<div style='text-align:right; padding-top:1.35rem; font-size:0.84rem; font-weight:700; color:#1e3a8a;'>"
+                            f"<div style='text-align:right; padding-top:1.35rem; font-size:0.84rem; font-weight:700; color:var(--color-brand-primary);'>"
                             f"수록 부재 <b>{len(hj_report_items)}개소</b> · 별첨 <b>{n_hj_appx}페이지</b></div>",
                             unsafe_allow_html=True,
                         )

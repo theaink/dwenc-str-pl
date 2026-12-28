@@ -1,9 +1,9 @@
 """DAEWOO E&C 건축구조 기술지원 통합 플랫폼 — 메인 진입점.
 
 레이아웃 구조:
-- 1열 (가장 좌측 st.sidebar, 232px 딥네이비 레일): 오직 '모듈 변경' 네비게이션 및 사용 도우미만 배치
+- 1열 (가장 좌측 st.sidebar, 236px 순백 레일): 오직 '모듈 변경' 네비게이션 및 화면 잠금만 배치
 - 2열 (모듈 내부 좌측 패널): 해당 모듈의 '기본정보 · 공통조건 입력' 전용 화이트 패널
-- 3열 (우측 메인 영역): 구조검토 테이블 · SVG/차트 도식 · 보고서 출력 화면
+- 3열 (우측 메인 영역): 도트 그리드 캔버스 위 구조검토 테이블 · SVG/차트 도식 · 보고서 출력 화면
 """
 
 import streamlit as st
@@ -36,8 +36,16 @@ if "excel_export_unlocked" not in st.session_state:
 with st.sidebar:
     st.markdown(
         '<div class="dw-sidebar-brand">'
+        '<div class="dw-brand-lockup">'
+        '<svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true">'
+        '<circle cx="14" cy="14" r="13" fill="#0A4F4D"/>'
+        '<path d="M9 19V9h5.2c3.2 0 5.3 1.95 5.3 5s-2.1 5-5.3 5H9zm2.6-2.2h2.45c1.72 0 2.78-1.02 2.78-2.8s-1.06-2.8-2.78-2.8H11.6v5.6z" fill="#FFFFFF"/>'
+        '</svg>'
+        '<div>'
         '<div class="brand-title">DAEWOO E&amp;C</div>'
-        '<div class="brand-sub">구조 기술지원 플랫폼</div>'
+        '<div class="brand-sub">건축구조 기술지원 플랫폼</div>'
+        '</div>'
+        '</div>'
         '</div>'
         '<div class="dw-nav-group-label">MAIN</div>',
         unsafe_allow_html=True,

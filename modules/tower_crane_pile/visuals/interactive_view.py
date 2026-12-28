@@ -1096,42 +1096,50 @@ def build_combined_plan_and_3d_html(
   .tc-unified-grid {{
     display: grid;
     grid-template-columns: 1.0fr 1.56fr;
+    grid-template-rows: minmax(0, 1fr);
     gap: 14px;
     align-items: stretch;
     height: {h_px}px;
     width: 100%;
+    overflow: hidden;
   }}
   .tc-plan-card {{
+    position: relative;
     background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
     padding: 6px;
     height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    min-height: 0;
+    min-width: 0;
     overflow: hidden;
   }}
   .tc-plan-card svg {{
-    width: 100% !important;
-    height: 100% !important;
-    max-height: 100% !important;
+    position: absolute;
+    inset: 6px;
+    width: calc(100% - 12px) !important;
+    height: calc(100% - 12px) !important;
+    max-width: none !important;
+    max-height: none !important;
     border: none !important;
     border-radius: 0 !important;
   }}
   .tc-right-slot {{
     height: 100%;
+    min-height: 0;
     min-width: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }}
   .tc-right-slot > .tc3d-card {{
     flex: 1;
     height: 100%;
+    min-height: 0;
   }}
   @media (max-width: 960px) {{
     html, body {{ height: auto; overflow: visible; }}
-    .tc-unified-grid {{ grid-template-columns: 1fr; height: auto; }}
+    .tc-unified-grid {{ grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; overflow: visible; }}
     .tc-plan-card {{ height: 480px; }}
     .tc-right-slot {{ height: 540px; }}
   }}
