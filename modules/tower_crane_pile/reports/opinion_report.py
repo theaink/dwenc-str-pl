@@ -33,6 +33,15 @@ def _split_rebar_spec(spec: str) -> tuple[str, str]:
     return txt, ""
 
 
+def _format_pile_count_line(n_piles: int, pattern_name: str) -> str:
+    """'5본 (중심1 + 외곽4)' -> '총 5본 (중심1+외곽4)'."""
+    pat = str(pattern_name or "").strip()
+    if "(" in pat and ")" in pat:
+        inner = pat.split("(", 1)[1].rsplit(")", 1)[0].replace(" + ", "+").strip()
+        return f"총 {n_piles}본 ({inner})"
+    return f"총 {n_piles}본 ({pat})" if pat else f"총 {n_piles}본"
+
+
 def default_tc_opinion_summary_text(
     design_input: AutoDesignInput,
     evaluation: SingleDesignEvaluation,
@@ -332,7 +341,19 @@ def build_tower_crane_opinion_report(
 
     # 3. 종합 의견 (갑지 수록)
     bot_main, bot_area_txt = _split_rebar_spec(cap.rebar_spec_bot_x)
+    bot_y_main, _ = _split_rebar_spec(cap.rebar_spec_bot_y)
     top_main, top_area_txt = _split_rebar_spec(cap.rebar_spec_top_x)
+    top_y_main, _ = _split_rebar_spec(cap.rebar_spec_top_y)
+    pile_count_line = _format_pile_count_line(geom.n_piles, geom.pattern_name)
+    add_rebar_row_html = ""
+    if cap.fem_2nd_check_reasons:
+        add_rebar_row_html = (
+            f"        <tr>\n"
+            f"          <td class=\"td-ro g-end\">하부 보강근 (중앙)</td>\n"
+            f"          <td colspan=\"2\" class=\"td-emph\" style=\"color:#b45309; background:#fffbeb;\">"
+            f"중앙 주열대 (폭 {cap.col_strip_width_m:.2f} m) 하부 보강근(ADD) 추가 검토 권장 (2차 판요소 해석 확인)</td>\n"
+            f"        </tr>\n"
+        )
 
     if custom_opinion and str(custom_opinion).strip():
         opinion_html = "<br>".join(
@@ -606,19 +627,13 @@ def build_tower_crane_opinion_report(
           <th class="td-ro g-end">기초판 치수 (m)</th>
           <td class="td-emph g-end">가로 {geom.cap_width_x_m:.2f} × 세로 {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m</td>
           <th class="td-ro g-end">말뚝 규격 / 본수</th>
-          <td class="td-emph">{escape(pile.name)} — 총 {geom.n_piles}본 ({escape(geom.pattern_name)})</td>
+          <td class="td-emph">{escape(pile.name)}<br>{escape(pile_count_line)}</td>
         </tr>
         <tr>
           <th class="td-ro g-end">재료 강도</th>
           <td class="td-l g-end">콘크리트 fck = {dc.fck_MPa:.0f} MPa / 철근 fy = {dc.fy_MPa:.0f} MPa</td>
           <th class="td-ro g-end">말뚝 지지력 (설계)</th>
           <td class="td-l">압축 {us.kN_to_force(pile.allowable_compression_kN):,.0f} / 인발(10%) {us.kN_to_force(pile.resolved_uplift_kN):,.0f} {escape(f_lbl)}</td>
-        </tr>
-        <tr>
-          <th class="td-ro g-end">말뚝 배치 · 간격</th>
-          <td class="td-l g-end">중심 1본 + 외곽 연단 1.25D · 최소간격 S = {geom.characteristic_spacing_m:.2f} m</td>
-          <th class="td-ro g-end">선단 지지 · 길이</th>
-          <td class="td-l">{escape(tip_desc)} (허용지지력 확보 길이 현장 확인 후 시공) / {escape(head_desc)}</td>
         </tr>
         <tr>
           <th class="td-ro g-end">적용 타워크레인</th>
@@ -632,44 +647,28 @@ def build_tower_crane_opinion_report(
     <table style="margin-top:7px;">
       <colgroup>
         <col style="width:calc(100% * 24 / 144);">
-        <col style="width:calc(100% * 48 / 144);">
-        <col style="width:calc(100% * 24 / 144);">
-        <col style="width:calc(100% * 48 / 144);">
+        <col style="width:calc(100% * 60 / 144);">
+        <col style="width:calc(100% * 60 / 144);">
       </colgroup>
       <thead>
         <tr>
-          <th class="g-end">배근 위치</th>
-          <th class="g-end">확정 배근 규격 (fy={dc.fy_MPa:.0f} MPa)</th>
-          <th class="g-end">유효깊이 d (m)</th>
-          <th>설계 철근량 As (mm²)</th>
+          <th class="g-end">배근 구분</th>
+          <th class="g-end">X방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
+          <th>Y방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td class="td-ro g-end">하부 주철근 (X방향)</td>
-          <td class="td-emph g-end">{escape(cap.rebar_spec_bot_x)}</td>
-          <td class="g-end">{cap.d_bot_m:.2f}</td>
-          <td>{cap.As_design_bot_x_mm2:,.0f}</td>
+          <td class="td-ro g-end">하부 주철근</td>
+          <td class="td-emph g-end">{escape(bot_main)}</td>
+          <td class="td-emph">{escape(bot_y_main)}</td>
         </tr>
         <tr>
-          <td class="td-ro g-end">하부 주철근 (Y방향)</td>
-          <td class="td-emph g-end">{escape(cap.rebar_spec_bot_y)}</td>
-          <td class="g-end">{cap.d_bot_m:.2f}</td>
-          <td>{cap.As_design_bot_y_mm2:,.0f}</td>
+          <td class="td-ro g-end">상부 주철근</td>
+          <td class="td-emph g-end">{escape(top_main)}</td>
+          <td class="td-emph">{escape(top_y_main)}</td>
         </tr>
-        <tr>
-          <td class="td-ro g-end">상부 주철근 (X방향)</td>
-          <td class="td-emph g-end">{escape(cap.rebar_spec_top_x)}</td>
-          <td class="g-end">{cap.d_top_m:.2f}</td>
-          <td>{cap.As_design_top_x_mm2:,.0f}</td>
-        </tr>
-        <tr>
-          <td class="td-ro g-end">상부 주철근 (Y방향)</td>
-          <td class="td-emph g-end">{escape(cap.rebar_spec_top_y)}</td>
-          <td class="g-end">{cap.d_top_m:.2f}</td>
-          <td>{cap.As_design_top_y_mm2:,.0f}</td>
-        </tr>
-      </tbody>
+{add_rebar_row_html}      </tbody>
     </table>
     <div class="cond-bar" style="margin-top:6px;">
       • 말뚝 최대 반력 요약 (사용하중 360° 포락):
