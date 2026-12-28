@@ -59,6 +59,7 @@ from modules.tower_crane_pile.models.schemas import (
     OptimizationResult,
     PileCoordinate,
     SingleDesignEvaluation,
+    polygon_area_and_centroid,
 )
 from modules.tower_crane_pile.reports.excel_exporter import generate_excel_report
 from modules.tower_crane_pile.reports.opinion_report import (
@@ -1966,6 +1967,62 @@ def render() -> None:
         ng_statuses_for_helper: list[str] = []
         midas_candidates: list[tuple[str, SingleDesignEvaluation, AutoDesignInput, UnitSystem]] = []
         excel_candidates: list[tuple[str, SingleDesignEvaluation, AutoDesignInput, OptimizationResult | None, UnitSystem]] = []
+        chosen_auto: SingleDesignEvaluation | None = None
+
+        def _coords_to_man_df(coords_list: list[PileCoordinate]) -> pd.DataFrame:
+            return pd.DataFrame(
+                [
+                    {
+                        "선택": False,
+                        "x_m": round(float(c.x_m), 4),
+                        "y_m": round(float(c.y_m), 4),
+                        "is_center_pile": bool(c.is_center_pile),
+                    }
+                    for c in coords_list
+                ]
+            )
+
+        def _rect_poly_df(bx_val: float, by_val: float) -> pd.DataFrame:
+            hx = round(0.5 * bx_val, 3)
+            hy = round(0.5 * by_val, 3)
+            return pd.DataFrame(
+                [
+                    {"선택": False, "x_m": -hx, "y_m": -hy},
+                    {"선택": False, "x_m": hx, "y_m": -hy},
+                    {"선택": False, "x_m": hx, "y_m": hy},
+                    {"선택": False, "x_m": -hx, "y_m": hy},
+                ]
+            )
+
+        def _sync_manual_from_auto(target_design: SingleDesignEvaluation) -> None:
+            """기본모드 추천안의 말뚝 규격·지지력·기초판 치수·배치 좌표를 전문가 모드 수동 편집기에 반영."""
+            if design_input is None:
+                return
+            p_names = [p.name for p in design_input.candidate_piles]
+            p_idx = p_names.index(target_design.pile.name) if target_design.pile.name in p_names else 0
+            g_t = target_design.geometry
+            st.session_state["tc_man_pile_idx"] = p_idx
+            st.session_state["tc_man_last_pile_name"] = design_input.candidate_piles[p_idx].name
+            state_si["man_pile_idx"] = p_idx
+            state_si["man_comp_kN"] = float(target_design.pile.allowable_compression_kN)
+            st.session_state["tc_man_comp_user"] = round(
+                unit_sys.kN_to_force(float(target_design.pile.allowable_compression_kN)), 2
+            )
+            state_si["man_bx"] = float(g_t.cap_width_x_m)
+            state_si["man_by"] = float(g_t.cap_width_y_m)
+            state_si["man_hc"] = float(g_t.cap_thickness_m)
+            st.session_state["tc_man_bx"] = float(g_t.cap_width_x_m)
+            st.session_state["tc_man_by"] = float(g_t.cap_width_y_m)
+            st.session_state["tc_man_hc"] = float(g_t.cap_thickness_m)
+            st.session_state["tc_man_cap_shape"] = "직사각형 (Bx × By)"
+            st.session_state["tc_man_poly_df"] = _rect_poly_df(g_t.cap_width_x_m, g_t.cap_width_y_m)
+            st.session_state["tc_man_poly_ver"] = st.session_state.get("tc_man_poly_ver", 0) + 1
+            valid_pats = [p[0] for p in PATTERN_ORDER]
+            if g_t.pattern_name in valid_pats:
+                state_si["man_preset_pat"] = g_t.pattern_name
+                st.session_state["tc_man_preset_pat"] = g_t.pattern_name
+            st.session_state["tc_man_coords_df"] = _coords_to_man_df(g_t.coordinates)
+            st.session_state["tc_man_coords_ver"] = st.session_state.get("tc_man_coords_ver", 0) + 1
 
         # =====================================================================
         # TAB 1: STEP 0 (기종·단위·말뚝) → STEP 1 (하중표·기초판·지반) → STEP 2 (Top 3 결과)
@@ -2170,7 +2227,14 @@ def render() -> None:
                     if st.button("🔓 전문가 모드 전환", type="primary", width="stretch", key="tc_expert_sec_unlock_btn"):
                         if verify_admin_security_code(exp_code_in):
                             unlock_admin_mode()
-                            st.toast("🔓 전문가 모드 활성화 — 수동 배치 · MIDAS 연동 · 엑셀 다운로드가 열렸습니다.", icon="✅")
+                            if chosen_auto is not None:
+                                _sync_manual_from_auto(chosen_auto)
+                                st.session_state["tc_man_synced_auto_sig"] = (
+                                    f"{chosen_auto.rank}|{chosen_auto.pile.name}|{chosen_auto.geometry.pattern_name}|"
+                                    f"{chosen_auto.geometry.cap_width_x_m:.2f}x{chosen_auto.geometry.cap_width_y_m:.2f}x{chosen_auto.geometry.cap_thickness_m:.2f}|"
+                                    f"{chosen_auto.pile.allowable_compression_kN:.1f}"
+                                )
+                            st.toast("🔓 전문가 모드 활성화 — 기본모드 추천안이 수동 편집기에 자동 세팅되었습니다.", icon="✅")
                             st.rerun()
                         else:
                             st.error("담당자 보안코드가 일치하지 않습니다.")
@@ -2199,11 +2263,41 @@ def render() -> None:
                     if design_input is None:
                         st.warning("`1. 자동 최적 설계 · 판정` 탭의 STEP 0~1 입력 조건을 먼저 유효하게 설정해 주세요.")
                     else:
+                        # 기본모드에서 선택된 추천안이 새로 계산/변경되면 전문가 수동 편집기 초기값으로 1회 자동 반영
+                        if chosen_auto is not None:
+                            auto_sig_for_man = (
+                                f"{chosen_auto.rank}|{chosen_auto.pile.name}|{chosen_auto.geometry.pattern_name}|"
+                                f"{chosen_auto.geometry.cap_width_x_m:.2f}x{chosen_auto.geometry.cap_width_y_m:.2f}x{chosen_auto.geometry.cap_thickness_m:.2f}|"
+                                f"{chosen_auto.pile.allowable_compression_kN:.1f}"
+                            )
+                            if st.session_state.get("tc_man_synced_auto_sig") != auto_sig_for_man:
+                                _sync_manual_from_auto(chosen_auto)
+                                st.session_state["tc_man_synced_auto_sig"] = auto_sig_for_man
+
                         render_section_header(
                             "수동 PHC 말뚝 규격 · 기초판 치수 · 프리셋 설정 (자유 치수 입력)",
                             right_badge="기초판 폭·두께 0.1m 자유 입력 · 중심 1본 + 외곽 1.25D 프리셋",
                             step_label="STEP 1",
                         )
+                        if chosen_auto is not None:
+                            ga = chosen_auto.geometry
+                            sync_c1, sync_c2 = st.columns([3.2, 1.3], gap="small", vertical_alignment="center")
+                            with sync_c1:
+                                st.caption(
+                                    f"📌 현재 기본모드 선택 추천안: **Top {chosen_auto.rank} — {chosen_auto.pile.name} · "
+                                    f"{ga.pattern_name} · {ga.cap_width_x_m:.2f}×{ga.cap_width_y_m:.2f}×{ga.cap_thickness_m:.2f} m** "
+                                    "(전문가 모드 진입 시 자동 세팅됨)"
+                                )
+                            with sync_c2:
+                                if st.button(
+                                    "📥 기본모드 추천안 다시 불러오기",
+                                    width="stretch",
+                                    key="tc_man_load_auto_btn",
+                                ):
+                                    _sync_manual_from_auto(chosen_auto)
+                                    st.toast("기본모드 선택 추천안 치수·말뚝으로 복원했습니다.", icon="✅")
+                                    st.rerun()
+
                         f_lbl_man = unit_sys.force_label
                         default_lp = resolve_lateral_model_pile_length(design_input, consts)
 
@@ -2236,11 +2330,23 @@ def render() -> None:
                                 st.caption(f"↳ 허용인발지지력 (10% 자동): **{man_up_user:,.2f} {f_lbl_man}**")
 
                             with cm2:
-                                man_bx = st.number_input("기초판 가로 폭 Bx (m)", min_value=2.0, step=0.1, key="tc_man_bx")
-                                man_by = st.number_input("기초판 세로 폭 By (m)", min_value=2.0, step=0.1, key="tc_man_by")
+                                if "tc_man_cap_shape" not in st.session_state:
+                                    st.session_state["tc_man_cap_shape"] = "직사각형 (Bx × By)"
+                                cap_shape_mode = st.selectbox(
+                                    "기초판 형상",
+                                    options=["직사각형 (Bx × By)", "비정형 다각형 (꼭짓점 좌표)"],
+                                    key="tc_man_cap_shape",
+                                )
+                                is_poly_mode = cap_shape_mode == "비정형 다각형 (꼭짓점 좌표)"
+                                if not is_poly_mode:
+                                    man_bx = st.number_input("기초판 가로 폭 Bx (m)", min_value=2.0, step=0.1, key="tc_man_bx")
+                                    man_by = st.number_input("기초판 세로 폭 By (m)", min_value=2.0, step=0.1, key="tc_man_by")
+                                    state_si["man_bx"] = float(man_bx)
+                                    state_si["man_by"] = float(man_by)
+                                else:
+                                    man_bx = float(state_si["man_bx"])
+                                    man_by = float(state_si["man_by"])
                                 man_hc = st.number_input("기초판 두께 H_cap (m)", min_value=0.5, step=0.1, key="tc_man_hc")
-                                state_si["man_bx"] = float(man_bx)
-                                state_si["man_by"] = float(man_by)
                                 state_si["man_hc"] = float(man_hc)
 
                             with cm3:
@@ -2268,29 +2374,187 @@ def render() -> None:
                                 min_sp_ratio = design_input.design_constraints.min_pile_spacing_ratio_D
                                 min_req_sp = min_sp_ratio * base_pile.diameter_m
                                 st.caption(
-                                    f"외곽 연단거리: **{edge_offset_m:.3f} m ({edge_ratio_pref:.2f}D)** | "
-                                    f"외곽 좌표 `±{half_x_edge:.3f}m, ±{half_y_edge:.3f}m` | 최소 말뚝간격 **{min_pair_sp:.2f} m**"
+                                    f"외곽 연단: **{edge_offset_m:.3f} m ({edge_ratio_pref:.2f}D)** | "
+                                    f"최소 말뚝간격 **{min_pair_sp:.2f} m**"
                                 )
+                                if st.button(
+                                    "🔄 위 프리셋 좌표를 STEP 2에 적용",
+                                    width="stretch",
+                                    key="tc_man_apply_preset_coords_btn",
+                                    help="STEP 1 치수 변경 시 STEP 2 말뚝 좌표는 자동 초기화되지 않습니다. 프리셋으로 덮어쓸 때만 클릭하세요.",
+                                ):
+                                    st.session_state["tc_man_coords_df"] = _coords_to_man_df(preset_coords)
+                                    st.session_state["tc_man_coords_ver"] = st.session_state.get("tc_man_coords_ver", 0) + 1
+                                    st.toast(f"'{preset_pat}' 좌표를 STEP 2 표에 적용했습니다.", icon="✅")
+                                    st.rerun()
                                 if min_pair_sp < min_req_sp - 1e-6:
                                     st.warning(
-                                        f"최소 말뚝간격({min_pair_sp:.2f}m)이 기준 {min_req_sp:.2f}m({min_sp_ratio:.1f}D) 미만입니다. 기초판 폭(Bx, By) 확대를 권장합니다."
+                                        f"프리셋 최소 말뚝간격({min_pair_sp:.2f}m)이 기준 {min_req_sp:.2f}m({min_sp_ratio:.1f}D) 미만입니다."
+                                    )
+
+                            edited_poly_df: pd.DataFrame | None = None
+                            if is_poly_mode:
+                                if "tc_man_poly_df" not in st.session_state:
+                                    st.session_state["tc_man_poly_df"] = _rect_poly_df(man_bx, man_by)
+                                if "tc_man_poly_ver" not in st.session_state:
+                                    st.session_state["tc_man_poly_ver"] = 0
+
+                                st.markdown("---")
+                                ph1, pb1, pb2, pb3, pb4, pb5 = st.columns([2.0, 0.95, 0.9, 0.9, 0.95, 1.0], gap="small", vertical_alignment="center")
+                                with ph1:
+                                    st.markdown("**📐 비정형 기초판 외곽 꼭짓점 좌표 (마스트 중심 = 0,0 / 반시계·시계 순)**")
+                                with pb1:
+                                    poly_rect_clicked = st.button("⬜ 직사각형", width="stretch", key="tc_poly_preset_rect")
+                                with pb2:
+                                    poly_l_clicked = st.button("📐 L자형", width="stretch", key="tc_poly_preset_l")
+                                with pb3:
+                                    poly_cham_clicked = st.button("⬡ 모따기", width="stretch", key="tc_poly_preset_cham")
+                                with pb4:
+                                    poly_add_clicked = st.button("➕ 꼭짓점 추가", width="stretch", key="tc_poly_add_btn")
+                                with pb5:
+                                    poly_del_clicked = st.button("🗑️ 선택 삭제", width="stretch", key="tc_poly_del_btn")
+
+                                edited_poly_df = st.data_editor(
+                                    st.session_state["tc_man_poly_df"],
+                                    num_rows="dynamic",
+                                    width="stretch",
+                                    column_config={
+                                        "선택": st.column_config.CheckboxColumn("삭제선택", width="small"),
+                                        "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.1, format="%.2f"),
+                                        "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.1, format="%.2f"),
+                                    },
+                                    key=f"tc_man_poly_editor_{st.session_state['tc_man_poly_ver']}",
+                                )
+
+                                if poly_rect_clicked:
+                                    st.session_state["tc_man_poly_df"] = _rect_poly_df(man_bx, man_by)
+                                    st.session_state["tc_man_poly_ver"] += 1
+                                    st.rerun()
+                                elif poly_l_clicked:
+                                    hx = round(0.5 * man_bx, 2)
+                                    hy = round(0.5 * man_by, 2)
+                                    cut_x = round(max(1.2, 0.35 * hx), 2)
+                                    cut_y = round(max(1.2, 0.35 * hy), 2)
+                                    st.session_state["tc_man_poly_df"] = pd.DataFrame([
+                                        {"선택": False, "x_m": -hx, "y_m": -hy},
+                                        {"선택": False, "x_m": hx, "y_m": -hy},
+                                        {"선택": False, "x_m": hx, "y_m": cut_y},
+                                        {"선택": False, "x_m": cut_x, "y_m": cut_y},
+                                        {"선택": False, "x_m": cut_x, "y_m": hy},
+                                        {"선택": False, "x_m": -hx, "y_m": hy},
+                                    ])
+                                    st.session_state["tc_man_poly_ver"] += 1
+                                    st.rerun()
+                                elif poly_cham_clicked:
+                                    hx = round(0.5 * man_bx, 2)
+                                    hy = round(0.5 * man_by, 2)
+                                    ch = round(min(1.2, 0.28 * min(hx, hy)), 2)
+                                    st.session_state["tc_man_poly_df"] = pd.DataFrame([
+                                        {"선택": False, "x_m": -hx + ch, "y_m": -hy},
+                                        {"선택": False, "x_m": hx - ch, "y_m": -hy},
+                                        {"선택": False, "x_m": hx, "y_m": -hy + ch},
+                                        {"선택": False, "x_m": hx, "y_m": hy - ch},
+                                        {"선택": False, "x_m": hx - ch, "y_m": hy},
+                                        {"선택": False, "x_m": -hx + ch, "y_m": hy},
+                                        {"선택": False, "x_m": -hx, "y_m": hy - ch},
+                                        {"선택": False, "x_m": -hx, "y_m": -hy + ch},
+                                    ])
+                                    st.session_state["tc_man_poly_ver"] += 1
+                                    st.rerun()
+                                elif poly_add_clicked:
+                                    cur_p = edited_poly_df.copy()
+                                    if "선택" not in cur_p.columns:
+                                        cur_p.insert(0, "선택", False)
+                                    cur_p["선택"] = cur_p["선택"].fillna(False).astype(bool)
+                                    new_row = pd.DataFrame([{"선택": False, "x_m": 0.0, "y_m": 0.0}])
+                                    st.session_state["tc_man_poly_df"] = pd.concat([cur_p, new_row], ignore_index=True)
+                                    st.session_state["tc_man_poly_ver"] += 1
+                                    st.rerun()
+                                elif poly_del_clicked:
+                                    cur_p = edited_poly_df.copy().reset_index(drop=True)
+                                    sel_mask = cur_p["선택"].fillna(False).astype(bool) if "선택" in cur_p.columns else pd.Series([False] * len(cur_p))
+                                    if sel_mask.any():
+                                        kept = cur_p.loc[~sel_mask].reset_index(drop=True)
+                                    else:
+                                        kept = cur_p.iloc[:-1].reset_index(drop=True)
+                                    if len(kept) < 3:
+                                        st.warning("다각형 기초판은 최소 3개 이상의 꼭짓점이 필요합니다.")
+                                    else:
+                                        kept["선택"] = False
+                                        st.session_state["tc_man_poly_df"] = kept
+                                        st.session_state["tc_man_poly_ver"] += 1
+                                        st.rerun()
+
+                                clean_p = edited_poly_df.dropna(subset=["x_m", "y_m"])
+                                if len(clean_p) >= 3:
+                                    pts_live = [(float(r["x_m"]), float(r["y_m"])) for _, r in clean_p.iterrows()]
+                                    p_area, p_cx, p_cy = polygon_area_and_centroid(pts_live)
+                                    p_bx = max(p[0] for p in pts_live) - min(p[0] for p in pts_live)
+                                    p_by = max(p[1] for p in pts_live) - min(p[1] for p in pts_live)
+                                    st.caption(
+                                        f"↳ 실시간 다각형 제원: 꼭짓점 **{len(pts_live)}개** · 면적 **{p_area:.2f} m²** · "
+                                        f"체적 **{p_area * man_hc:.1f} m³** · 외접 **{p_bx:.2f} × {p_by:.2f} m** · "
+                                        f"도심 `({p_cx:+.2f}, {p_cy:+.2f}) m`"
                                     )
 
                         render_section_header(
                             "말뚝 좌표 편집 및 수동 배치 검증 실행",
-                            right_badge="행 추가/삭제 자유 편집 가능",
+                            right_badge="STEP 1 수정 시 좌표 유지 · 추가/선택 삭제 버튼 지원",
                             step_label="STEP 2",
                         )
                         with st.container(border=False, key="dw_step_box_tc_man_2"):
-                            init_coord_df = pd.DataFrame(
-                                [{"x_m": c.x_m, "y_m": c.y_m, "is_center_pile": c.is_center_pile} for c in preset_coords]
-                            )
+                            if "tc_man_coords_df" not in st.session_state:
+                                st.session_state["tc_man_coords_df"] = _coords_to_man_df(preset_coords)
+                            if "tc_man_coords_ver" not in st.session_state:
+                                st.session_state["tc_man_coords_ver"] = 0
+
+                            mc_h1, mc_b1, mc_b2 = st.columns([2.8, 1.0, 1.1], gap="small", vertical_alignment="center")
+                            with mc_h1:
+                                st.caption("💡 삭제할 말뚝의 **삭제선택** 체크 후 `🗑️ 선택 말뚝 삭제`를 누르세요 (미체크 시 마지막 행 삭제).")
+                            with mc_b1:
+                                man_add_pile_btn = st.button("➕ 말뚝 추가", width="stretch", key="tc_man_add_pile_btn")
+                            with mc_b2:
+                                man_del_pile_btn = st.button("🗑️ 선택 말뚝 삭제", width="stretch", key="tc_man_del_pile_btn")
+
                             edited_df = st.data_editor(
-                                init_coord_df,
+                                st.session_state["tc_man_coords_df"],
                                 num_rows="dynamic",
                                 width="stretch",
-                                key=f"tc_coord_editor_{preset_pat}_{base_pile.name}_{man_bx:.2f}_{man_by:.2f}",
+                                column_config={
+                                    "선택": st.column_config.CheckboxColumn("삭제선택", width="small"),
+                                    "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.1, format="%.3f"),
+                                    "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.1, format="%.3f"),
+                                    "is_center_pile": st.column_config.CheckboxColumn("중심말뚝", width="small"),
+                                },
+                                key=f"tc_man_coords_editor_{st.session_state['tc_man_coords_ver']}",
                             )
+
+                            if man_add_pile_btn:
+                                cur_c = edited_df.copy()
+                                if "선택" not in cur_c.columns:
+                                    cur_c.insert(0, "선택", False)
+                                cur_c["선택"] = cur_c["선택"].fillna(False).astype(bool)
+                                cur_c["is_center_pile"] = cur_c["is_center_pile"].fillna(False).astype(bool)
+                                add_row = pd.DataFrame([{"선택": False, "x_m": 0.0, "y_m": 0.0, "is_center_pile": False}])
+                                st.session_state["tc_man_coords_df"] = pd.concat([cur_c, add_row], ignore_index=True)
+                                st.session_state["tc_man_coords_ver"] += 1
+                                st.rerun()
+
+                            if man_del_pile_btn:
+                                cur_c = edited_df.copy().reset_index(drop=True)
+                                sel_m = cur_c["선택"].fillna(False).astype(bool) if "선택" in cur_c.columns else pd.Series([False] * len(cur_c))
+                                if sel_m.any():
+                                    kept_c = cur_c.loc[~sel_m].reset_index(drop=True)
+                                else:
+                                    kept_c = cur_c.iloc[:-1].reset_index(drop=True)
+                                if len(kept_c) < 3:
+                                    st.warning("강체 3차원 평형을 위해 최소 3본 이상의 말뚝이 필요합니다.")
+                                else:
+                                    kept_c["선택"] = False
+                                    st.session_state["tc_man_coords_df"] = kept_c
+                                    st.session_state["tc_man_coords_ver"] += 1
+                                    st.rerun()
+
                             run_manual_calc = st.button(
                                 "🧮 수동 배치 검증 실행",
                                 type="primary",
@@ -2299,9 +2563,41 @@ def render() -> None:
 
                         if run_manual_calc:
                             clean_df = edited_df.dropna(subset=["x_m", "y_m"])
-                            if len(clean_df) < 3:
+                            poly_pts_arg: list[tuple[float, float]] | None = None
+                            eff_bx_man = float(man_bx)
+                            eff_by_man = float(man_by)
+                            poly_valid = True
+                            if is_poly_mode and edited_poly_df is not None:
+                                clean_poly = edited_poly_df.dropna(subset=["x_m", "y_m"])
+                                if len(clean_poly) < 3:
+                                    st.error("비정형 다각형 기초판은 최소 3개 이상의 꼭짓점 좌표가 필요합니다.")
+                                    poly_valid = False
+                                else:
+                                    poly_pts_arg = [(float(r["x_m"]), float(r["y_m"])) for _, r in clean_poly.iterrows()]
+                                    p_area_chk, _, _ = polygon_area_and_centroid(poly_pts_arg)
+                                    if p_area_chk <= 0.5:
+                                        st.error("입력된 다각형 기초판의 면적이 너무 작거나 꼭짓점 순서가 올바르지 않습니다.")
+                                        poly_valid = False
+                                    else:
+                                        eff_bx_man = round(max(p[0] for p in poly_pts_arg) - min(p[0] for p in poly_pts_arg), 4)
+                                        eff_by_man = round(max(p[1] for p in poly_pts_arg) - min(p[1] for p in poly_pts_arg), 4)
+                                        state_si["man_bx"] = eff_bx_man
+                                        state_si["man_by"] = eff_by_man
+
+                            if not poly_valid:
+                                pass
+                            elif len(clean_df) < 3:
                                 st.error("최소 3본 이상의 유효한 말뚝 좌표를 입력해야 합니다.")
                             else:
+                                # 편집된 좌표를 세션에 보존
+                                preserved_c = clean_df.copy().reset_index(drop=True)
+                                preserved_c["선택"] = False
+                                st.session_state["tc_man_coords_df"] = preserved_c
+                                if is_poly_mode and edited_poly_df is not None:
+                                    preserved_p = edited_poly_df.dropna(subset=["x_m", "y_m"]).copy().reset_index(drop=True)
+                                    preserved_p["선택"] = False
+                                    st.session_state["tc_man_poly_df"] = preserved_p
+
                                 manual_coords = [
                                     PileCoordinate(
                                         id=idx + 1,
@@ -2320,17 +2616,23 @@ def render() -> None:
                                         ),
                                     }
                                 )
+                                pat_lbl = (
+                                    f"비정형 다각형 ({len(manual_coords)}본)"
+                                    if poly_pts_arg is not None
+                                    else f"수동 배치 ({len(manual_coords)}본)"
+                                )
                                 manual_geom = DesignGeometry(
-                                    pattern_name=f"수동 배치 ({len(manual_coords)}본)",
+                                    pattern_name=pat_lbl,
                                     n_piles=len(manual_coords),
                                     spacing_x_m=0.0,
                                     spacing_y_m=0.0,
-                                    cap_width_x_m=man_bx,
-                                    cap_width_y_m=man_by,
+                                    cap_width_x_m=eff_bx_man,
+                                    cap_width_y_m=eff_by_man,
                                     cap_thickness_m=man_hc,
                                     pile_length_m=default_lp,
                                     coordinates=manual_coords,
                                     pile_head_condition=head_cond,
+                                    cap_polygon_xy_m=poly_pts_arg,
                                 )
                                 try:
                                     with st.spinner("수동 배치 360° 선회 해석 및 KDS 구조검토 중..."):

@@ -56,6 +56,11 @@ def build_cad_plan_svg(
     D = float(pile.diameter_m)
     tw = float(pile.thickness_m or (0.08 if D <= 0.52 else 0.09))
     Wmx, Wmy = design_input.crane_loads.effective_mast_dims_m()
+    xmin_c, xmax_c, ymin_c, ymax_c = geom.cap_bbox_xy_m
+    span_bx = max(xmax_c - xmin_c, Bx, 1.0)
+    span_by = max(ymax_c - ymin_c, By, 1.0)
+    mid_x = 0.5 * (xmin_c + xmax_c)
+    mid_y = 0.5 * (ymin_c + ymax_c)
 
     # Canvas geometry with generous architectural margins for 2-tier CAD DIM lines (top & left)
     W = float(svg_width)
@@ -66,21 +71,23 @@ def build_cad_plan_svg(
     pad_b = 76.0
     draw_w = W - pad_l - pad_r
     draw_h = H - pad_t - pad_b
-    scale = min(draw_w / max(Bx, 1.0), draw_h / max(By, 1.0))
+    scale = min(draw_w / span_bx, draw_h / span_by)
 
-    cx = pad_l + draw_w * 0.5
-    cy = pad_t + draw_h * 0.5
+    cx_box = pad_l + draw_w * 0.5
+    cy_box = pad_t + draw_h * 0.5
 
     def tx(x_m: float) -> float:
-        return cx + x_m * scale
+        return cx_box + (x_m - mid_x) * scale
 
     def ty(y_m: float) -> float:
-        return cy - y_m * scale
+        return cy_box - (y_m - mid_y) * scale
 
-    x_left = tx(-0.5 * Bx)
-    x_right = tx(0.5 * Bx)
-    y_top = ty(0.5 * By)
-    y_bot = ty(-0.5 * By)
+    cx = tx(0.0)
+    cy = ty(0.0)
+    x_left = tx(xmin_c)
+    x_right = tx(xmax_c)
+    y_top = ty(ymax_c)
+    y_bot = ty(ymin_c)
     cap_w_px = x_right - x_left
     cap_h_px = y_bot - y_top
 
@@ -114,20 +121,29 @@ def build_cad_plan_svg(
         f'UNIT : mm</text>'
     )
 
-    # 1. Foundation cap rectangle + subtle concrete grid
-    parts.append(
-        f'<rect x="{x_left:.2f}" y="{y_top:.2f}" width="{cap_w_px:.2f}" height="{cap_h_px:.2f}" '
-        f'fill="#f8fbff" stroke="#1e3a8a" stroke-width="2.2"/>'
-    )
-    parts.append(
-        f'<rect x="{x_left:.2f}" y="{y_top:.2f}" width="{cap_w_px:.2f}" height="{cap_h_px:.2f}" '
-        f'fill="url(#{uid}_cap_grid)" stroke="none"/>'
-    )
-    # Inner chamfer/rebar cover line hint
-    parts.append(
-        f'<rect x="{x_left + 4:.2f}" y="{y_top + 4:.2f}" width="{cap_w_px - 8:.2f}" height="{cap_h_px - 8:.2f}" '
-        f'fill="none" stroke="#93c5fd" stroke-width="0.8" stroke-dasharray="4,3"/>'
-    )
+    # 1. Foundation cap (rectangle or irregular polygon) + subtle concrete grid
+    if geom.is_irregular_cap:
+        poly_pts_str = " ".join(f"{tx(px):.2f},{ty(py):.2f}" for px, py in geom.resolved_cap_polygon_xy_m)
+        parts.append(
+            f'<polygon points="{poly_pts_str}" fill="#f8fbff" stroke="#1e3a8a" stroke-width="2.2" stroke-linejoin="round"/>'
+        )
+        parts.append(
+            f'<polygon points="{poly_pts_str}" fill="url(#{uid}_cap_grid)" stroke="none"/>'
+        )
+    else:
+        parts.append(
+            f'<rect x="{x_left:.2f}" y="{y_top:.2f}" width="{cap_w_px:.2f}" height="{cap_h_px:.2f}" '
+            f'fill="#f8fbff" stroke="#1e3a8a" stroke-width="2.2"/>'
+        )
+        parts.append(
+            f'<rect x="{x_left:.2f}" y="{y_top:.2f}" width="{cap_w_px:.2f}" height="{cap_h_px:.2f}" '
+            f'fill="url(#{uid}_cap_grid)" stroke="none"/>'
+        )
+        # Inner chamfer/rebar cover line hint
+        parts.append(
+            f'<rect x="{x_left + 4:.2f}" y="{y_top + 4:.2f}" width="{cap_w_px - 8:.2f}" height="{cap_h_px - 8:.2f}" '
+            f'fill="none" stroke="#93c5fd" stroke-width="0.8" stroke-dasharray="4,3"/>'
+        )
 
     # 2. Centerlines (C.L.)
     cl_ext = 14.0
@@ -274,9 +290,14 @@ def build_cad_plan_svg(
     )
     edge_mm = _fmt_mm(design_input.design_constraints.min_edge_distance_ratio_D * D)
     sp_mm = _fmt_mm(geom.characteristic_spacing_m)
+    cap_title_str = (
+        f"비정형 기초판: 외접 {_fmt_mm(Bx)} × {_fmt_mm(By)} × H={_fmt_mm(H_cap)} mm (면적 {geom.cap_area_m2:.1f} m², 체적 {evaluation.concrete_volume_m3:.1f} m³)"
+        if geom.is_irregular_cap
+        else f"기초판: {_fmt_mm(Bx)} × {_fmt_mm(By)} × H={_fmt_mm(H_cap)} mm (체적 {evaluation.concrete_volume_m3:.1f} m³)"
+    )
     parts.append(
         f'<text x="24" y="{tb_y + 17:.1f}" font-size="9.6" font-weight="800" fill="#0f172a">'
-        f'기초판: {_fmt_mm(Bx)} × {_fmt_mm(By)} × H={_fmt_mm(H_cap)} mm (체적 {evaluation.concrete_volume_m3:.1f} m³)</text>'
+        f'{cap_title_str}</text>'
     )
     parts.append(
         f'<text x="24" y="{tb_y + 34:.1f}" font-size="9.0" font-weight="700" fill="#334155">'
@@ -498,6 +519,8 @@ def build_interactive_3d_slew_html(
         "bx": float(geom.cap_width_x_m),
         "by": float(geom.cap_width_y_m),
         "hcap": float(geom.cap_thickness_m),
+        "capPoly": [[float(px), float(py)] for px, py in geom.resolved_cap_polygon_xy_m],
+        "isIrregular": bool(geom.is_irregular_cap),
         "wmx": float(Wmx),
         "wmy": float(Wmy),
         "pileD": float(pile.diameter_m),
@@ -945,12 +968,34 @@ def build_interactive_3d_slew_html(
       ctx.restore();
     }});
 
-    // 3. Semi-transparent 3D foundation cap (z = 0 to hc)
-    const capFaces = buildBoxFaces(
-      -bx2, bx2, -by2, by2, 0, hc,
-      {{ top: "rgba(219,234,254,0.68)", bot: "rgba(191,219,254,0.45)", side1: "rgba(147,197,253,0.58)", side2: "rgba(96,165,250,0.52)", stroke: "#1e3a8a", lw: 1.4, alpha: 1.0 }},
-      W, H, scale
-    );
+    // 3. Semi-transparent 3D foundation cap (z = 0 to hc, supports arbitrary polygon prism)
+    function buildPolygonPrismFaces(polyXY, z0, z1, colors, W, H, scale) {{
+      const n = polyXY.length;
+      const vBot = polyXY.map(p => project3D(p[0], p[1], z0, W, H, scale));
+      const vTop = polyXY.map(p => project3D(p[0], p[1], z1, W, H, scale));
+      const faces = [];
+      const avgD = arr => arr.reduce((a, p) => a + p.depth, 0) / Math.max(arr.length, 1);
+      faces.push({{ pts: vBot, fill: colors.bot, stroke: colors.stroke, lw: colors.lw || 1.3, alpha: colors.alpha || 1.0, depth: avgD(vBot) }});
+      for (let i = 0; i < n; i++) {{
+        const j = (i + 1) % n;
+        const sidePts = [vBot[i], vBot[j], vTop[j], vTop[i]];
+        const sideFill = (i % 2 === 0) ? colors.side1 : colors.side2;
+        faces.push({{ pts: sidePts, fill: sideFill, stroke: colors.stroke, lw: colors.lw || 1.3, alpha: colors.alpha || 1.0, depth: avgD(sidePts) }});
+      }}
+      faces.push({{ pts: vTop, fill: colors.top, stroke: colors.stroke, lw: colors.lw || 1.3, alpha: colors.alpha || 1.0, depth: avgD(vTop) }});
+      return faces;
+    }}
+    const capFaces = (DATA.capPoly && DATA.capPoly.length >= 3)
+      ? buildPolygonPrismFaces(
+          DATA.capPoly, 0, hc,
+          {{ top: "rgba(219,234,254,0.68)", bot: "rgba(191,219,254,0.45)", side1: "rgba(147,197,253,0.58)", side2: "rgba(96,165,250,0.52)", stroke: "#1e3a8a", lw: 1.4, alpha: 1.0 }},
+          W, H, scale
+        )
+      : buildBoxFaces(
+          -bx2, bx2, -by2, by2, 0, hc,
+          {{ top: "rgba(219,234,254,0.68)", bot: "rgba(191,219,254,0.45)", side1: "rgba(147,197,253,0.58)", side2: "rgba(96,165,250,0.52)", stroke: "#1e3a8a", lw: 1.4, alpha: 1.0 }},
+          W, H, scale
+        );
     capFaces.sort((a, b) => b.depth - a.depth);
     capFaces.forEach(f => drawPoly(f.pts, f.fill, f.stroke, f.lw, f.alpha));
 

@@ -20,6 +20,10 @@ from modules.tower_crane_pile.models.schemas import (
     PileFEMResult,
     SingleDesignEvaluation,
     SoilProfile,
+    point_in_polygon,
+    point_to_polygon_edge_dist,
+    polygon_slice_width_at_x,
+    polygon_slice_width_at_y,
 )
 
 
@@ -75,8 +79,7 @@ def compute_cap_weight_and_buoyancy(
 
     submerged_h = max(0.0, geometry.cap_thickness_m - soil_profile.groundwater_depth_from_cap_top_m)
     U_buoy = (
-        geometry.cap_width_x_m
-        * geometry.cap_width_y_m
+        geometry.cap_area_m2
         * submerged_h
         * constants.material_constants.gamma_water_kN_m3
     )
@@ -173,8 +176,9 @@ def _compute_combo_reactions_fast(
     cos_t = np.cos(rad_arr)
     sin_t = np.sin(rad_arr)
 
-    rhs_x = M_total * cos_t - P_total * x_bar
-    rhs_y = M_total * sin_t - P_total * y_bar
+    cap_cx, cap_cy = geometry.cap_centroid_xy_m
+    rhs_x = M_total * cos_t - P_total * x_bar + (W_cap_f - U_buoy_f) * cap_cx
+    rhs_y = M_total * sin_t - P_total * y_bar + (W_cap_f - U_buoy_f) * cap_cy
     beta_x = (I_yy * rhs_x - I_xy * rhs_y) / det_I
     beta_y = (-I_xy * rhs_x + I_xx * rhs_y) / det_I
 
@@ -627,41 +631,74 @@ def evaluate_pile_cap_kds(
     inside_mast_perim = (np.abs(xs) <= 0.5 * c1) & (np.abs(ys) <= 0.5 * c2)
     all_inside_mast = bool(np.all(inside_mast_perim))
 
+    is_poly = geometry.is_irregular_cap
+    cap_poly = geometry.resolved_cap_polygon_xy_m
+    cap_area = max(geometry.cap_area_m2, 1e-6)
+
     pile_b0_list: list[float] = []
     pile_alpha_list: list[float] = []
     for i in range(n_piles):
-        ex = max(0.0, 0.5 * Bx - abs(float(xs[i])))
-        ey = max(0.0, 0.5 * By - abs(float(ys[i])))
         b0_int = math.pi * (D + d_bot)
-        b0_edge_x = 0.5 * math.pi * (D + d_bot) + 2.0 * ex
-        b0_edge_y = 0.5 * math.pi * (D + d_bot) + 2.0 * ey
-        b0_corner = 0.25 * math.pi * (D + d_bot) + ex + ey
-        b0_eff, alpha_eff = min(
-            [
-                (b0_int, pcd.kds22_alpha_s_interior),
-                (b0_edge_x, pcd.kds22_alpha_s_edge),
-                (b0_edge_y, pcd.kds22_alpha_s_edge),
-                (b0_corner, pcd.kds22_alpha_s_corner),
-            ],
-            key=lambda item: item[0],
-        )
+        if is_poly:
+            edge_d = max(0.0, point_to_polygon_edge_dist(float(xs[i]), float(ys[i]), cap_poly))
+            b0_edge = 0.5 * math.pi * (D + d_bot) + 2.0 * edge_d
+            b0_corner = 0.25 * math.pi * (D + d_bot) + 2.0 * edge_d
+            b0_eff, alpha_eff = min(
+                [
+                    (b0_int, pcd.kds22_alpha_s_interior),
+                    (b0_edge, pcd.kds22_alpha_s_edge),
+                    (b0_corner, pcd.kds22_alpha_s_corner),
+                ],
+                key=lambda item: item[0],
+            )
+        else:
+            ex = max(0.0, 0.5 * Bx - abs(float(xs[i])))
+            ey = max(0.0, 0.5 * By - abs(float(ys[i])))
+            b0_edge_x = 0.5 * math.pi * (D + d_bot) + 2.0 * ex
+            b0_edge_y = 0.5 * math.pi * (D + d_bot) + 2.0 * ey
+            b0_corner = 0.25 * math.pi * (D + d_bot) + ex + ey
+            b0_eff, alpha_eff = min(
+                [
+                    (b0_int, pcd.kds22_alpha_s_interior),
+                    (b0_edge_x, pcd.kds22_alpha_s_edge),
+                    (b0_edge_y, pcd.kds22_alpha_s_edge),
+                    (b0_corner, pcd.kds22_alpha_s_corner),
+                ],
+                key=lambda item: item[0],
+            )
         pile_b0_list.append(b0_eff)
         pile_alpha_list.append(alpha_eff)
 
-    lam = constants.material_constants.concrete_lambda
-    vc_1way_MPa = pcd.one_way_shear_coeff * lam * math.sqrt(fck) * lambda_s
-    phi_Vc_1way_x = phi_v * vc_1way_MPa * By * d_bot * 1000.0
-    phi_Vc_1way_y = phi_v * vc_1way_MPa * Bx * d_bot * 1000.0
     x_crit = 0.5 * W_m + d_bot
     y_crit = 0.5 * W_m + d_bot
+    x_face = 0.5 * W_m
+    y_face = 0.5 * W_m
+
+    if is_poly:
+        pos_sx = [w for w in (polygon_slice_width_at_x(cap_poly, x_crit), polygon_slice_width_at_x(cap_poly, -x_crit)) if w > 1e-3]
+        pos_sy = [w for w in (polygon_slice_width_at_y(cap_poly, y_crit), polygon_slice_width_at_y(cap_poly, -y_crit)) if w > 1e-3]
+        pos_fx = [w for w in (polygon_slice_width_at_x(cap_poly, x_face), polygon_slice_width_at_x(cap_poly, -x_face)) if w > 1e-3]
+        pos_fy = [w for w in (polygon_slice_width_at_y(cap_poly, y_face), polygon_slice_width_at_y(cap_poly, -y_face)) if w > 1e-3]
+        eff_By_1way = min(By, min(pos_sx)) if pos_sx else By
+        eff_Bx_1way = min(Bx, min(pos_sy)) if pos_sy else Bx
+        eff_By_flex = min(By, max(W_m, min(pos_fx))) if pos_fx else By
+        eff_Bx_flex = min(Bx, max(W_m, min(pos_fy))) if pos_fy else Bx
+    else:
+        eff_By_1way = By
+        eff_Bx_1way = Bx
+        eff_By_flex = By
+        eff_Bx_flex = Bx
+
+    lam = constants.material_constants.concrete_lambda
+    vc_1way_MPa = pcd.one_way_shear_coeff * lam * math.sqrt(fck) * lambda_s
+    phi_Vc_1way_x = phi_v * vc_1way_MPa * eff_By_1way * d_bot * 1000.0
+    phi_Vc_1way_y = phi_v * vc_1way_MPa * eff_Bx_1way * d_bot * 1000.0
 
     w_pos_x = np.clip((xs - (x_crit - 0.5 * D)) / max(D, 1e-6), 0.0, 1.0)
     w_neg_x = np.clip((-xs - (x_crit - 0.5 * D)) / max(D, 1e-6), 0.0, 1.0)
     w_pos_y = np.clip((ys - (y_crit - 0.5 * D)) / max(D, 1e-6), 0.0, 1.0)
     w_neg_y = np.clip((-ys - (y_crit - 0.5 * D)) / max(D, 1e-6), 0.0, 1.0)
 
-    x_face = 0.5 * W_m
-    y_face = 0.5 * W_m
     arm_pos_x = np.maximum(0.0, xs - x_face)
     arm_neg_x = np.maximum(0.0, -xs - x_face)
     arm_pos_y = np.maximum(0.0, ys - y_face)
@@ -695,11 +732,11 @@ def evaluate_pile_cap_kds(
         rad_arr = np.radians(np.asarray(angs, dtype=float))
         N_comp = np.maximum(0.0, N_mat)
 
-        q_net_kPa = (summary.W_cap_factored_kN - summary.U_buoy_factored_kN) / max(Bx * By, 1e-6)
-        overhang_w_x = q_net_kPa * By * max(0.0, 0.5 * Bx - x_crit)
-        overhang_w_y = q_net_kPa * Bx * max(0.0, 0.5 * By - y_crit)
-        cant_self_Mx = 0.5 * q_net_kPa * By * (cant_len_x**2)
-        cant_self_My = 0.5 * q_net_kPa * Bx * (cant_len_y**2)
+        q_net_kPa = (summary.W_cap_factored_kN - summary.U_buoy_factored_kN) / cap_area
+        overhang_w_x = q_net_kPa * eff_By_1way * max(0.0, 0.5 * Bx - x_crit)
+        overhang_w_y = q_net_kPa * eff_Bx_1way * max(0.0, 0.5 * By - y_crit)
+        cant_self_Mx = 0.5 * q_net_kPa * eff_By_flex * (cant_len_x**2)
+        cant_self_My = 0.5 * q_net_kPa * eff_Bx_flex * (cant_len_y**2)
 
         if all_inside_mast:
             Vu_mast_vec = np.zeros(len(angs), dtype=float)
@@ -771,27 +808,27 @@ def evaluate_pile_cap_kds(
         one_way_gov_Vu, one_way_gov_phi_Vc = max_Vu_1way_y, phi_Vc_1way_y
 
     phi_Mn_bot_x, As_req_bot_x, As_min_x, As_des_bot_x, spec_bot_x, _ = _solve_flexural_reinforcement(
-        Mu_kNm=Mu_bot_x, width_m=By, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
+        Mu_kNm=Mu_bot_x, width_m=eff_By_flex, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
         constants=constants, is_top_face=False,
     )
     phi_Mn_bot_y, As_req_bot_y, As_min_y, As_des_bot_y, spec_bot_y, _ = _solve_flexural_reinforcement(
-        Mu_kNm=Mu_bot_y, width_m=Bx, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
+        Mu_kNm=Mu_bot_y, width_m=eff_Bx_flex, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
         constants=constants, is_top_face=False,
     )
     top_mode = design_input.design_constraints.top_rebar_mode
     phi_Mn_top_x, As_req_top_x, As_min_top_x, As_des_top_x, spec_top_x, _ = _solve_flexural_reinforcement(
-        Mu_kNm=Mu_top_x, width_m=By, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
+        Mu_kNm=Mu_top_x, width_m=eff_By_flex, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
         constants=constants, is_top_face=True, top_rebar_mode=top_mode,
     )
     phi_Mn_top_y, As_req_top_y, As_min_top_y, As_des_top_y, spec_top_y, _ = _solve_flexural_reinforcement(
-        Mu_kNm=Mu_top_y, width_m=Bx, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
+        Mu_kNm=Mu_top_y, width_m=eff_Bx_flex, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
         constants=constants, is_top_face=True, top_rebar_mode=top_mode,
     )
 
-    as_prov_bot_x = _extract_provided_as_per_m(spec_bot_x, As_des_bot_x / max(By, 1e-6))
-    as_prov_bot_y = _extract_provided_as_per_m(spec_bot_y, As_des_bot_y / max(Bx, 1e-6))
-    as_prov_top_x = _extract_provided_as_per_m(spec_top_x, As_des_top_x / max(By, 1e-6))
-    as_prov_top_y = _extract_provided_as_per_m(spec_top_y, As_des_top_y / max(Bx, 1e-6))
+    as_prov_bot_x = _extract_provided_as_per_m(spec_bot_x, As_des_bot_x / max(eff_By_flex, 1e-6))
+    as_prov_bot_y = _extract_provided_as_per_m(spec_bot_y, As_des_bot_y / max(eff_Bx_flex, 1e-6))
+    as_prov_top_x = _extract_provided_as_per_m(spec_top_x, As_des_top_x / max(eff_By_flex, 1e-6))
+    as_prov_top_y = _extract_provided_as_per_m(spec_top_y, As_des_top_y / max(eff_Bx_flex, 1e-6))
 
     # KDS 14 20 22 (4.11.2 (2), 식 4.11-1~4.11-8): 실제 배근 평균 주인장철근비 ρ 반영 2방향 뚫림전단 강도
     rho_bot_avg = 0.5 * (as_prov_bot_x + as_prov_bot_y) / max(1000.0 * d_bot * 1000.0, 1e-6)
@@ -1258,12 +1295,21 @@ def evaluate_single_design(
             )
         )
 
-    out_of_cap_ids = [
-        c.id
-        for c in geometry.coordinates
-        if abs(c.x_m) + 0.5 * pile.diameter_m > 0.5 * geometry.cap_width_x_m + 1e-6
-        or abs(c.y_m) + 0.5 * pile.diameter_m > 0.5 * geometry.cap_width_y_m + 1e-6
-    ]
+    if geometry.is_irregular_cap:
+        cap_poly = geometry.resolved_cap_polygon_xy_m
+        out_of_cap_ids = [
+            c.id
+            for c in geometry.coordinates
+            if (not point_in_polygon(c.x_m, c.y_m, cap_poly))
+            or (point_to_polygon_edge_dist(c.x_m, c.y_m, cap_poly) < 0.5 * pile.diameter_m - 1e-6)
+        ]
+    else:
+        out_of_cap_ids = [
+            c.id
+            for c in geometry.coordinates
+            if abs(c.x_m) + 0.5 * pile.diameter_m > 0.5 * geometry.cap_width_x_m + 1e-6
+            or abs(c.y_m) + 0.5 * pile.diameter_m > 0.5 * geometry.cap_width_y_m + 1e-6
+        ]
     if out_of_cap_ids:
         checks.append(
             CheckItemResult(
@@ -1330,6 +1376,14 @@ def evaluate_single_design(
     )
 
     eval_warnings = list(warnings or [])
+    if geometry.is_irregular_cap:
+        poly_warn = (
+            f"비정형 다각형 기초판(면적 {geometry.cap_area_m2:.2f} m², 체적 {geometry.concrete_volume_m3:.1f} m³) 적용 — "
+            f"말뚝 반력·자중·펀칭은 다각형 기하를 직접 반영하며, 1방향 전단·휨은 유효 단면폭 기준 1차 검토이므로 "
+            f"최종 단면은 MIDAS GEN NX 2차 판요소 해석으로 확인을 권장합니다."
+        )
+        if poly_warn not in eval_warnings:
+            eval_warnings.append(poly_warn)
     if fem_reasons:
         fem_warn = (
             f"마스트 중앙부 국부 휨집중 초과 ({'; '.join(fem_reasons)}) — "

@@ -322,6 +322,102 @@ class AutoDesignInput(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def polygon_area_and_centroid(pts: list[tuple[float, float]]) -> tuple[float, float, float]:
+    """신발끈 공식(Shoelace)으로 다각형 면적(m²) 및 도심(cx, cy)을 반환."""
+    n = len(pts)
+    if n < 3:
+        return 0.0, 0.0, 0.0
+    signed_2a = 0.0
+    cx6 = 0.0
+    cy6 = 0.0
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        cross = x0 * y1 - x1 * y0
+        signed_2a += cross
+        cx6 += (x0 + x1) * cross
+        cy6 += (y0 + y1) * cross
+    area = 0.5 * abs(signed_2a)
+    if abs(signed_2a) <= 1e-12:
+        return 0.0, 0.0, 0.0
+    return area, cx6 / (3.0 * signed_2a), cy6 / (3.0 * signed_2a)
+
+
+def point_to_polygon_edge_dist(px: float, py: float, pts: list[tuple[float, float]]) -> float:
+    """점 (px, py)에서 다각형 외곽 변까지의 최단 거리(m)."""
+    n = len(pts)
+    if n < 2:
+        return 0.0
+    min_d = float("inf")
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        dx, dy = x1 - x0, y1 - y0
+        seg_len2 = dx * dx + dy * dy
+        if seg_len2 <= 1e-12:
+            d = math.hypot(px - x0, py - y0)
+        else:
+            t = max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / seg_len2))
+            d = math.hypot(px - (x0 + t * dx), py - (y0 + t * dy))
+        if d < min_d:
+            min_d = d
+    return min_d
+
+
+def point_in_polygon(px: float, py: float, pts: list[tuple[float, float]], eps: float = 1e-6) -> bool:
+    """점 (px, py)가 다각형 내부 또는 경계(eps 이내)에 포함되는지 판정."""
+    n = len(pts)
+    if n < 3:
+        return False
+    if point_to_polygon_edge_dist(px, py, pts) <= eps:
+        return True
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def polygon_slice_width_at_x(pts: list[tuple[float, float]], x_cut: float) -> float:
+    """수직 단면선 x = x_cut이 다각형 내부를 가로지르는 총 유효 단면폭(m)."""
+    ys: list[float] = []
+    n = len(pts)
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        if abs(x1 - x0) <= 1e-12:
+            continue
+        if (x0 <= x_cut < x1) or (x1 <= x_cut < x0):
+            t = (x_cut - x0) / (x1 - x0)
+            ys.append(y0 + t * (y1 - y0))
+    if len(ys) < 2:
+        return 0.0
+    ys.sort()
+    return sum(ys[k + 1] - ys[k] for k in range(0, len(ys) - 1, 2))
+
+
+def polygon_slice_width_at_y(pts: list[tuple[float, float]], y_cut: float) -> float:
+    """수평 단면선 y = y_cut이 다각형 내부를 가로지르는 총 유효 단면폭(m)."""
+    xs: list[float] = []
+    n = len(pts)
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        if abs(y1 - y0) <= 1e-12:
+            continue
+        if (y0 <= y_cut < y1) or (y1 <= y_cut < y0):
+            t = (y_cut - y0) / (y1 - y0)
+            xs.append(x0 + t * (x1 - x0))
+    if len(xs) < 2:
+        return 0.0
+    xs.sort()
+    return sum(xs[k + 1] - xs[k] for k in range(0, len(xs) - 1, 2))
+
+
 class PileCoordinate(BaseModel):
     id: int
     x_m: float
@@ -340,6 +436,40 @@ class DesignGeometry(BaseModel):
     pile_length_m: float
     coordinates: list[PileCoordinate]
     pile_head_condition: Literal["fixed", "pinned"] = "fixed"
+    cap_polygon_xy_m: list[tuple[float, float]] | None = None
+
+    @property
+    def is_irregular_cap(self) -> bool:
+        return bool(self.cap_polygon_xy_m and len(self.cap_polygon_xy_m) >= 3)
+
+    @property
+    def resolved_cap_polygon_xy_m(self) -> list[tuple[float, float]]:
+        if self.is_irregular_cap and self.cap_polygon_xy_m is not None:
+            return list(self.cap_polygon_xy_m)
+        hx = 0.5 * self.cap_width_x_m
+        hy = 0.5 * self.cap_width_y_m
+        return [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+
+    @property
+    def cap_bbox_xy_m(self) -> tuple[float, float, float, float]:
+        poly = self.resolved_cap_polygon_xy_m
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        return min(xs), max(xs), min(ys), max(ys)
+
+    @property
+    def cap_area_m2(self) -> float:
+        if self.is_irregular_cap and self.cap_polygon_xy_m is not None:
+            area, _, _ = polygon_area_and_centroid(self.cap_polygon_xy_m)
+            return area
+        return self.cap_width_x_m * self.cap_width_y_m
+
+    @property
+    def cap_centroid_xy_m(self) -> tuple[float, float]:
+        if self.is_irregular_cap and self.cap_polygon_xy_m is not None:
+            _, cx, cy = polygon_area_and_centroid(self.cap_polygon_xy_m)
+            return cx, cy
+        return 0.0, 0.0
 
     @property
     def characteristic_spacing_m(self) -> float:
@@ -359,7 +489,7 @@ class DesignGeometry(BaseModel):
 
     @property
     def concrete_volume_m3(self) -> float:
-        return self.cap_width_x_m * self.cap_width_y_m * self.cap_thickness_m
+        return self.cap_area_m2 * self.cap_thickness_m
 
 
 class AngleReactionState(BaseModel):

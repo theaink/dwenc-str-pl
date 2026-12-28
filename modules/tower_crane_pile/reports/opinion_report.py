@@ -592,9 +592,9 @@ def build_tower_crane_opinion_report(
 
   <div class="spec-hero-grid">
     <div class="spec-hero-card accent">
-      <div class="spec-hero-lbl">확정 기초판 규격 (Bx×By×H)</div>
-      <div class="spec-hero-val">{geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</div>
-      <div class="spec-hero-sub">콘크리트 {evaluation.concrete_volume_m3:.1f} m³ (fck={dc.fck_MPa:.0f} MPa)</div>
+      <div class="spec-hero-lbl">{'확정 기초판 규격 (비정형 다각형)' if geom.is_irregular_cap else '확정 기초판 규격 (Bx×By×H)'}</div>
+      <div class="spec-hero-val">{'외접 ' if geom.is_irregular_cap else ''}{geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</div>
+      <div class="spec-hero-sub">{f'면적 {geom.cap_area_m2:.1f} m² · ' if geom.is_irregular_cap else ''}콘크리트 {evaluation.concrete_volume_m3:.1f} m³ (fck={dc.fck_MPa:.0f} MPa)</div>
     </div>
     <div class="spec-hero-card accent">
       <div class="spec-hero-lbl">확정 말뚝 규격 · 본수</div>
@@ -625,7 +625,7 @@ def build_tower_crane_opinion_report(
       <tbody>
         <tr>
           <th class="td-ro g-end">기초판 치수 (m)</th>
-          <td class="td-emph g-end">가로 {geom.cap_width_x_m:.2f} × 세로 {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m</td>
+          <td class="td-emph g-end">{f'비정형 다각형 (면적 {geom.cap_area_m2:.1f} m²)<br>외접 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m' if geom.is_irregular_cap else f'가로 {geom.cap_width_x_m:.2f} × 세로 {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m'}</td>
           <th class="td-ro g-end">말뚝 규격 / 본수</th>
           <td class="td-emph">{escape(pile.name)}<br>{escape(pile_count_line)}</td>
         </tr>
