@@ -2434,7 +2434,7 @@ def render() -> None:
                                     for _, r in st.session_state["tc_man_poly_df"].dropna(subset=["x_m", "y_m"]).iterrows()
                                 ]
                                 wmx_bg, wmy_bg = design_input.crane_loads.effective_mast_dims_m()
-                                drawn_pts = render_cad_polygon_sketchpad(
+                                drawn_cad = render_cad_polygon_sketchpad(
                                     init_polygon=init_poly_pts,
                                     piles_payload=bg_piles,
                                     mast_wx_m=wmx_bg,
@@ -2442,14 +2442,33 @@ def render() -> None:
                                     bx_ref_m=man_bx,
                                     by_ref_m=man_by,
                                     h_cap_m=man_hc,
+                                    pile_diameter_m=float(base_pile.diameter_m),
+                                    edge_offset_m=float(edge_offset_m),
+                                    min_spacing_m=float(min_req_sp),
                                     key="tc_cad_poly_sketch",
                                 )
-                                if drawn_pts is not None:
+                                if drawn_cad is not None:
+                                    drawn_pts, drawn_piles = drawn_cad
                                     st.session_state["tc_man_poly_df"] = pd.DataFrame(
                                         [{"선택": False, "x_m": x, "y_m": y} for x, y in drawn_pts]
                                     )
                                     st.session_state["tc_man_poly_ver"] += 1
-                                    st.toast(f"CAD 스케치 꼭짓점 {len(drawn_pts)}개를 좌표표에 반영했습니다.", icon="✅")
+                                    st.session_state["tc_man_coords_df"] = pd.DataFrame(
+                                        [
+                                            {
+                                                "선택": False,
+                                                "x_m": float(pl["x"]),
+                                                "y_m": float(pl["y"]),
+                                                "is_center_pile": bool(pl.get("isCenter", False)),
+                                            }
+                                            for pl in drawn_piles
+                                        ]
+                                    )
+                                    st.session_state["tc_man_coords_ver"] = st.session_state.get("tc_man_coords_ver", 0) + 1
+                                    st.toast(
+                                        f"CAD 스케치 반영 완료 — 기초판 {len(drawn_pts)}각 · 말뚝 {len(drawn_piles)}본 좌표표 이관됨",
+                                        icon="✅",
+                                    )
                                     st.rerun()
 
                                 ph1, pb1, pb4, pb5 = st.columns([2.8, 1.0, 1.0, 1.0], gap="small", vertical_alignment="center")

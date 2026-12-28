@@ -1,9 +1,11 @@
-"""[모듈 3] 전문가 모드 비정형 기초판 미니 CAD 스케치패드 (Streamlit v2 양방향 컴포넌트, 100% 오프라인).
+"""[모듈 3] 전문가 모드 비정형 기초판 + 말뚝 배치 통합 미니 CAD 스케치패드 (Streamlit v2, 100% 오프라인).
 
 - 외부 CDN·서드파티 패키지 없이 HTML5 Canvas + 순수 JS로 구현 (폐쇄망 완벽 호환)
-- 격자 스냅(0.5 / 0.25 / 0.1 / 0.05m), 직교 모드(Ortho, F8), 실시간 좌표·변 길이(mm) 표시
-- 마스트 및 STEP 2 말뚝(외곽 연단 1.25D 가이드 포함)을 배경 도면으로 표시
-- PLINE 방식 클릭 그리기 + 기존 꼭짓점 드래그 이동 + 되돌리기/초기화 + 1클릭 Python 좌표표 즉시 반영
+- 2가지 작업 모드:
+  1) 📐 기초판 그리기: 격자 스냅, 직교(Ortho F8), PLINE 클릭 닫기, 꼭짓점 드래그 이동, 실시간 변 길이(m)
+  2) 🔩 말뚝 배치: 클릭으로 말뚝 추가, 드래그로 말뚝 이동, 우클릭(또는 Shift+클릭)으로 말뚝 삭제,
+     실시간 이웃 말뚝 최소간격(S)·연단거리 표시 및 경계 이탈·겹침 빨간색 즉시 경고
+- [✅ 기초판·말뚝 반영] 클릭 시 기초판 꼭짓점과 말뚝 좌표를 Python STEP 1·STEP 2 표로 동시 이관
 """
 
 from __future__ import annotations
@@ -18,7 +20,10 @@ _CAD_HTML = """
 <div class="cad-shell">
   <div class="cad-bar">
     <div class="cad-group">
-      <span class="cad-title">📐 비정형 기초판 CAD 스케치</span>
+      <div class="cad-seg" role="group" aria-label="편집 모드">
+        <button id="cad_mode_poly" type="button" class="cad-seg-btn active">📐 기초판 그리기</button>
+        <button id="cad_mode_pile" type="button" class="cad-seg-btn">🔩 말뚝 배치</button>
+      </div>
       <label class="cad-lbl">스냅
         <select id="cad_snap" class="cad-sel">
           <option value="0.5">0.50 m</option>
@@ -28,20 +33,20 @@ _CAD_HTML = """
           <option value="0">자유</option>
         </select>
       </label>
-      <button id="cad_ortho" type="button" class="cad-btn active" title="수평·수직 직교 고정 (F8)">직교 ON</button>
+      <button id="cad_ortho" type="button" class="cad-btn active" title="수평·수직 직교 고정 (기초판 모드)">직교 ON</button>
     </div>
     <div class="cad-group">
       <button id="cad_undo" type="button" class="cad-btn">↩ 되돌리기</button>
       <button id="cad_clear" type="button" class="cad-btn">✏️ 새로 그리기</button>
       <button id="cad_rect" type="button" class="cad-btn">⬜ 직사각형</button>
-      <button id="cad_apply" type="button" class="cad-btn primary">✅ 좌표표에 반영</button>
+      <button id="cad_apply" type="button" class="cad-btn primary">✅ 기초판·말뚝 반영</button>
     </div>
   </div>
   <div class="cad-canvas-wrap">
     <canvas id="cad_cv"></canvas>
   </div>
   <div class="cad-foot">
-    <span id="cad_status">클릭하여 꼭짓점을 찍고 시작점(초록 원)을 클릭하면 닫힙니다. 닫힌 후에는 꼭짓점을 드래그해 미세 조정할 수 있습니다.</span>
+    <span id="cad_status">기초판 모드: 클릭하여 꼭짓점을 찍고 시작점(초록 원)을 클릭하면 닫힙니다. 닫힌 후 꼭짓점 드래그 이동 가능.</span>
     <span id="cad_metrics" class="cad-metrics"></span>
   </div>
 </div>
@@ -72,11 +77,32 @@ _CAD_CSS = """
   align-items: center;
   gap: 6px;
 }
-.cad-title {
-  font-size: 12.5px;
+.cad-seg {
+  display: inline-flex;
+  background: #e5e7eb;
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+.cad-seg-btn {
+  font-size: 11.5px;
   font-weight: 800;
-  color: #0a4f4d;
-  margin-right: 4px;
+  color: #4b5563;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+.cad-seg-btn.active {
+  background: #0a4f4d;
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.cad-seg-btn.active.pile-mode {
+  background: #0d6efd;
+  color: #ffffff;
 }
 .cad-lbl {
   display: inline-flex;
@@ -126,7 +152,7 @@ _CAD_CSS = """
 }
 .cad-canvas-wrap {
   width: 100%;
-  height: 440px;
+  height: 455px;
   background: #fbfcfd;
   position: relative;
 }
@@ -160,6 +186,8 @@ export default function(component) {
   const { data, setTriggerValue, parentElement } = component;
   const cv = parentElement.querySelector("#cad_cv");
   const wrap = parentElement.querySelector(".cad-canvas-wrap");
+  const btnModePoly = parentElement.querySelector("#cad_mode_poly");
+  const btnModePile = parentElement.querySelector("#cad_mode_pile");
   const selSnap = parentElement.querySelector("#cad_snap");
   const btnOrtho = parentElement.querySelector("#cad_ortho");
   const btnUndo = parentElement.querySelector("#cad_undo");
@@ -176,12 +204,16 @@ export default function(component) {
 
   if (!parentElement._cadState) {
     parentElement._cadState = {
+      mode: "poly",
       pts: [],
+      piles: [],
       closed: false,
       ortho: true,
       snap: 0.1,
       hover: null,
+      dragType: null,
       dragIdx: -1,
+      didDrag: false,
       initSig: "",
     };
   }
@@ -193,17 +225,33 @@ export default function(component) {
     const rawPts = Array.isArray(cfg.initPoly) ? cfg.initPoly : [];
     st.pts = rawPts.map(p => [Number(p[0]) || 0, Number(p[1]) || 0]);
     st.closed = st.pts.length >= 3;
+    const rawPiles = Array.isArray(cfg.piles) ? cfg.piles : [];
+    st.piles = rawPiles.map(pl => ({
+      x: Number(pl.x) || 0,
+      y: Number(pl.y) || 0,
+      isCenter: Boolean(pl.isCenter),
+    }));
+    st.dragType = null;
     st.dragIdx = -1;
   }
 
-  selSnap.value = String(st.snap);
-  btnOrtho.classList.toggle("active", st.ortho);
-  btnOrtho.textContent = st.ortho ? "직교 ON" : "직교 OFF";
+  function syncToolbarUI() {
+    selSnap.value = String(st.snap);
+    btnOrtho.classList.toggle("active", st.ortho);
+    btnOrtho.textContent = st.ortho ? "직교 ON" : "직교 OFF";
+    btnOrtho.style.display = st.mode === "poly" ? "inline-block" : "none";
+    btnModePoly.classList.toggle("active", st.mode === "poly");
+    btnModePile.classList.toggle("active", st.mode === "pile");
+    btnModePile.classList.toggle("pile-mode", st.mode === "pile");
+    btnClear.textContent = st.mode === "poly" ? "✏️ 기초판 새로 그리기" : "🗑️ 말뚝 초기화";
+  }
+  syncToolbarUI();
 
   function computeWorldHalfExtent() {
     let maxCoord = Math.max((st.cfg.bx || 7.5) * 0.5, (st.cfg.by || 7.5) * 0.5, 4.5);
-    (st.cfg.piles || []).forEach(pl => {
-      maxCoord = Math.max(maxCoord, Math.abs(pl.x) + (pl.edgeR || 0.8), Math.abs(pl.y) + (pl.edgeR || 0.8));
+    const edgeR = Number(st.cfg.edgeR || 0.625);
+    st.piles.forEach(pl => {
+      maxCoord = Math.max(maxCoord, Math.abs(pl.x) + edgeR, Math.abs(pl.y) + edgeR);
     });
     st.pts.forEach(pt => {
       maxCoord = Math.max(maxCoord, Math.abs(pt[0]), Math.abs(pt[1]));
@@ -261,23 +309,76 @@ export default function(component) {
     return { area, cx: cx6 / (3 * s2), cy: cy6 / (3 * s2) };
   }
 
-  function emitPolygon(msg) {
+  function distToPolyEdges(px, py, pts) {
+    const n = pts.length;
+    if (n < 2) return Infinity;
+    let minD = Infinity;
+    for (let i = 0; i < n; i++) {
+      const [x0, y0] = pts[i];
+      const [x1, y1] = pts[(i + 1) % n];
+      const dx = x1 - x0, dy = y1 - y0;
+      const len2 = dx * dx + dy * dy;
+      let d;
+      if (len2 <= 1e-12) d = Math.hypot(px - x0, py - y0);
+      else {
+        const t = Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / len2));
+        d = Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
+      }
+      if (d < minD) minD = d;
+    }
+    return minD;
+  }
+
+  function pointInPoly(px, py, pts) {
+    const n = pts.length;
+    if (n < 3) return true;
+    if (distToPolyEdges(px, py, pts) <= 1e-5) return true;
+    let inside = false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function minPileDist(px, py, skipIdx) {
+    let minD = Infinity;
+    for (let i = 0; i < st.piles.length; i++) {
+      if (i === skipIdx) continue;
+      const d = Math.hypot(px - st.piles[i].x, py - st.piles[i].y);
+      if (d < minD) minD = d;
+    }
+    return minD;
+  }
+
+  function emitAll(msg) {
     if (st.pts.length < 3) {
-      elStatus.textContent = "⚠️ 최소 3개 이상의 꼭짓점을 찍어야 다각형이 완성됩니다.";
+      elStatus.textContent = "⚠️ 기초판 꼭짓점은 최소 3개 이상 필요합니다.";
       return;
     }
     const { area } = polyAreaAndCentroid(st.pts);
     if (area <= 0.5) {
-      elStatus.textContent = "⚠️ 다각형 면적이 너무 작거나 선분이 교차했습니다. 꼭짓점을 다시 확인하세요.";
+      elStatus.textContent = "⚠️ 다각형 면적이 너무 작거나 선분이 교차했습니다.";
+      return;
+    }
+    if (st.piles.length < 3) {
+      elStatus.textContent = "⚠️ 말뚝은 최소 3본 이상 배치해야 합니다.";
       return;
     }
     st.closed = true;
     const payload = JSON.stringify({
       pts: st.pts.map(p => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]),
+      piles: st.piles.map(pl => ({
+        x: Math.round(pl.x * 1000) / 1000,
+        y: Math.round(pl.y * 1000) / 1000,
+        isCenter: Boolean(pl.isCenter),
+      })),
       nonce: Date.now(),
     });
-    setTriggerValue("applied_poly", payload);
-    elStatus.textContent = msg || "✅ 다각형 꼭짓점이 아래 좌표표에 반영되었습니다.";
+    setTriggerValue("applied_cad", payload);
+    elStatus.textContent = msg || "✅ 기초판 꼭짓점과 말뚝 좌표가 아래 표에 동시 반영되었습니다.";
     draw();
   }
 
@@ -337,36 +438,7 @@ export default function(component) {
     ctx.fillText(`MAST ${wmx.toFixed(1)}×${wmy.toFixed(1)}m`, cx, my0 + 12);
     ctx.restore();
 
-    // 3. Background piles + 1.25D minimum edge clearance guide rings
-    (st.cfg.piles || []).forEach(pl => {
-      const [px, py] = toScr(pl.x, pl.y);
-      const rPile = Math.max((pl.d || 0.5) * 0.5 * scale, 5.5);
-      const rEdge = Math.max((pl.edgeR || 0.625) * scale, rPile + 3);
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(px, py, rEdge, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(13, 110, 253, 0.28)";
-      ctx.lineWidth = 1.0;
-      ctx.setLineDash([3, 3]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.beginPath();
-      ctx.arc(px, py, rPile, 0, Math.PI * 2);
-      ctx.fillStyle = pl.isCenter ? "rgba(15, 118, 110, 0.22)" : "rgba(37, 99, 235, 0.18)";
-      ctx.strokeStyle = pl.isCenter ? "#0f766e" : "#1d4ed8";
-      ctx.lineWidth = 1.6;
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = pl.isCenter ? "#0f766e" : "#1e3a8a";
-      ctx.font = "800 9px Pretendard, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(`P${pl.id}`, px, py + rPile + 11);
-      ctx.restore();
-    });
-
-    // 4. Drawn polygon / polyline
+    // 3. Drawn polygon / polyline
     const n = st.pts.length;
     if (n > 0) {
       const scrPts = st.pts.map(p => toScr(p[0], p[1]));
@@ -376,11 +448,11 @@ export default function(component) {
       for (let i = 1; i < n; i++) ctx.lineTo(scrPts[i][0], scrPts[i][1]);
       if (st.closed && n >= 3) {
         ctx.closePath();
-        ctx.fillStyle = "rgba(10, 79, 77, 0.12)";
+        ctx.fillStyle = "rgba(10, 79, 77, 0.10)";
         ctx.fill();
       }
       ctx.strokeStyle = "#0a4f4d";
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = st.mode === "poly" ? 2.4 : 1.9;
       ctx.lineJoin = "round";
       ctx.stroke();
       ctx.restore();
@@ -395,9 +467,9 @@ export default function(component) {
         const mx = 0.5 * (ax + bx), my = 0.5 * (ay + by);
         const lbl = `${segLen.toFixed(2)}m`;
         ctx.save();
-        ctx.font = "800 9.8px Pretendard, sans-serif";
+        ctx.font = "800 9.5px Pretendard, sans-serif";
         const tw = ctx.measureText(lbl).width + 8;
-        ctx.fillStyle = "rgba(255, 255, 255, 0.90)";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
         ctx.strokeStyle = "#cbd5e1";
         ctx.lineWidth = 0.8;
         ctx.fillRect(mx - tw * 0.5, my - 8, tw, 15);
@@ -408,8 +480,8 @@ export default function(component) {
         ctx.restore();
       }
 
-      // Preview rubberband segment while drawing
-      if (!st.closed && st.hover) {
+      // Preview rubberband segment while drawing polygon
+      if (st.mode === "poly" && !st.closed && st.hover) {
         const last = st.pts[n - 1];
         const [lx, ly] = scrPts[n - 1];
         const [hx, hy] = toScr(st.hover[0], st.hover[1]);
@@ -436,39 +508,126 @@ export default function(component) {
 
       // Vertex handles
       scrPts.forEach((sp, idx) => {
-        const isStartSnap = !st.closed && idx === 0 && n >= 3 && st.hover &&
+        const isStartSnap = st.mode === "poly" && !st.closed && idx === 0 && n >= 3 && st.hover &&
           Math.hypot(st.hover[0] - st.pts[0][0], st.hover[1] - st.pts[0][1]) < Math.max(st.snap * 1.1, 0.25);
+        const isDrag = st.dragType === "poly" && idx === st.dragIdx;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(sp[0], sp[1], isStartSnap ? 7.5 : (idx === st.dragIdx ? 6.5 : 5.0), 0, Math.PI * 2);
+        ctx.arc(sp[0], sp[1], isStartSnap ? 7.5 : (isDrag ? 6.5 : (st.mode === "poly" ? 5.0 : 3.5)), 0, Math.PI * 2);
         ctx.fillStyle = isStartSnap ? "#16a34a" : (idx === 0 && !st.closed ? "#10b981" : "#ffffff");
         ctx.strokeStyle = isStartSnap ? "#14532d" : "#0a4f4d";
-        ctx.lineWidth = 2.0;
+        ctx.lineWidth = st.mode === "poly" ? 2.0 : 1.3;
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = "#334155";
-        ctx.font = "700 9px Pretendard, sans-serif";
-        ctx.textAlign = "left";
-        ctx.fillText(`V${idx + 1}(${st.pts[idx][0].toFixed(2)},${st.pts[idx][1].toFixed(2)})`, sp[0] + 7, sp[1] - 6);
+        if (st.mode === "poly") {
+          ctx.fillStyle = "#334155";
+          ctx.font = "700 8.8px Pretendard, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(`V${idx + 1}(${st.pts[idx][0].toFixed(2)},${st.pts[idx][1].toFixed(2)})`, sp[0] + 7, sp[1] - 6);
+        }
         ctx.restore();
       });
     }
 
-    // 5. Cursor crosshair & live coordinate badge
+    // 4. Interactive piles (always visible; editable in pile mode!)
+    const pileD = Number(st.cfg.pileD || 0.5);
+    const edgeR = Number(st.cfg.edgeR || 0.625);
+    const minSpReq = Number(st.cfg.minSpReq || 1.25);
+    let warnCount = 0;
+
+    st.piles.forEach((pl, idx) => {
+      const [px, py] = toScr(pl.x, pl.y);
+      const rPile = Math.max(pileD * 0.5 * scale, 6.0);
+      const rEdge = Math.max(edgeR * scale, rPile + 3);
+      const isOut = st.closed && st.pts.length >= 3 && (!pointInPoly(pl.x, pl.y, st.pts) || distToPolyEdges(pl.x, pl.y, st.pts) < 0.5 * pileD - 1e-4);
+      const isTooClose = minPileDist(pl.x, pl.y, idx) < minSpReq - 1e-4;
+      const isWarn = isOut || isTooClose;
+      if (isWarn) warnCount++;
+      const isDrag = st.dragType === "pile" && st.dragIdx === idx;
+
+      ctx.save();
+      // 1.25D edge guide ring
+      ctx.beginPath();
+      ctx.arc(px, py, rEdge, 0, Math.PI * 2);
+      ctx.strokeStyle = isWarn ? "rgba(220, 38, 38, 0.45)" : "rgba(13, 110, 253, 0.28)";
+      ctx.lineWidth = isDrag ? 1.5 : 1.0;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Pile circle
+      ctx.beginPath();
+      ctx.arc(px, py, isDrag ? rPile + 1.5 : rPile, 0, Math.PI * 2);
+      if (isWarn) {
+        ctx.fillStyle = "rgba(239, 68, 68, 0.25)";
+        ctx.strokeStyle = "#dc2626";
+      } else if (pl.isCenter) {
+        ctx.fillStyle = "rgba(15, 118, 110, 0.25)";
+        ctx.strokeStyle = "#0f766e";
+      } else {
+        ctx.fillStyle = "rgba(13, 110, 253, 0.22)";
+        ctx.strokeStyle = "#0d6efd";
+      }
+      ctx.lineWidth = st.mode === "pile" ? 2.1 : 1.5;
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner hollow core dot
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(rPile * 0.42, 2.2), 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+
+      // Label
+      const tag = isWarn ? `P${idx + 1}!` : `P${idx + 1}`;
+      ctx.fillStyle = isWarn ? "#b91c1c" : (pl.isCenter ? "#0f766e" : "#1e3a8a");
+      ctx.font = "800 9.2px Pretendard, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(tag, px, py + rPile + 11);
+      if (st.mode === "pile") {
+        ctx.fillStyle = "#64748b";
+        ctx.font = "600 8.2px Pretendard, sans-serif";
+        ctx.fillText(`(${pl.x.toFixed(2)},${pl.y.toFixed(2)})`, px, py + rPile + 20);
+      }
+      ctx.restore();
+    });
+
+    // 5. Cursor preview & live readout
     if (st.hover) {
       const [hx, hy] = toScr(st.hover[0], st.hover[1]);
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(hx, hy, 4.0, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(13, 110, 253, 0.35)";
-      ctx.strokeStyle = "#0d6efd";
-      ctx.lineWidth = 1.4;
-      ctx.fill();
-      ctx.stroke();
-      const cTxt = `(${st.hover[0].toFixed(2)}, ${st.hover[1].toFixed(2)}) m`;
+      if (st.mode === "pile" && st.dragType !== "pile") {
+        const rGhost = Math.max(pileD * 0.5 * scale, 6.0);
+        ctx.beginPath();
+        ctx.arc(hx, hy, rGhost, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(13, 110, 253, 0.20)";
+        ctx.strokeStyle = "#0d6efd";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 2]);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.beginPath();
+        ctx.arc(hx, hy, 4.0, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(13, 110, 253, 0.35)";
+        ctx.strokeStyle = "#0d6efd";
+        ctx.lineWidth = 1.4;
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      let cTxt = `(${st.hover[0].toFixed(2)}, ${st.hover[1].toFixed(2)}) m`;
+      if (st.mode === "pile") {
+        const sNear = minPileDist(st.hover[0], st.hover[1], st.dragType === "pile" ? st.dragIdx : -1);
+        const eNear = st.pts.length >= 3 ? distToPolyEdges(st.hover[0], st.hover[1], st.pts) : Infinity;
+        const sPart = isFinite(sNear) ? ` · S=${sNear.toFixed(2)}m` : "";
+        const ePart = isFinite(eNear) ? ` · 연단=${eNear.toFixed(2)}m` : "";
+        cTxt += sPart + ePart;
+      }
       ctx.font = "700 10px Pretendard, sans-serif";
       const tw = ctx.measureText(cTxt).width + 10;
-      const bx = Math.min(W - tw - 6, hx + 10);
+      const bx = Math.min(W - tw - 6, Math.max(6, hx + 10));
       const by = Math.max(20, hy - 14);
       ctx.fillStyle = "#0f172a";
       ctx.fillRect(bx, by - 12, tw, 17);
@@ -478,14 +637,16 @@ export default function(component) {
       ctx.restore();
     }
 
-    // Footer live metrics
-    if (st.pts.length >= 3) {
-      const { area, cx: pcx, cy: pcy } = polyAreaAndCentroid(st.pts);
-      const hc = Number(st.cfg.hcap || 1.5);
-      elMetrics.textContent = `꼭짓점 ${st.pts.length}개 · 면적 ${area.toFixed(2)} m² · 체적 ${(area * hc).toFixed(1)} m³ · 도심 (${pcx >= 0 ? "+" : ""}${pcx.toFixed(2)}, ${pcy >= 0 ? "+" : ""}${pcy.toFixed(2)})`;
-    } else {
-      elMetrics.textContent = `꼭짓점 ${st.pts.length}개 (3개 이상 필요)`;
-    }
+    // 6. Footer live metrics
+    const hc = Number(st.cfg.hcap || 1.5);
+    const polyTxt = st.pts.length >= 3
+      ? (() => {
+          const { area } = polyAreaAndCentroid(st.pts);
+          return `기초판 ${st.pts.length}각 · ${area.toFixed(1)} m² (${(area * hc).toFixed(1)} m³)`;
+        })()
+      : `기초판 ${st.pts.length}점`;
+    const warnTxt = warnCount > 0 ? ` · ⚠️ 이탈/간격경고 ${warnCount}본` : "";
+    elMetrics.textContent = `${polyTxt}  |  말뚝 ${st.piles.length}본${warnTxt}`;
   }
 
   function getMouseCanvasPos(ev) {
@@ -502,11 +663,50 @@ export default function(component) {
     return -1;
   }
 
-  cv.onmousedown = (ev) => {
+  function findNearPile(sx, sy, tolPx) {
+    const { toScr } = getTransform();
+    for (let i = 0; i < st.piles.length; i++) {
+      const [vx, vy] = toScr(st.piles[i].x, st.piles[i].y);
+      if (Math.hypot(sx - vx, sy - vy) <= tolPx) return i;
+    }
+    return -1;
+  }
+
+  cv.oncontextmenu = (ev) => {
+    ev.preventDefault();
+    if (st.mode !== "pile") return;
     const [sx, sy] = getMouseCanvasPos(ev);
-    if (st.closed) {
+    const idx = findNearPile(sx, sy, 14);
+    if (idx >= 0) {
+      st.piles.splice(idx, 1);
+      elStatus.textContent = `P${idx + 1} 말뚝을 삭제했습니다 (현재 ${st.piles.length}본). [✅ 기초판·말뚝 반영]을 누르면 표에 반영됩니다.`;
+      draw();
+    }
+  };
+
+  cv.onmousedown = (ev) => {
+    if (ev.button !== 0) return;
+    st.didDrag = false;
+    const [sx, sy] = getMouseCanvasPos(ev);
+    if (st.mode === "poly" && st.closed) {
       const idx = findNearVertex(sx, sy, 12);
       if (idx >= 0) {
+        st.dragType = "poly";
+        st.dragIdx = idx;
+        cv.style.cursor = "grabbing";
+        draw();
+      }
+    } else if (st.mode === "pile") {
+      const idx = findNearPile(sx, sy, 14);
+      if (idx >= 0) {
+        if (ev.shiftKey) {
+          st.piles.splice(idx, 1);
+          st.didDrag = true;
+          elStatus.textContent = `P${idx + 1} 말뚝을 삭제했습니다 (현재 ${st.piles.length}본).`;
+          draw();
+          return;
+        }
+        st.dragType = "pile";
         st.dragIdx = idx;
         cv.style.cursor = "grabbing";
         draw();
@@ -516,60 +716,98 @@ export default function(component) {
 
   cv.onmousemove = (ev) => {
     const [sx, sy] = getMouseCanvasPos(ev);
-    const { toWld } = getTransform();
+    const { toWld, toScr } = getTransform();
     const [rwx, rwy] = toWld(sx, sy);
 
-    if (st.dragIdx >= 0) {
+    if (st.dragType === "poly" && st.dragIdx >= 0) {
       const [nx, ny] = resolvePoint(rwx, rwy, null);
+      if (nx !== st.pts[st.dragIdx][0] || ny !== st.pts[st.dragIdx][1]) st.didDrag = true;
       st.pts[st.dragIdx] = [nx, ny];
       st.hover = [nx, ny];
       draw();
       return;
     }
 
-    if (st.closed) {
-      const near = findNearVertex(sx, sy, 12);
-      cv.style.cursor = near >= 0 ? "grab" : "default";
-      st.hover = resolvePoint(rwx, rwy, null);
-    } else {
-      cv.style.cursor = "crosshair";
-      const refPt = st.pts.length > 0 ? st.pts[st.pts.length - 1] : null;
-      let pt = resolvePoint(rwx, rwy, refPt);
-      if (st.pts.length >= 3) {
-        const [s0x, s0y] = getTransform().toScr(st.pts[0][0], st.pts[0][1]);
-        if (Math.hypot(sx - s0x, sy - s0y) <= 14) {
-          pt = [st.pts[0][0], st.pts[0][1]];
+    if (st.dragType === "pile" && st.dragIdx >= 0) {
+      const [nx, ny] = resolvePoint(rwx, rwy, null);
+      if (nx !== st.piles[st.dragIdx].x || ny !== st.piles[st.dragIdx].y) st.didDrag = true;
+      st.piles[st.dragIdx].x = nx;
+      st.piles[st.dragIdx].y = ny;
+      st.piles[st.dragIdx].isCenter = Math.hypot(nx, ny) < 0.05;
+      st.hover = [nx, ny];
+      draw();
+      return;
+    }
+
+    if (st.mode === "poly") {
+      if (st.closed) {
+        const near = findNearVertex(sx, sy, 12);
+        cv.style.cursor = near >= 0 ? "grab" : "default";
+        st.hover = resolvePoint(rwx, rwy, null);
+      } else {
+        cv.style.cursor = "crosshair";
+        const refPt = st.pts.length > 0 ? st.pts[st.pts.length - 1] : null;
+        let pt = resolvePoint(rwx, rwy, refPt);
+        if (st.pts.length >= 3) {
+          const [s0x, s0y] = toScr(st.pts[0][0], st.pts[0][1]);
+          if (Math.hypot(sx - s0x, sy - s0y) <= 14) pt = [st.pts[0][0], st.pts[0][1]];
         }
+        st.hover = pt;
       }
-      st.hover = pt;
+    } else {
+      const nearP = findNearPile(sx, sy, 14);
+      cv.style.cursor = nearP >= 0 ? "grab" : "crosshair";
+      st.hover = resolvePoint(rwx, rwy, null);
     }
     draw();
   };
 
   cv.onmouseup = () => {
-    if (st.dragIdx >= 0) {
+    if (st.dragType) {
+      const kind = st.dragType;
+      st.dragType = null;
       st.dragIdx = -1;
       cv.style.cursor = "grab";
-      elStatus.textContent = "꼭짓점을 이동했습니다. [✅ 좌표표에 반영]을 누르면 아래 표에 반영됩니다.";
+      if (st.didDrag) {
+        elStatus.textContent = kind === "pile"
+          ? "말뚝 위치를 이동했습니다. [✅ 기초판·말뚝 반영]을 누르면 아래 표에 반영됩니다."
+          : "꼭짓점을 이동했습니다. [✅ 기초판·말뚝 반영]을 누르면 아래 표에 반영됩니다.";
+      }
       draw();
     }
   };
 
   cv.onmouseleave = () => {
     st.hover = null;
-    if (st.dragIdx >= 0) st.dragIdx = -1;
+    st.dragType = null;
+    st.dragIdx = -1;
     draw();
   };
 
   cv.onclick = (ev) => {
-    if (st.closed) return;
+    if (st.didDrag) {
+      st.didDrag = false;
+      return;
+    }
     const [sx, sy] = getMouseCanvasPos(ev);
     const { toWld, toScr } = getTransform();
-    // Close polygon if clicking near V1 when >= 3 vertices
+
+    if (st.mode === "pile") {
+      if (findNearPile(sx, sy, 14) >= 0) return;
+      const [rwx, rwy] = toWld(sx, sy);
+      const [nx, ny] = resolvePoint(rwx, rwy, null);
+      if (minPileDist(nx, ny, -1) < 0.05) return;
+      st.piles.push({ x: nx, y: ny, isCenter: Math.hypot(nx, ny) < 0.05 });
+      elStatus.textContent = `P${st.piles.length} (${nx.toFixed(2)}, ${ny.toFixed(2)}) 추가됨 — 드래그 이동 · 우클릭 삭제 · [✅ 기초판·말뚝 반영]으로 표에 이관`;
+      draw();
+      return;
+    }
+
+    if (st.closed) return;
     if (st.pts.length >= 3) {
       const [s0x, s0y] = toScr(st.pts[0][0], st.pts[0][1]);
       if (Math.hypot(sx - s0x, sy - s0y) <= 14) {
-        emitPolygon("✅ 다각형이 닫혀 아래 좌표표에 자동 반영되었습니다.");
+        emitAll("✅ 기초판이 닫혀 기초판·말뚝 좌표표에 자동 반영되었습니다.");
         return;
       }
     }
@@ -579,8 +817,22 @@ export default function(component) {
     if (refPt && Math.hypot(pt[0] - refPt[0], pt[1] - refPt[1]) < 1e-4) return;
     st.pts.push(pt);
     elStatus.textContent = st.pts.length >= 3
-      ? `꼭짓점 ${st.pts.length}개 입력됨 — 시작점 V1(초록 원)을 클릭하거나 [✅ 좌표표에 반영]을 누르세요.`
+      ? `꼭짓점 ${st.pts.length}개 입력됨 — 시작점 V1(초록 원) 클릭으로 닫거나 [✅ 기초판·말뚝 반영]을 누르세요.`
       : `꼭짓점 ${st.pts.length}개 입력됨 — 다음 꼭짓점을 클릭하세요.`;
+    draw();
+  };
+
+  btnModePoly.onclick = () => {
+    st.mode = "poly";
+    syncToolbarUI();
+    elStatus.textContent = "📐 기초판 그리기 모드 — 꼭짓점 드래그 이동 또는 [✏️ 기초판 새로 그리기] 후 클릭";
+    draw();
+  };
+
+  btnModePile.onclick = () => {
+    st.mode = "pile";
+    syncToolbarUI();
+    elStatus.textContent = "🔩 말뚝 배치 모드 — 빈 곳 클릭: 말뚝 추가 · 드래그: 이동 · 우클릭(또는 Shift+클릭): 삭제";
     draw();
   };
 
@@ -591,27 +843,39 @@ export default function(component) {
 
   btnOrtho.onclick = () => {
     st.ortho = !st.ortho;
-    btnOrtho.classList.toggle("active", st.ortho);
-    btnOrtho.textContent = st.ortho ? "직교 ON" : "직교 OFF";
+    syncToolbarUI();
     draw();
   };
 
   btnUndo.onclick = () => {
-    if (st.closed) {
-      st.closed = false;
-      elStatus.textContent = "닫힘 해제 — 이어서 꼭짓점을 찍거나 되돌리기를 누르세요.";
-    } else if (st.pts.length > 0) {
-      st.pts.pop();
-      elStatus.textContent = `마지막 꼭짓점을 취소했습니다 (현재 ${st.pts.length}개).`;
+    if (st.mode === "pile") {
+      if (st.piles.length > 0) {
+        st.piles.pop();
+        elStatus.textContent = `마지막 말뚝을 취소했습니다 (현재 ${st.piles.length}본).`;
+      }
+    } else {
+      if (st.closed) {
+        st.closed = false;
+        elStatus.textContent = "닫힘 해제 — 이어서 꼭짓점을 찍거나 되돌리기를 누르세요.";
+      } else if (st.pts.length > 0) {
+        st.pts.pop();
+        elStatus.textContent = `마지막 꼭짓점을 취소했습니다 (현재 ${st.pts.length}개).`;
+      }
     }
     draw();
   };
 
   btnClear.onclick = () => {
-    st.pts = [];
-    st.closed = false;
-    st.dragIdx = -1;
-    elStatus.textContent = "새로 그리기 모드 — 첫 번째 꼭짓점을 클릭하세요.";
+    if (st.mode === "pile") {
+      st.piles = [{ x: 0, y: 0, isCenter: true }];
+      elStatus.textContent = "말뚝 초기화 완료 (중심 P1 유지) — 원하는 위치에 클릭하여 말뚝을 배치하세요.";
+    } else {
+      st.pts = [];
+      st.closed = false;
+      st.dragType = null;
+      st.dragIdx = -1;
+      elStatus.textContent = "새로 그리기 모드 — 첫 번째 기초판 꼭짓점을 클릭하세요.";
+    }
     draw();
   };
 
@@ -620,11 +884,12 @@ export default function(component) {
     const hy = Math.round(((st.cfg.by || 7.5) * 0.5) * 100) / 100;
     st.pts = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
     st.closed = true;
-    emitPolygon("✅ 기본 직사각형 4점으로 초기화해 반영했습니다.");
+    elStatus.textContent = "기초판을 기본 직사각형 4점으로 초기화했습니다. [✅ 기초판·말뚝 반영]으로 저장하세요.";
+    draw();
   };
 
   btnApply.onclick = () => {
-    emitPolygon("✅ 스케치한 다각형 좌표를 아래 표에 반영했습니다.");
+    emitAll("✅ CAD 스케치의 기초판 꼭짓점과 말뚝 좌표를 아래 표에 동시 반영했습니다.");
   };
 
   draw();
@@ -638,7 +903,7 @@ def _get_sketchpad_component() -> Any:
     global _SKETCHPAD_COMPONENT
     if _SKETCHPAD_COMPONENT is None and hasattr(st, "components") and hasattr(st.components, "v2"):
         _SKETCHPAD_COMPONENT = st.components.v2.component(
-            "tc_cad_polygon_sketchpad_v1",
+            "tc_cad_polygon_sketchpad_v2",
             html=_CAD_HTML,
             css=_CAD_CSS,
             js=_CAD_JS,
@@ -655,36 +920,45 @@ def render_cad_polygon_sketchpad(
     bx_ref_m: float,
     by_ref_m: float,
     h_cap_m: float,
+    pile_diameter_m: float = 0.5,
+    edge_offset_m: float = 0.625,
+    min_spacing_m: float = 1.25,
     key: str = "tc_cad_poly_sketch",
-) -> list[tuple[float, float]] | None:
-    """비정형 기초판 미니 CAD 스케치패드를 렌더링하고, 확정 반영된 꼭짓점 좌표를 반환.
-
-    Streamlit v2 컴포넌트 미지원 구버전 환경에서는 None을 반환(호출부에서 좌표표 단독 모드로 우아하게 폴백).
-    """
+) -> tuple[list[tuple[float, float]], list[dict[str, Any]]] | None:
+    """비정형 기초판 + 말뚝 배치 통합 미니 CAD 스케치패드를 렌더링하고 (꼭짓점, 말뚝) 튜플 반환."""
     comp = _get_sketchpad_component()
     if comp is None:
         return None
 
-    sig_src = json.dumps([[round(x, 3), round(y, 3)] for x, y in init_polygon])
-    init_sig = hashlib.md5(sig_src.encode("utf-8")).hexdigest()[:12]
+    sig_obj = {
+        "poly": [[round(x, 3), round(y, 3)] for x, y in init_polygon],
+        "piles": [[round(float(p["x"]), 3), round(float(p["y"]), 3), bool(p.get("isCenter", False))] for p in piles_payload],
+    }
+    init_sig = hashlib.md5(json.dumps(sig_obj).encode("utf-8")).hexdigest()[:12]
 
     payload = {
         "initSig": init_sig,
-        "initPoly": [[round(float(x), 3), round(float(y), 3)] for x, y in init_polygon],
-        "piles": piles_payload,
+        "initPoly": sig_obj["poly"],
+        "piles": [
+            {"x": round(float(p["x"]), 3), "y": round(float(p["y"]), 3), "isCenter": bool(p.get("isCenter", False))}
+            for p in piles_payload
+        ],
         "wmx": float(mast_wx_m),
         "wmy": float(mast_wy_m),
         "bx": float(bx_ref_m),
         "by": float(by_ref_m),
         "hcap": float(h_cap_m),
+        "pileD": float(pile_diameter_m),
+        "edgeR": float(edge_offset_m),
+        "minSpReq": float(min_spacing_m),
     }
 
     res = comp(
         data=payload,
         key=key,
-        on_applied_poly_change=lambda: None,
+        on_applied_cad_change=lambda: None,
     )
-    raw_val = getattr(res, "applied_poly", None)
+    raw_val = getattr(res, "applied_cad", None)
     if not raw_val:
         return None
     try:
@@ -694,9 +968,19 @@ def render_cad_polygon_sketchpad(
         if nonce is not None and st.session_state.get(nonce_key) == nonce:
             return None
         pts = parsed.get("pts", [])
-        if len(pts) >= 3:
+        piles_out = parsed.get("piles", [])
+        if len(pts) >= 3 and len(piles_out) >= 3:
             st.session_state[nonce_key] = nonce
-            return [(round(float(p[0]), 3), round(float(p[1]), 3)) for p in pts]
+            poly_res = [(round(float(p[0]), 3), round(float(p[1]), 3)) for p in pts]
+            piles_res = [
+                {
+                    "x": round(float(pl["x"]), 3),
+                    "y": round(float(pl["y"]), 3),
+                    "isCenter": bool(pl.get("isCenter", False)),
+                }
+                for pl in piles_out
+            ]
+            return poly_res, piles_res
     except Exception:
         return None
     return None
