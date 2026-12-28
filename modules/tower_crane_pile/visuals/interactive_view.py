@@ -294,6 +294,116 @@ def build_cad_plan_svg(
     return "\n".join(parts)
 
 
+def build_polar_reactions_svg(
+    evaluation: SingleDesignEvaluation,
+    unit_sys: Optional[UnitSystem] = None,
+    size: int = 440,
+) -> str:
+    """360° 선회 각도별 최대 압축·인발력 포락도 순수 벡터 SVG (폐쇄망·Linux 서버 한글 깨짐 원천 차단)."""
+    us = unit_sys or UnitSystem(force="KN", dist="M")
+    f_unit = us.force_label
+    angles_deg = list(evaluation.polar_angles_deg)
+    if not angles_deg:
+        return ""
+    comp = [us.kN_to_force(v) for v in evaluation.polar_max_comp_kN]
+    uplift = [us.kN_to_force(v) for v in evaluation.polar_max_uplift_kN]
+    allow_c = us.kN_to_force(evaluation.pile.allowable_compression_kN)
+    allow_u = us.kN_to_force(evaluation.pile.resolved_uplift_kN)
+
+    r_max_val = max(max(comp), allow_c, max(uplift), allow_u, 1.0) * 1.12
+    w = float(size)
+    h = float(size + 52)
+    cx = w * 0.5
+    cy = size * 0.49
+    R = size * 0.36
+
+    def to_xy(ang_deg: float, val: float) -> tuple[float, float]:
+        rad = math.radians(ang_deg)
+        rr = max(0.0, min(val / r_max_val, 1.05)) * R
+        return cx + rr * math.cos(rad), cy - rr * math.sin(rad)
+
+    parts: List[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(w)} {int(h)}" '
+        f'preserveAspectRatio="xMidYMid meet" '
+        f'style="width:100%; height:auto; display:block; background:#ffffff; '
+        f"font-family:Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;\">",
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{R:.1f}" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>',
+    ]
+
+    # Concentric grid circles & radial spokes
+    for frac in (0.25, 0.50, 0.75):
+        rr = R * frac
+        parts.append(
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rr:.1f}" fill="none" stroke="#cbd5e1" stroke-width="0.8" stroke-dasharray="3,3"/>'
+        )
+        tick_val = r_max_val * frac
+        tx, ty = cx + rr * math.cos(math.radians(22.5)), cy - rr * math.sin(math.radians(22.5))
+        parts.append(
+            f'<text x="{tx:.1f}" y="{ty:.1f}" font-size="8.5" fill="#64748b" font-weight="600">{tick_val:,.0f}</text>'
+        )
+
+    for deg in (0, 45, 90, 135, 180, 225, 270, 315):
+        x2, y2 = to_xy(deg, r_max_val)
+        parts.append(
+            f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#cbd5e1" stroke-width="0.8" stroke-dasharray="2,3"/>'
+        )
+        rad = math.radians(deg)
+        lx = cx + (R + 17.0) * math.cos(rad)
+        ly = cy - (R + 17.0) * math.sin(rad) + 3.5
+        parts.append(
+            f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="middle" font-size="10.2" font-weight="700" fill="#334155">{deg}°</text>'
+        )
+
+    # Allowable limit circles
+    r_allow_c = (allow_c / r_max_val) * R
+    r_allow_u = (allow_u / r_max_val) * R
+    parts.append(
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r_allow_c:.1f}" fill="none" stroke="#1d4ed8" stroke-width="1.4" stroke-dasharray="5,3"/>'
+    )
+    parts.append(
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r_allow_u:.1f}" fill="none" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4,3"/>'
+    )
+
+    # Compression & uplift envelopes
+    comp_pts = " ".join(f"{to_xy(a, v)[0]:.1f},{to_xy(a, v)[1]:.1f}" for a, v in zip(angles_deg, comp))
+    up_pts = " ".join(f"{to_xy(a, v)[0]:.1f},{to_xy(a, v)[1]:.1f}" for a, v in zip(angles_deg, uplift))
+    parts.append(
+        f'<polygon points="{comp_pts}" fill="#3b82f6" fill-opacity="0.16" stroke="#1d4ed8" stroke-width="2.1"/>'
+    )
+    parts.append(
+        f'<polygon points="{up_pts}" fill="#ef4444" fill-opacity="0.22" stroke="#dc2626" stroke-width="2.0"/>'
+    )
+
+    # Peak dots
+    max_c_idx = max(range(len(comp)), key=lambda i: comp[i])
+    pcx, pcy = to_xy(angles_deg[max_c_idx], comp[max_c_idx])
+    parts.append(f'<circle cx="{pcx:.1f}" cy="{pcy:.1f}" r="4.2" fill="#1d4ed8" stroke="#ffffff" stroke-width="1.4"/>')
+    max_u_idx = max(range(len(uplift)), key=lambda i: uplift[i])
+    if uplift[max_u_idx] > 1e-6:
+        pux, puy = to_xy(angles_deg[max_u_idx], uplift[max_u_idx])
+        parts.append(f'<circle cx="{pux:.1f}" cy="{puy:.1f}" r="4.2" fill="#dc2626" stroke="#ffffff" stroke-width="1.4"/>')
+
+    # Bottom 2x2 legend box (pure crisp Korean vector text)
+    ly0 = size * 0.91
+    parts.append(
+        f'<rect x="18" y="{ly0:.1f}" width="{w - 36:.1f}" height="44" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>'
+    )
+    row1 = ly0 + 16
+    row2 = ly0 + 34
+    parts.append(f'<line x1="32" y1="{row1 - 3:.1f}" x2="54" y2="{row1 - 3:.1f}" stroke="#1d4ed8" stroke-width="2.3"/>')
+    parts.append(f'<text x="60" y="{row1:.1f}" font-size="9.5" font-weight="700" fill="#1e293b">최대 압축력 N_max ({escape(f_unit)})</text>')
+    parts.append(f'<line x1="230" y1="{row1 - 3:.1f}" x2="252" y2="{row1 - 3:.1f}" stroke="#dc2626" stroke-width="2.2"/>')
+    parts.append(f'<text x="258" y="{row1:.1f}" font-size="9.5" font-weight="700" fill="#1e293b">최대 인발력 Uplift ({escape(f_unit)})</text>')
+    parts.append(f'<line x1="32" y1="{row2 - 3:.1f}" x2="54" y2="{row2 - 3:.1f}" stroke="#1d4ed8" stroke-width="1.5" stroke-dasharray="4,2"/>')
+    parts.append(f'<text x="60" y="{row2:.1f}" font-size="9.2" font-weight="600" fill="#475569">허용 압축 ({allow_c:,.0f} {escape(f_unit)})</text>')
+    parts.append(f'<line x1="230" y1="{row2 - 3:.1f}" x2="252" y2="{row2 - 3:.1f}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,2"/>')
+    parts.append(f'<text x="258" y="{row2:.1f}" font-size="9.2" font-weight="600" fill="#475569">허용 인발 10% ({allow_u:,.0f} {escape(f_unit)})</text>')
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+
 def _serialize_combo_angles(
     combo: ComboReactionSummary,
     us: UnitSystem,
@@ -1322,13 +1432,14 @@ def build_lateral_fem_svg(
         },
     ]
 
-    layer_colors = ["#FEF3C7", "#DBEAFE", "#DCFCE7", "#F3E8FF", "#FFE4E6"]
+    layer_colors = ["#F3F4F6", "#E5E7EB", "#EDF0F3", "#E2E8F0", "#F1F5F9"]
     head_kr = "고정 (Fixed)" if fem.head_condition == "fixed" else "힌지 (Pinned)"
 
     parts: List[str] = []
     parts.append(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(W)} {int(H)}" '
-        f'style="width:100%; height:auto; display:block; background:#ffffff; '
+        f'preserveAspectRatio="xMidYMid meet" '
+        f'style="width:100%; height:100%; max-height:{int(H)}px; display:block; background:#ffffff; '
         f'border:1px solid #e2e8f0; border-radius:10px; '
         f"font-family:Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;\">"
     )
@@ -1408,7 +1519,7 @@ def build_lateral_fem_svg(
             col = layer_colors[idx_l % len(layer_colors)]
             parts.append(
                 f'<rect x="{px0:.1f}" y="{yt:.1f}" width="{panel_w:.1f}" height="{yb - yt:.1f}" '
-                f'fill="{col}" fill-opacity="0.42"/>'
+                f'fill="{col}" fill-opacity="0.72"/>'
             )
             if p["show_soil_labels"] and (yb - yt) >= 18.0:
                 ym = 0.5 * (yt + yb)
@@ -1513,5 +1624,115 @@ def build_lateral_fem_svg(
 
     parts.append("</svg>")
     return "\n".join(parts)
+
+
+def build_polar_reactions_svg(
+    evaluation: SingleDesignEvaluation,
+    unit_sys: Optional[UnitSystem] = None,
+    size: int = 440,
+) -> str:
+    """360° 선회 각도별 최대 압축·인발력 포락도 순수 벡터 SVG (폐쇄망·Linux 서버 한글 깨짐 원천 차단)."""
+    us = unit_sys or UnitSystem(force="KN", dist="M")
+    f_unit = us.force_label
+    angles_deg = list(evaluation.polar_angles_deg)
+    if not angles_deg:
+        return ""
+    comp = [us.kN_to_force(v) for v in evaluation.polar_max_comp_kN]
+    uplift = [us.kN_to_force(v) for v in evaluation.polar_max_uplift_kN]
+    allow_c = us.kN_to_force(evaluation.pile.allowable_compression_kN)
+    allow_u = us.kN_to_force(evaluation.pile.resolved_uplift_kN)
+
+    r_max_val = max(max(comp), allow_c, max(uplift), allow_u, 1.0) * 1.12
+    w = float(size)
+    h = float(size + 52)
+    cx = w * 0.5
+    cy = size * 0.49
+    R = size * 0.36
+
+    def to_xy(ang_deg: float, val: float) -> tuple[float, float]:
+        rad = math.radians(ang_deg)
+        rr = max(0.0, min(val / r_max_val, 1.05)) * R
+        return cx + rr * math.cos(rad), cy - rr * math.sin(rad)
+
+    parts: List[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(w)} {int(h)}" '
+        f'preserveAspectRatio="xMidYMid meet" '
+        f'style="width:100%; height:auto; display:block; background:#ffffff; '
+        f"font-family:Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;\">",
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{R:.1f}" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>',
+    ]
+
+    # Concentric grid circles & radial spokes
+    for frac in (0.25, 0.50, 0.75):
+        rr = R * frac
+        parts.append(
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rr:.1f}" fill="none" stroke="#cbd5e1" stroke-width="0.8" stroke-dasharray="3,3"/>'
+        )
+        tick_val = r_max_val * frac
+        tx, ty = cx + rr * math.cos(math.radians(22.5)), cy - rr * math.sin(math.radians(22.5))
+        parts.append(
+            f'<text x="{tx:.1f}" y="{ty:.1f}" font-size="8.5" fill="#64748b" font-weight="600">{tick_val:,.0f}</text>'
+        )
+
+    for deg in (0, 45, 90, 135, 180, 225, 270, 315):
+        x2, y2 = to_xy(deg, r_max_val)
+        parts.append(
+            f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#cbd5e1" stroke-width="0.8" stroke-dasharray="2,3"/>'
+        )
+        rad = math.radians(deg)
+        lx = cx + (R + 17.0) * math.cos(rad)
+        ly = cy - (R + 17.0) * math.sin(rad) + 3.5
+        parts.append(
+            f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="middle" font-size="10.2" font-weight="700" fill="#334155">{deg}°</text>'
+        )
+
+    # Allowable limit circles
+    r_allow_c = (allow_c / r_max_val) * R
+    r_allow_u = (allow_u / r_max_val) * R
+    parts.append(
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r_allow_c:.1f}" fill="none" stroke="#1d4ed8" stroke-width="1.4" stroke-dasharray="5,3"/>'
+    )
+    parts.append(
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r_allow_u:.1f}" fill="none" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4,3"/>'
+    )
+
+    # Compression & uplift envelopes
+    comp_pts = " ".join(f"{to_xy(a, v)[0]:.1f},{to_xy(a, v)[1]:.1f}" for a, v in zip(angles_deg, comp))
+    up_pts = " ".join(f"{to_xy(a, v)[0]:.1f},{to_xy(a, v)[1]:.1f}" for a, v in zip(angles_deg, uplift))
+    parts.append(
+        f'<polygon points="{comp_pts}" fill="#3b82f6" fill-opacity="0.16" stroke="#1d4ed8" stroke-width="2.1"/>'
+    )
+    parts.append(
+        f'<polygon points="{up_pts}" fill="#ef4444" fill-opacity="0.22" stroke="#dc2626" stroke-width="2.0"/>'
+    )
+
+    # Peak dots
+    max_c_idx = max(range(len(comp)), key=lambda i: comp[i])
+    pcx, pcy = to_xy(angles_deg[max_c_idx], comp[max_c_idx])
+    parts.append(f'<circle cx="{pcx:.1f}" cy="{pcy:.1f}" r="4.2" fill="#1d4ed8" stroke="#ffffff" stroke-width="1.4"/>')
+    max_u_idx = max(range(len(uplift)), key=lambda i: uplift[i])
+    if uplift[max_u_idx] > 1e-6:
+        pux, puy = to_xy(angles_deg[max_u_idx], uplift[max_u_idx])
+        parts.append(f'<circle cx="{pux:.1f}" cy="{puy:.1f}" r="4.2" fill="#dc2626" stroke="#ffffff" stroke-width="1.4"/>')
+
+    # Bottom 2x2 legend box (pure crisp Korean vector text)
+    ly0 = size * 0.91
+    parts.append(
+        f'<rect x="18" y="{ly0:.1f}" width="{w - 36:.1f}" height="44" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>'
+    )
+    row1 = ly0 + 16
+    row2 = ly0 + 34
+    parts.append(f'<line x1="32" y1="{row1 - 3:.1f}" x2="54" y2="{row1 - 3:.1f}" stroke="#1d4ed8" stroke-width="2.3"/>')
+    parts.append(f'<text x="60" y="{row1:.1f}" font-size="9.5" font-weight="700" fill="#1e293b">최대 압축력 N_max ({escape(f_unit)})</text>')
+    parts.append(f'<line x1="230" y1="{row1 - 3:.1f}" x2="252" y2="{row1 - 3:.1f}" stroke="#dc2626" stroke-width="2.2"/>')
+    parts.append(f'<text x="258" y="{row1:.1f}" font-size="9.5" font-weight="700" fill="#1e293b">최대 인발력 Uplift ({escape(f_unit)})</text>')
+    parts.append(f'<line x1="32" y1="{row2 - 3:.1f}" x2="54" y2="{row2 - 3:.1f}" stroke="#1d4ed8" stroke-width="1.5" stroke-dasharray="4,2"/>')
+    parts.append(f'<text x="60" y="{row2:.1f}" font-size="9.2" font-weight="600" fill="#475569">허용 압축 ({allow_c:,.0f} {escape(f_unit)})</text>')
+    parts.append(f'<line x1="230" y1="{row2 - 3:.1f}" x2="252" y2="{row2 - 3:.1f}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,2"/>')
+    parts.append(f'<text x="258" y="{row2:.1f}" font-size="9.2" font-weight="600" fill="#475569">허용 인발 10% ({allow_u:,.0f} {escape(f_unit)})</text>')
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
 
 

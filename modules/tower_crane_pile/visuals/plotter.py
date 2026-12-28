@@ -17,9 +17,17 @@ from modules.tower_crane_pile.models.schemas import AutoDesignInput, SingleDesig
 def configure_korean_font() -> None:
     """Configure Matplotlib to render Korean text cleanly on Windows/macOS/Linux."""
     available = {f.name for f in font_manager.fontManager.ttflist}
-    for candidate in ("Malgun Gothic", "NanumGothic", "AppleGothic", "Noto Sans CJK KR"):
+    for candidate in (
+        "Malgun Gothic",
+        "NanumGothic",
+        "NanumBarunGothic",
+        "AppleGothic",
+        "Noto Sans CJK KR",
+        "Noto Sans KR",
+    ):
         if candidate in available:
-            matplotlib.rcParams["font.family"] = candidate
+            matplotlib.rcParams["font.family"] = "sans-serif"
+            matplotlib.rcParams["font.sans-serif"] = [candidate, "DejaVu Sans"]
             break
     matplotlib.rcParams["axes.unicode_minus"] = False
 

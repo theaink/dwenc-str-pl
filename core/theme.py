@@ -1557,10 +1557,10 @@ def render_section_header(title: str, right_badge: str = "", step_label: str = "
     )
 
 
-def render_html_preview(html_doc: str, height: int = 1300) -> None:
-    """A4 HTML 보고서 실시간 미리보기 렌더링 (Streamlit 1.6x st.iframe 우선 사용, 하위 버전 호환)."""
-    if hasattr(st, "iframe"):
-        st.iframe(html_doc, height=height)
-    else:
+def render_html_preview(html_doc: str, height: int = 1300, scrolling: bool = False) -> None:
+    """A4 HTML 보고서 실시간 미리보기 렌더링 (scrolling=True 시 components.html로 잘림 방지)."""
+    if scrolling or not hasattr(st, "iframe"):
         import streamlit.components.v1 as components
-        components.html(html_doc, height=height, scrolling=True)
+        components.html(html_doc, height=height, scrolling=scrolling)
+    else:
+        st.iframe(html_doc, height=height)

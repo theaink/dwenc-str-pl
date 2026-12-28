@@ -65,31 +65,30 @@ def test_auto_optimization_phc_center_mandatory_2_5d_edge_and_structural_top3(
 ) -> None:
     res = run_auto_optimization(default_input)
 
-    # 1. Verify default presets match user settings (D500=2100kN, D600=2800kN, fck=24, fy=600, H=1.0~2.0m, 2.5D/1.25D)
+    # 1. Verify default presets match user settings (D500=2100kN, D600=2800kN, fck=24, fy=600, H=1.0~2.1m, W<=10.0m, 2.5D/1.25D)
     assert default_input.design_constraints.min_cap_thickness_m == pytest.approx(1.0)
-    assert default_input.design_constraints.max_cap_thickness_m == pytest.approx(2.0)
+    assert default_input.design_constraints.max_cap_thickness_m == pytest.approx(2.1)
     assert default_input.design_constraints.fck_MPa == pytest.approx(24.0)
     assert default_input.design_constraints.fy_MPa == pytest.approx(600.0)
-    assert default_input.design_constraints.max_cap_width_m == pytest.approx(9.0)
-    assert default_input.design_constraints.max_pile_spacing_m == pytest.approx(6.5)
+    assert default_input.design_constraints.max_cap_width_m == pytest.approx(10.0)
+    assert default_input.design_constraints.max_pile_spacing_m == pytest.approx(9.0)
     assert default_input.design_constraints.min_pile_spacing_ratio_D == pytest.approx(2.5)
     assert default_input.design_constraints.min_edge_distance_ratio_D == pytest.approx(1.25)
 
     # 2. Top 3 designs must all pass, have mandatory center pile (0,0), outer piles at exact 1.25D edge offset,
-    #    0.2m cap widths, standard 5 thicknesses {1.0, 1.2, 1.5, 1.8, 2.0}, and 5본->9본 primary priority
+    #    prioritize preferred standard cap table (7.0x1.5 ~ 10.0x2.1), 4.0 <= B/H <= 6.0, and 5본->9본 primary priority
     assert len(res.top_designs) == 3
-    std_thicknesses = {1.0, 1.2, 1.5, 1.8, 2.0}
+    std_cap_pairs = {(7.0, 1.5), (7.5, 1.5), (8.0, 1.5), (8.5, 1.6), (9.0, 1.7), (9.5, 1.9), (10.0, 2.1)}
     for idx, d in enumerate(res.top_designs):
         assert d.is_all_ok is True
         assert d.rank == idx + 1
-        bx_5 = d.geometry.cap_width_x_m * 5.0
-        by_5 = d.geometry.cap_width_y_m * 5.0
-        assert math.isclose(bx_5, round(bx_5), abs_tol=1e-6), f"0.2m 단위가 아님: {d.geometry.cap_width_x_m}"
-        assert math.isclose(by_5, round(by_5), abs_tol=1e-6), f"0.2m 단위가 아님: {d.geometry.cap_width_y_m}"
-        assert round(d.geometry.cap_thickness_m, 2) in std_thicknesses
+        cap_pair = (round(d.geometry.cap_width_x_m, 2), round(d.geometry.cap_thickness_m, 2))
+        assert d.geometry.cap_width_x_m == pytest.approx(d.geometry.cap_width_y_m)
+        assert cap_pair in std_cap_pairs, f"표준 규격표 우선 추천이 아님: {cap_pair}"
         assert d.geometry.n_piles in (5, 9)  # 1차 우선 탐색 (5본·9본 위주)
         assert d.max_dc_ratio < 0.95  # 최소 5% 이상 안전여유 확보 (D/C < 0.95)
-        assert max(d.geometry.cap_width_x_m, d.geometry.cap_width_y_m) / d.geometry.cap_thickness_m <= 6.0 + 1e-6
+        aspect = max(d.geometry.cap_width_x_m, d.geometry.cap_width_y_m) / d.geometry.cap_thickness_m
+        assert 4.0 - 1e-6 <= aspect <= 6.0 + 1e-6
         assert not hasattr(d, "total_cost_krw")
 
         center_piles = [c for c in d.geometry.coordinates if c.is_center_pile]
@@ -107,10 +106,16 @@ def test_auto_optimization_phc_center_mandatory_2_5d_edge_and_structural_top3(
 
     tier_map = {5: 0, 9: 1, 7: 2, 11: 3, 13: 4}
     keys = [
-        (tier_map[d.geometry.n_piles], round(d.concrete_volume_m3, 4), d.pile.diameter_m, d.max_dc_ratio)
+        (
+            tier_map[d.geometry.n_piles],
+            0 if (round(d.geometry.cap_width_x_m, 2), round(d.geometry.cap_thickness_m, 2)) in std_cap_pairs else 1,
+            round(d.concrete_volume_m3, 4),
+            d.pile.diameter_m,
+            d.max_dc_ratio,
+        )
         for d in res.top_designs
     ]
-    assert keys[0] <= keys[1] <= keys[2], f"Top 3가 5본→9본 우선 구조·기하 최적 순위가 아닙니다: {keys}"
+    assert keys[0] <= keys[1] <= keys[2], f"Top 3가 5본→9본·표준규격 우선 순위가 아닙니다: {keys}"
 
 
 def test_low_capacity_phc_d500_5pile_rejected_for_uplift(default_input: AutoDesignInput) -> None:

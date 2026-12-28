@@ -123,14 +123,33 @@ class PileCapDesignConstants(BaseModel):
     apply_shear_size_effect_lambda_s: bool = False
 
 
+class StandardCapSpec(BaseModel):
+    width_m: float
+    thickness_m: float
+
+
 class OptimizationRules(BaseModel):
     pile_spacing_step_m: float
     cap_width_ceil_step_m: float = 0.20
-    standard_cap_thicknesses_m: list[float] = Field(default_factory=lambda: [1.0, 1.2, 1.5, 1.8, 2.0])
+    standard_cap_thicknesses_m: list[float] = Field(
+        default_factory=lambda: [1.0, 1.2, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.1]
+    )
+    preferred_standard_caps: list[StandardCapSpec] = Field(
+        default_factory=lambda: [
+            StandardCapSpec(width_m=7.0, thickness_m=1.5),
+            StandardCapSpec(width_m=7.5, thickness_m=1.5),
+            StandardCapSpec(width_m=8.0, thickness_m=1.5),
+            StandardCapSpec(width_m=8.5, thickness_m=1.6),
+            StandardCapSpec(width_m=9.0, thickness_m=1.7),
+            StandardCapSpec(width_m=9.5, thickness_m=1.9),
+            StandardCapSpec(width_m=10.0, thickness_m=2.1),
+        ]
+    )
     primary_pile_counts: list[int] = Field(default_factory=lambda: [5, 9])
     secondary_pile_counts: list[int] = Field(default_factory=lambda: [7])
     extended_pile_counts: list[int] = Field(default_factory=lambda: [11, 13])
     max_recommended_dc_ratio: float = 0.95
+    min_cap_width_to_thickness_ratio: float = 4.0
     max_cap_width_to_thickness_ratio: float = 6.0
     preferred_edge_distance_ratio_D: float = 1.25
     mandatory_angles_deg: list[float]

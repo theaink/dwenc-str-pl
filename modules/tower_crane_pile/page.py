@@ -64,7 +64,16 @@ from modules.tower_crane_pile.reports.excel_exporter import generate_excel_repor
 from modules.tower_crane_pile.reports.opinion_report import (
     build_tower_crane_opinion_report,
     default_tc_opinion_notes_text,
+    default_tc_opinion_summary_text,
 )
+
+_TOP_REBAR_MODE_OPTIONS: list[tuple[str, str]] = [
+    ("slab_d13_300", "내수압슬래브 연동: D13@300 (부족 시 자동 보강)"),
+    ("slab_d10_300", "내수압슬래브 연동: D10@300 (부족 시 자동 보강)"),
+    ("auto_min", "자동 최소 배근 (표준 @300/@200 우선)"),
+]
+_TOP_REBAR_LABEL_BY_CODE: dict[str, str] = dict(_TOP_REBAR_MODE_OPTIONS)
+_TOP_REBAR_CODE_BY_LABEL: dict[str, str] = {lbl: code for code, lbl in _TOP_REBAR_MODE_OPTIONS}
 from modules.tower_crane_pile.visuals.interactive_view import (
     build_cad_plan_svg,
     build_combined_plan_and_3d_html,
@@ -147,6 +156,7 @@ def _init_tc_state_si(consts: DesignConstants) -> Dict[str, Any]:
         "use_custom_disp": False,
         "allow_disp": 15.0,
         "apply_lambda_s": bool(consts.pile_cap_design.apply_shear_size_effect_lambda_s),
+        "top_rebar_mode": "slab_d13_300",
         "soil_preset": default_soil,
         "custom_kh": 20000.0,
         "use_multilayer": False,
@@ -204,6 +214,10 @@ def _push_si_to_unit_widgets(state_si: Dict[str, Any], us: UnitSystem, force_ove
         "tc_use_custom_disp": bool(state_si["use_custom_disp"]),
         "tc_allow_disp": float(state_si["allow_disp"]),
         "tc_apply_lambda_s": bool(state_si.get("apply_lambda_s", False)),
+        "tc_top_rebar_mode_lbl": _TOP_REBAR_LABEL_BY_CODE.get(
+            str(state_si.get("top_rebar_mode", "slab_d13_300")),
+            _TOP_REBAR_MODE_OPTIONS[0][1],
+        ),
         "tc_soil_preset": state_si["soil_preset"],
         "tc_custom_kh": float(state_si["custom_kh"]),
         "tc_use_multilayer": bool(state_si["use_multilayer"]),
@@ -599,8 +613,12 @@ def _render_design_detail(
         fem_svg = build_lateral_fem_svg(design, design_input, unit_sys)
         fem_html = (
             '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">'
-            '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}</style>'
-            f"</head><body>{fem_svg}</body></html>"
+            '<style>'
+            'html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;}'
+            '.fem-wrap{width:100%;height:485px;display:flex;align-items:center;justify-content:center;padding:4px 0;box-sizing:border-box;}'
+            '.fem-wrap svg{width:100%;height:100%;max-height:475px;display:block;}'
+            '</style>'
+            f'</head><body><div class="fem-wrap">{fem_svg}</div></body></html>'
         )
         render_html_preview(fem_html, height=495)
 
@@ -985,48 +1003,86 @@ def _render_opinion_report_tab(
 
     _, design, design_input, unit_sys = active_candidates[rep_idx]
     is_adm = is_admin_unlocked()
+    crane_lbl_cur = state_si.get("crane_model_label", design_input.project_info.name)
     def_notes = default_tc_opinion_notes_text(design_input, design)
+    def_opinion = default_tc_opinion_summary_text(design_input, design, crane_label=crane_lbl_cur)
 
-    if "tc_rep_notes_txt" not in st.session_state:
-        st.session_state["tc_rep_notes_txt"] = def_notes
-    if "tc_rep_opinion_txt" not in st.session_state:
-        st.session_state["tc_rep_opinion_txt"] = ""
+    # 선택한 검토안이 바뀌면 담당자 편집 기본값도 해당 검토안 기준으로 자동 갱신
+    cand_sig = (
+        f"{rep_idx}|{design.pile.name}|{design.geometry.n_piles}|"
+        f"{design.geometry.cap_width_x_m:.2f}x{design.geometry.cap_width_y_m:.2f}x{design.geometry.cap_thickness_m:.2f}|"
+        f"{design.cap_result.rebar_spec_bot_x}|{design.cap_result.rebar_spec_top_x}|{design.max_dc_ratio:.4f}"
+    )
     if "tc_rep_ver" not in st.session_state:
         st.session_state["tc_rep_ver"] = 0
+    if st.session_state.get("tc_rep_cand_sig") != cand_sig:
+        st.session_state["tc_rep_cand_sig"] = cand_sig
+        st.session_state["tc_rep_notes_txt"] = def_notes
+        st.session_state["tc_rep_opinion_txt"] = def_opinion
+        st.session_state["tc_rep_ver"] += 1
 
-    if is_adm:
-        with st.expander("✏️ 의견서 문구 직접 편집 (전문가 모드 — 유의사항 · 종합의견)", expanded=False):
-            e1, e2 = st.columns([1.4, 1.0], gap="medium")
+    if not is_adm:
+        with st.expander("🔐 담당자(전문가) 모드 전환 — 유의사항 · 구조검토 의견 직접 수정", expanded=False):
+            u1, u2 = st.columns([2.2, 1.0], gap="small", vertical_alignment="bottom")
+            with u1:
+                rep_adm_code = st.text_input(
+                    "담당자 보안코드 입력",
+                    type="password",
+                    placeholder="보안코드 입력 후 해제 버튼 클릭",
+                    key="tc_rep_adm_code_input",
+                )
+            with u2:
+                if st.button("🔓 담당자 모드 해제", width="stretch", key="tc_rep_adm_unlock_btn"):
+                    if verify_admin_security_code(rep_adm_code):
+                        unlock_admin_mode()
+                        st.toast("담당자 모드가 활성화되었습니다. 유의사항·검토의견을 직접 수정할 수 있습니다.", icon="✅")
+                        st.rerun()
+                    else:
+                        st.error("보안코드가 일치하지 않습니다.")
+    else:
+        with st.expander("✏️ 담당자 모드: 유의사항 · 종합 구조검토 의견 직접 편집", expanded=True):
+            e1, e2 = st.columns([1.35, 1.05], gap="medium")
             with e1:
                 st.session_state["tc_rep_notes_txt"] = st.text_area(
                     "시공 및 품질관리 필수 유의사항 (한 줄당 1개 항목)",
                     value=st.session_state["tc_rep_notes_txt"],
-                    height=135,
+                    height=155,
                     key=f"tc_rep_notes_ed_{st.session_state['tc_rep_ver']}",
                 )
             with e2:
                 st.session_state["tc_rep_opinion_txt"] = st.text_area(
-                    "종합 구조검토 의견 직접 수정 (비워두면 자동 생성)",
+                    "종합 구조검토 의견 직접 수정",
                     value=st.session_state["tc_rep_opinion_txt"],
-                    height=135,
+                    height=155,
                     key=f"tc_rep_op_ed_{st.session_state['tc_rep_ver']}",
                 )
-            if st.button("↩️ 기본 유의사항으로 되돌리기", key="tc_rep_reset_notes_btn"):
-                st.session_state["tc_rep_notes_txt"] = def_notes
-                st.session_state["tc_rep_opinion_txt"] = ""
-                st.session_state["tc_rep_ver"] += 1
-                st.rerun()
+            eb1, eb2 = st.columns([1.2, 1.0], gap="small")
+            with eb1:
+                if st.button("↩️ 기본 유의사항·의견으로 복원", key="tc_rep_reset_notes_btn"):
+                    st.session_state["tc_rep_notes_txt"] = def_notes
+                    st.session_state["tc_rep_opinion_txt"] = def_opinion
+                    st.session_state["tc_rep_ver"] += 1
+                    st.rerun()
+            with eb2:
+                if st.button("🔒 담당자 모드 잠그기", key="tc_rep_adm_lock_btn"):
+                    lock_admin_mode()
+                    st.rerun()
 
+    custom_op_arg = (
+        st.session_state["tc_rep_opinion_txt"]
+        if (is_adm and st.session_state.get("tc_rep_opinion_txt", "").strip() != def_opinion.strip())
+        else None
+    )
     html_doc = build_tower_crane_opinion_report(
         project={**tc_proj, "review_date": datetime.now().strftime("%Y-%m-%d")},
         design_input=design_input,
         evaluation=design,
         unit_sys=unit_sys,
-        crane_label=state_si.get("crane_model_label", design_input.project_info.name),
+        crane_label=crane_lbl_cur,
         tip_bearing_label=selected_tip_preset.layer_name or "상부 지반 동일",
         constants=consts,
         include_appendix_plots=inc_plots,
-        custom_opinion=st.session_state["tc_rep_opinion_txt"] if is_adm else None,
+        custom_opinion=custom_op_arg,
         custom_notes=st.session_state["tc_rep_notes_txt"] if is_adm else None,
     )
 
@@ -1046,8 +1102,10 @@ def _render_opinion_report_tab(
     with d2:
         st.caption("💡 다운로드한 HTML 파일을 브라우저에서 열고 **[A4 세로 인쇄 / PDF 저장]** 버튼을 누르면 공식 제출용 PDF가 생성됩니다.")
 
+    n_extra_rows = len(design.geometry.coordinates) + len(design.checks)
+    preview_h = (3250 + n_extra_rows * 26) if inc_plots else 1240
     with st.expander("👁️ 구조검토의견서(갑지 + 별첨) 실시간 미리보기", expanded=True):
-        render_html_preview(html_doc, height=2200 if inc_plots else 1180)
+        render_html_preview(html_doc, height=preview_h, scrolling=True)
 
 
 def _render_midas_workspace(
@@ -1300,7 +1358,7 @@ def _render_kds_criteria_tab(consts: DesignConstants) -> None:
         {
             "검토 구분": "말뚝 배치 · 기하 및 형상비 기준",
             "적용 산정식 / 원리": "중심 1본 필수 + 외곽 연단 1.25D 기준(최소 간격 2.5D), 자동 최적화 5본→9본 우선(과소 시 7본), 최소 5% 안전여유(D/C < 0.95)",
-            "설계기준 / 기본값": "기초판 폭 0.2m 단위 · 표준두께 1.0/1.2/1.5/1.8/2.0m · 폭/두께 ≤ 6.0",
+            "설계기준 / 기본값": "표준규격표 우선 (7.0~8.0×1.5 / 8.5×1.6 / 9.0×1.7 / 9.5×1.9 / 10.0×2.1m) · 폭 최대 10m · 4.0 ≤ 폭/두께 ≤ 6.0",
             "비고": "강체 기초판 거동 확보 및 시공성 반영",
         },
         {
@@ -1737,6 +1795,13 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                         simple_kh = matched_preset.kh_kN_m3
                         simple_layer_name = matched_preset.label.split("(")[0].strip()
                 with s4:
+                    sel_top_rb_lbl = st.selectbox(
+                        "기초판 상부 배근 기준",
+                        options=[lbl for _, lbl in _TOP_REBAR_MODE_OPTIONS],
+                        key="tc_top_rebar_mode_lbl",
+                        help="내수압슬래브 배근(D13@300 또는 D10@300)을 기본으로 적용하며, 인발 소요량이 이를 초과하면 자동으로 보강합니다.",
+                    )
+                    top_rebar_mode_code = _TOP_REBAR_CODE_BY_LABEL.get(sel_top_rb_lbl, "slab_d13_300")
                     apply_lambda_s = st.checkbox(
                         "후판 전단 크기효과(λs) 적용",
                         key="tc_apply_lambda_s",
@@ -1758,6 +1823,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                 state_si["max_sp"] = float(max_sp)
                 state_si["use_custom_disp"] = bool(use_custom_disp)
                 state_si["apply_lambda_s"] = bool(apply_lambda_s)
+                state_si["top_rebar_mode"] = top_rebar_mode_code
 
                 simple_profile = build_soil_profile_with_tip_bearing(
                     pile_length_m=float(pile_length_m),
@@ -1832,6 +1898,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                     "allowable_lateral_disp_mm": allow_disp_val,
                     "lateral_fem_pile_length_m": float(pile_length_m),
                     "apply_shear_size_effect_lambda_s": bool(apply_lambda_s),
+                    "top_rebar_mode": top_rebar_mode_code,
                 },
                 "candidate_piles": [p.model_dump() for p in selected_piles],
                 "soil_profile": {"layers": soil_layers_payload},
@@ -1846,7 +1913,8 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
             st.caption(
                 "💡 자동 최적화 추천 기준: **5본 → 9본 우선** (5본 과소 시 7본 보완) · "
                 "**최소 5% 안전여유 (`D/C < 0.95`)**  \n"
-                "**강체 형상비 (`폭/두께 ≤ 6.0`)** · **폭 0.2m 단위 · 두께 1.0 / 1.2 / 1.5 / 1.8 / 2.0m**"
+                "**표준규격 우선 (`7.0~8.0×1.5 / 8.5×1.6 / 9.0×1.7 / 9.5×1.9 / 10.0×2.1m`)** · "
+                "**강체 형상비 (`4.0 ≤ 폭/두께 ≤ 6.0`)**"
             )
         with act_c2:
             run_calc_top = st.button(

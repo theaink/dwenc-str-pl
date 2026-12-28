@@ -421,7 +421,7 @@ def _kds_flexural_capacity_per_m_kNm(
 
 
 def _extract_provided_as_per_m(spec: str, fallback_mm2_per_m: float) -> float:
-    """배근 문자열(예: 'HD22@200 (1,936 mm²/m)')에서 실제 배근량(mm²/m)을 추출."""
+    """배근 문자열(예: 'D22@200 (1,936 mm²/m)')에서 실제 배근량(mm²/m)을 추출."""
     if "(" in spec and "mm²/m" in spec:
         try:
             inner = spec.split("(", 1)[1].split("mm²/m", 1)[0]
@@ -444,13 +444,14 @@ def _solve_flexural_reinforcement(
     constants: DesignConstants,
     *,
     is_top_face: bool = False,
+    top_rebar_mode: str = "slab_d13_300",
 ) -> tuple[float, float, float, float, str, bool]:
     """Return (phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, rebar_spec, rebar_ok).
 
     - 하부 주철근(is_top_face=False): KDS 14 20 50 (4.6.2) 수축·온도철근 총량 100%(상한 1,800 mm²/m)와
-      하부 휨 소요량 중 큰 값으로 배근.
-    - 상부 인장철근(is_top_face=True): 하부에서 수축·온도철근을 100% 확보하므로, 상부는 실제 상부 휨
-      소요량(As_req)을 만족하는 최소 배근(HD10@300, HD13@300 등)으로 산정.
+      하부 휨 소요량 중 큰 값으로 배근 (표기: D22@200 등).
+    - 상부 인장철근(is_top_face=True): 내수압슬래브 연동(기본 D13@300, 선택 D10@300) 또는
+      표준 간격(@300/@200) 자동 최소 배근으로 산정하며 소요량 초과 시 자동 보강.
     """
     phi_b = constants.strength_reduction_factors.flexure_tension_controlled
     mat = constants.material_constants
@@ -489,7 +490,7 @@ def _solve_flexural_reinforcement(
     As_design_mm2 = max(As_req_mm2, As_min_face_mm2)
     As_per_m = As_design_mm2 / max(width_m, 1e-6)
 
-    if is_top_face and As_per_m <= 1e-6:
+    if is_top_face and top_rebar_mode == "auto_min" and As_per_m <= 1e-6:
         return phi_Mn_max_kNm, 0.0, 0.0, 0.0, "배근 불필요 (인발 없음)", True
 
     chosen_spec = ""
@@ -497,25 +498,41 @@ def _solve_flexural_reinforcement(
     candidates = pcd.top_rebar_candidates_mm if is_top_face else pcd.rebar_candidates_mm
 
     if is_top_face:
-        # 상부근: 실무 선호 간격(@300, @250, @200) 중 소요량 충족 + 최소 물량 조합 우선 탐색 (D10은 @300/@250 우선)
-        top_options: list[tuple[float, int, int]] = []
-        for dia in candidates:
-            bar_area = _rebar_nominal_area_mm2(dia)
-            spacings = [300, 250] if dia == 10 else [300, 250, 200]
-            for sp in spacings:
-                provided_per_m = bar_area * (1000.0 / sp)
-                if provided_per_m >= As_per_m - 1e-6:
-                    top_options.append((provided_per_m, -sp, dia))
-        if top_options:
-            best_prov, neg_sp, best_dia = min(top_options)
-            chosen_spec = f"HD{best_dia}@{-neg_sp} ({best_prov:,.0f} mm²/m)"
+        # (1) 내수압슬래브 연동 기준 배근 (D13@300 또는 D10@300)으로 소요량 충족 시 고정 적용
+        if top_rebar_mode == "slab_d13_300":
+            base_prov = _rebar_nominal_area_mm2(13) * (1000.0 / 300.0)
+            if As_per_m <= base_prov + 1e-6:
+                chosen_spec = f"D13@300 ({base_prov:,.0f} mm²/m)"
+        elif top_rebar_mode == "slab_d10_300":
+            base_prov = _rebar_nominal_area_mm2(10) * (1000.0 / 300.0)
+            if As_per_m <= base_prov + 1e-6:
+                chosen_spec = f"D10@300 ({base_prov:,.0f} mm²/m)"
+
+        # (2) 자동 최소 배근 또는 내수압슬래브 기본 배근 초과 시 현장 표준 간격(@300, @200) 우선 보강
+        if not chosen_spec:
+            min_dia = 13 if top_rebar_mode == "slab_d13_300" else 10
+            top_options: list[tuple[float, int, int]] = []
+            for dia in candidates:
+                if dia < min_dia:
+                    continue
+                bar_area = _rebar_nominal_area_mm2(dia)
+                spacings = [300] if dia == 10 else [300, 200]
+                for sp in spacings:
+                    provided_per_m = bar_area * (1000.0 / sp)
+                    if provided_per_m >= As_per_m - 1e-6:
+                        top_options.append((provided_per_m, -sp, dia))
+            if top_options:
+                best_prov, neg_sp, best_dia = min(top_options)
+                chosen_spec = f"D{best_dia}@{-neg_sp} ({best_prov:,.0f} mm²/m)"
         if not chosen_spec:
             for dia in candidates:
+                if dia < 13:
+                    continue
                 bar_area = _rebar_nominal_area_mm2(dia)
                 for sp in [150, 125]:
                     provided_per_m = bar_area * (1000.0 / sp)
                     if provided_per_m >= As_per_m - 1e-6:
-                        chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                        chosen_spec = f"D{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
                         break
                 if chosen_spec:
                     break
@@ -527,7 +544,7 @@ def _solve_flexural_reinforcement(
                 for sp in spacing_tier:
                     provided_per_m = bar_area * (1000.0 / sp)
                     if provided_per_m >= As_per_m - 1e-6:
-                        chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                        chosen_spec = f"D{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
                         break
                 if chosen_spec:
                     break
@@ -541,7 +558,7 @@ def _solve_flexural_reinforcement(
             for sp in [100, 75]:
                 provided_per_m = bar_area * (1000.0 / sp)
                 if provided_per_m >= As_per_m - 1e-6:
-                    chosen_spec = f"HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                    chosen_spec = f"D{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
                     break
             if chosen_spec:
                 break
@@ -552,7 +569,7 @@ def _solve_flexural_reinforcement(
             for sp in [200, 150, 125, 100]:
                 provided_per_m = 2.0 * bar_area * (1000.0 / sp)
                 if provided_per_m >= As_per_m - 1e-6:
-                    chosen_spec = f"2단 HD{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                    chosen_spec = f"2단 D{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
                     break
             if chosen_spec:
                 break
@@ -562,7 +579,7 @@ def _solve_flexural_reinforcement(
         bar_area = _rebar_nominal_area_mm2(dia)
         provided_per_m = 2.0 * bar_area * (1000.0 / 100.0)
         rebar_ok = provided_per_m >= As_per_m - 1e-6
-        chosen_spec = f"2단 HD{dia}@100 ({provided_per_m:,.0f} < 필요 {As_per_m:,.0f} mm²/m — 배근초과)"
+        chosen_spec = f"2단 D{dia}@100 ({provided_per_m:,.0f} < 필요 {As_per_m:,.0f} mm²/m — 배근초과)"
 
     return phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, chosen_spec, rebar_ok
 
@@ -761,13 +778,14 @@ def evaluate_pile_cap_kds(
         Mu_kNm=Mu_bot_y, width_m=Bx, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
         constants=constants, is_top_face=False,
     )
+    top_mode = design_input.design_constraints.top_rebar_mode
     phi_Mn_top_x, As_req_top_x, As_min_top_x, As_des_top_x, spec_top_x, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_top_x, width_m=By, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
-        constants=constants, is_top_face=True,
+        constants=constants, is_top_face=True, top_rebar_mode=top_mode,
     )
     phi_Mn_top_y, As_req_top_y, As_min_top_y, As_des_top_y, spec_top_y, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_top_y, width_m=Bx, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
-        constants=constants, is_top_face=True,
+        constants=constants, is_top_face=True, top_rebar_mode=top_mode,
     )
 
     as_prov_bot_x = _extract_provided_as_per_m(spec_bot_x, As_des_bot_x / max(By, 1e-6))

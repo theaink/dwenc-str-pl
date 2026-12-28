@@ -242,7 +242,7 @@ def _generate_cap_thicknesses(
 
 _REASON_LABELS_KO: dict[str, str] = {
     "cap_width_exceeded": "기초판 최대 허용 폭(max_cap_width_m) 초과",
-    "cap_slenderness": "기초판 강체 형상비(폭/두께 > 6.0) 초과 — 두께 상향 필요",
+    "cap_slenderness": "기초판 강체 형상비(4.0 ≤ 폭/두께 ≤ 6.0) 범위 이탈 — 폭·두께 비율 조정 필요",
     "dc_margin_insufficient": "자동 추천 안전여유 부족 (최대 D/C ≥ 0.95, 최소 5% 여유 미달)",
     "cap_mast_clearance": "기초판 최소 폭 (마스트 외곽+여유) 미달",
     "pile_out_of_cap": "말뚝 기초판 경계 이탈",
@@ -315,24 +315,38 @@ def _build_bottleneck_diagnosis(
     return summary, recs
 
 
+def _is_preferred_standard_cap(
+    d: SingleDesignEvaluation,
+    std_cap_pairs: set[tuple[float, float]],
+) -> bool:
+    """Return True if the cap matches the preferred square standard table (e.g., 7.0x1.5 ~ 10.0x2.1)."""
+    bx = round(d.geometry.cap_width_x_m, 2)
+    by = round(d.geometry.cap_width_y_m, 2)
+    h = round(d.geometry.cap_thickness_m, 2)
+    return bx == by and (bx, h) in std_cap_pairs
+
+
 def _structural_sort_key(
     d: SingleDesignEvaluation,
     has_5pile_pass: bool = True,
-) -> tuple[int, int, float, float, float, float]:
+    std_cap_pairs: set[tuple[float, float]] | None = None,
+) -> tuple[int, int, int, float, float, float, float]:
     """Pure structural & geometric optimality ranking (no cost):
     - When 5-pile passes: 5본 > 9본 > 7본 > 11본 > 13본 priority
     - When 5-pile fails (5본 과소): 7본 > 9본 > 11본 > 13본 priority
-    Within same pile count (already constrained by B/H <= 5.0 and D/C < 0.95):
-    minimum concrete volume -> smaller footprint width -> smaller pile diameter -> lower D/C ratio.
+    Within same pile count (constrained by 4.0 <= B/H <= 6.0 and D/C < 0.95):
+    preferred standard cap table first -> minimum concrete volume -> smaller footprint width -> smaller pile diameter -> lower D/C.
     """
     n = d.geometry.n_piles
     if has_5pile_pass:
         tier_map = {5: 0, 9: 1, 7: 2, 11: 3, 13: 4}
     else:
         tier_map = {5: 0, 7: 1, 9: 2, 11: 3, 13: 4}
+    is_std_rank = 0 if (std_cap_pairs and _is_preferred_standard_cap(d, std_cap_pairs)) else 1
     max_b = max(d.geometry.cap_width_x_m, d.geometry.cap_width_y_m)
     return (
         tier_map.get(n, 99),
+        is_std_rank,
         n,
         round(d.concrete_volume_m3, 4),
         round(max_b, 4),
@@ -347,7 +361,7 @@ def run_auto_optimization(
     constants: DesignConstants | None = None,
 ) -> OptimizationResult:
     """Explore PHC piles with staged priority:
-    1) Stage 1: 5본 → 9본 우선 검토 (기초판 폭 0.2m 단위, 표준 두께 1.0/1.2/1.5/1.8/2.0m)
+    1) Stage 1: 5본 → 9본 우선 검토 (표준 규격표 7.0×1.5~10.0×2.1m 우선 + 4.0≤B/H≤6.0 백업 탐색)
     2) Stage 2: 5본 불가(과소) 또는 1차 그룹 < 3개 시 7본 보완 검토
     3) Stage 3: 5·7·9본 모두 불가 시 11본·13본 확장 검토
     """
@@ -360,7 +374,12 @@ def run_auto_optimization(
     spacing_step = consts.optimization_rules.pile_spacing_step_m
     width_ceil_step = consts.optimization_rules.cap_width_ceil_step_m
     max_rec_dc = consts.optimization_rules.max_recommended_dc_ratio
+    min_aspect = consts.optimization_rules.min_cap_width_to_thickness_ratio
     max_aspect = consts.optimization_rules.max_cap_width_to_thickness_ratio
+    std_caps = list(consts.optimization_rules.preferred_standard_caps)
+    std_cap_pairs: set[tuple[float, float]] = {
+        (round(sc.width_m, 2), round(sc.thickness_m, 2)) for sc in std_caps
+    }
     pref_edge_ratio = max(
         constraints.min_edge_distance_ratio_D,
         consts.optimization_rules.preferred_edge_distance_ratio_D,
@@ -389,8 +408,51 @@ def run_auto_optimization(
     stage2_counts = [n for n in consts.optimization_rules.secondary_pile_counts if n in pattern_by_count]
     stage3_counts = [n for n in consts.optimization_rules.extended_pile_counts if n in pattern_by_count]
 
+    def _evaluate_candidate(
+        pile,
+        pattern_name: str,
+        group_key: str,
+        n_piles: int,
+        chosen_Bx: float,
+        chosen_By: float,
+        H_cap: float,
+        eff_sp_min: float,
+        coords: list[PileCoordinate],
+    ) -> None:
+        nonlocal struct_evaluated
+        geometry = DesignGeometry(
+            pattern_name=pattern_name,
+            n_piles=n_piles,
+            spacing_x_m=eff_sp_min,
+            spacing_y_m=eff_sp_min,
+            cap_width_x_m=chosen_Bx,
+            cap_width_y_m=chosen_By,
+            cap_thickness_m=H_cap,
+            pile_length_m=lateral_lp_m,
+            coordinates=coords,
+            pile_head_condition=head_cond,
+        )
+        struct_evaluated += 1
+        ev = evaluate_single_design(
+            design_input=design_input,
+            pile=pile,
+            geometry=geometry,
+            constants=consts,
+            unit_fem_cache=unit_fem_cache,
+            store_angle_states=False,
+        )
+        if ev.is_all_ok and ev.max_dc_ratio < max_rec_dc - 1e-9:
+            passed_designs.append(ev)
+        elif ev.is_all_ok:
+            rejection_counts["dc_margin_insufficient"] += 1
+            group_rejections[group_key]["dc_margin_insufficient"] += 1
+        else:
+            for f_code in ev.failed_codes:
+                rejection_counts[f_code] += 1
+                group_rejections[group_key][f_code] += 1
+
     def _explore_counts(target_counts: list[int]) -> None:
-        nonlocal total_explored, geom_filtered, struct_evaluated
+        nonlocal total_explored, geom_filtered
         for pile in design_input.candidate_piles:
             D = pile.diameter_m
             s_min_pair = constraints.min_pile_spacing_ratio_D * D
@@ -401,9 +463,55 @@ def run_auto_optimization(
             for n_piles in target_counts:
                 pattern_name = pattern_by_count[n_piles]
                 group_key = f"{pile.name} | {pattern_name}"
-                spacings = _generate_spacings(D, constraints, spacing_step, pattern_name)
+                seen_cap_h: set[tuple[float, float, float, float]] = set()
 
-                # Deduplicate identical (Bx, By) cap sizes produced by 0.2m ceiling step
+                # (A) 현장 표준 정사각형 기초판 규격표(7종) 우선 평가
+                if n_piles != 11 and std_caps:
+                    min_mast_sq = max(
+                        mast_w_x + 2.0 * consts.pile_cap_design.min_mast_edge_clearance_m,
+                        mast_w_y + 2.0 * consts.pile_cap_design.min_mast_edge_clearance_m,
+                    )
+                    for sc in std_caps:
+                        w_std = round(float(sc.width_m), 4)
+                        h_std = round(float(sc.thickness_m), 4)
+                        if w_std > constraints.max_cap_width_m + 1e-9:
+                            continue
+                        if w_std < min_mast_sq - 1e-9:
+                            continue
+                        if not (constraints.min_cap_thickness_m - 1e-6 <= h_std <= constraints.max_cap_thickness_m + 1e-6):
+                            continue
+
+                        edge_m = edge_ratios[0] * D
+                        half_std = round(0.5 * w_std - edge_m, 4)
+                        if half_std <= 0.0:
+                            continue
+                        eff_s = (
+                            2.0 * half_std
+                            if n_piles == 5
+                            else (2.0 * half_std / 3.0 if n_piles == 13 else half_std)
+                        )
+                        if eff_s > constraints.max_pile_spacing_m + 1e-6:
+                            continue
+
+                        coords_std = generate_pattern_coordinates_from_half_spans(
+                            pattern_name, half_std, half_std
+                        )
+                        eff_sp_std = round(_min_pairwise_distance(coords_std), 4)
+                        if eff_sp_std < s_min_pair - 1e-6:
+                            continue
+
+                        cap_h_key = (w_std, w_std, h_std, round(edge_m, 4))
+                        if cap_h_key in seen_cap_h:
+                            continue
+                        seen_cap_h.add(cap_h_key)
+                        total_explored += 1
+                        _evaluate_candidate(
+                            pile, pattern_name, group_key, n_piles,
+                            w_std, w_std, h_std, eff_sp_std, coords_std,
+                        )
+
+                # (B) 일반 격자 보완 탐색 (소형·직사각형·표준 규격 불가 시 백업)
+                spacings = _generate_spacings(D, constraints, spacing_step, pattern_name)
                 seen_cap_sizes: set[tuple[float, float, float]] = set()
 
                 for S in spacings:
@@ -453,49 +561,30 @@ def run_auto_optimization(
                     eff_sp_min = round(_min_pairwise_distance(coords), 4)
 
                     for H_cap in thicknesses:
+                        cap_h_key = (chosen_Bx, chosen_By, round(H_cap, 4), round(chosen_edge_m, 4))
+                        if cap_h_key in seen_cap_h:
+                            continue
+                        seen_cap_h.add(cap_h_key)
+
                         total_explored += 1
-                        if max(chosen_Bx, chosen_By) / H_cap > max_aspect + 1e-6:
+                        aspect = max(chosen_Bx, chosen_By) / H_cap
+                        if aspect > max_aspect + 1e-6 or aspect < min_aspect - 1e-6:
                             geom_filtered += 1
                             rejection_counts["cap_slenderness"] += 1
                             group_rejections[group_key]["cap_slenderness"] += 1
                             continue
 
-                        geometry = DesignGeometry(
-                            pattern_name=pattern_name,
-                            n_piles=n_piles,
-                            spacing_x_m=eff_sp_min,
-                            spacing_y_m=eff_sp_min,
-                            cap_width_x_m=chosen_Bx,
-                            cap_width_y_m=chosen_By,
-                            cap_thickness_m=H_cap,
-                            pile_length_m=lateral_lp_m,
-                            coordinates=coords,
-                            pile_head_condition=head_cond,
+                        _evaluate_candidate(
+                            pile, pattern_name, group_key, n_piles,
+                            chosen_Bx, chosen_By, H_cap, eff_sp_min, coords,
                         )
-
-                        struct_evaluated += 1
-                        ev = evaluate_single_design(
-                            design_input=design_input,
-                            pile=pile,
-                            geometry=geometry,
-                            constants=consts,
-                            unit_fem_cache=unit_fem_cache,
-                            store_angle_states=False,
-                        )
-
-                        if ev.is_all_ok and ev.max_dc_ratio < max_rec_dc - 1e-9:
-                            passed_designs.append(ev)
-                        elif ev.is_all_ok:
-                            rejection_counts["dc_margin_insufficient"] += 1
-                            group_rejections[group_key]["dc_margin_insufficient"] += 1
-                        else:
-                            for f_code in ev.failed_codes:
-                                rejection_counts[f_code] += 1
-                                group_rejections[group_key][f_code] += 1
 
     # Stage 1: 5본 → 9본 우선 탐색
     _explore_counts(stage1_counts)
-    stage_note = f"1차 우선 탐색 (5본·9본 위주 · 폭 0.2m · B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
+    stage_note = (
+        f"1차 우선 탐색 (5본·9본 위주 · 표준규격 7.0×1.5~10.0×2.1m 우선 · "
+        f"{min_aspect:.1f}≤B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
+    )
 
     passed_5 = [d for d in passed_designs if d.geometry.n_piles == 5]
     distinct_stage1_groups = {(d.pile.name, d.geometry.pattern_name) for d in passed_designs}
@@ -504,17 +593,28 @@ def run_auto_optimization(
     if stage2_counts and (len(passed_5) == 0 or len(distinct_stage1_groups) < 3):
         _explore_counts(stage2_counts)
         if len(passed_5) == 0:
-            stage_note = f"2차 보완 탐색 (5본 과소/불가 → 7본·9본 비교 · B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
+            stage_note = (
+                f"2차 보완 탐색 (5본 과소/불가 → 7본·9본 비교 · 표준규격 우선 · "
+                f"{min_aspect:.1f}≤B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
+            )
         else:
-            stage_note = f"2차 보완 탐색 (5본·9본 + 7본 비교 · B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
+            stage_note = (
+                f"2차 보완 탐색 (5본·9본 + 7본 비교 · 표준규격 우선 · "
+                f"{min_aspect:.1f}≤B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
+            )
 
     # Stage 3: 5·7·9본 모두 통과안이 없을 때만 11·13본 확장 탐색
     if stage3_counts and len(passed_designs) == 0:
         _explore_counts(stage3_counts)
-        stage_note = f"3차 확장 탐색 (5·7·9본 불가 → 11본·13본 확장 · B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
+        stage_note = (
+            f"3차 확장 탐색 (5·7·9본 불가 → 11본·13본 확장 · "
+            f"{min_aspect:.1f}≤B/H≤{max_aspect:.1f} · D/C<{max_rec_dc:.2f})"
+        )
 
     has_5_pass = any(d.geometry.n_piles == 5 for d in passed_designs)
-    passed_designs.sort(key=lambda d: _structural_sort_key(d, has_5pile_pass=has_5_pass))
+    passed_designs.sort(
+        key=lambda d: _structural_sort_key(d, has_5pile_pass=has_5_pass, std_cap_pairs=std_cap_pairs)
+    )
 
     best_by_group: list[SingleDesignEvaluation] = []
     seen_groups: set[tuple[str, str]] = set()
@@ -532,7 +632,9 @@ def run_auto_optimization(
     if len(top_candidates) < 3 and leftover_designs:
         needed = 3 - len(top_candidates)
         top_candidates.extend(leftover_designs[:needed])
-        top_candidates.sort(key=lambda d: _structural_sort_key(d, has_5pile_pass=has_5_pass))
+        top_candidates.sort(
+            key=lambda d: _structural_sort_key(d, has_5pile_pass=has_5_pass, std_cap_pairs=std_cap_pairs)
+        )
 
     top_designs = [
         evaluate_single_design(

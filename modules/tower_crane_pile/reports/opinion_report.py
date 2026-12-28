@@ -21,15 +21,47 @@ import matplotlib.pyplot as plt
 from modules.tower_crane_pile.engine.constants import DesignConstants, load_design_constants
 from modules.tower_crane_pile.engine.units import UnitSystem
 from modules.tower_crane_pile.models.schemas import AutoDesignInput, SingleDesignEvaluation
-from modules.tower_crane_pile.visuals.interactive_view import build_cad_plan_svg
-from modules.tower_crane_pile.visuals.plotter import plot_polar_reactions
+from modules.tower_crane_pile.visuals.interactive_view import build_cad_plan_svg, build_polar_reactions_svg
 
 
-def _fig_to_base64_png(fig: plt.Figure) -> str:
-    buf = BytesIO()
-    fig.savefig(buf, format="png", dpi=135, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return base64.b64encode(buf.getvalue()).decode("ascii")
+def _split_rebar_spec(spec: str) -> tuple[str, str]:
+    """'D22@200 (1,936 mm²/m)' -> ('D22@200', '1,936 mm²/m') 분리."""
+    txt = str(spec or "").strip()
+    if "(" in txt and txt.endswith(")"):
+        head, rest = txt.split("(", 1)
+        return head.strip(), rest[:-1].strip()
+    return txt, ""
+
+
+def default_tc_opinion_summary_text(
+    design_input: AutoDesignInput,
+    evaluation: SingleDesignEvaluation,
+    crane_label: str = "",
+) -> str:
+    """타워크레인 PHC 말뚝기초 구조검토의견서 기본 종합 구조검토 의견 (담당자 편집 초기값 겸용)."""
+    geom = evaluation.geometry
+    pile = evaluation.pile
+    cap = evaluation.cap_result
+    dc = design_input.design_constraints
+    crane_desc = crane_label or design_input.project_info.name
+    bot_main, _ = _split_rebar_spec(cap.rebar_spec_bot_x)
+    top_main, _ = _split_rebar_spec(cap.rebar_spec_top_x)
+    if evaluation.is_all_ok:
+        return (
+            f"{crane_desc} 기초로 기초판 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m "
+            f"(fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa) 및 {pile.name} {geom.n_piles}본 ({geom.pattern_name}), "
+            f"하부 주철근 {bot_main} (X·Y 동일), 상부 주철근 {top_main} (X·Y 동일) 적용 시 "
+            f"360° 전 방향 선회 말뚝 지지력·수평거동 및 기초판 전단·휨 강도를 모두 만족하여 "
+            f"구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})합니다. "
+            f"(세부 항목별 검토 근거 및 도식은 별첨 참조)"
+        )
+    failed_str = " / ".join(evaluation.failed_reasons)
+    return (
+        f"[보강·재설계 필요] 검토 대상 기초안({pile.name} {geom.n_piles}본, "
+        f"{geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m)에서 "
+        f"{failed_str} 항목이 기준을 초과(최대 D/C = {evaluation.max_dc_ratio:.3f})합니다. "
+        f"말뚝 규격 상향(PHC D600), 본수 증대 또는 기초판 폭·두께 확대를 검토하십시오. (세부 근거 별첨 참조)"
+    )
 
 
 def default_tc_opinion_notes_text(
@@ -41,9 +73,9 @@ def default_tc_opinion_notes_text(
     pile = evaluation.pile
     dc = design_input.design_constraints
     return "\n".join([
-        f"말뚝 지지력 확인: 현장 시공 말뚝({pile.name}, {geom.n_piles}본)은 설계 허용압축지지력({pile.allowable_compression_kN:,.0f} kN) 100% 및 인발지지력(10%, {pile.resolved_uplift_kN:,.0f} kN) 이상을 확보할 수 있는 지지층(풍화암 근입 등)에 안착하고 동재하/정재하시험으로 검증할 것.",
+        f"말뚝 길이 및 지지력 확인: 구조해석 모델링에 적용한 말뚝 길이는 참고용 가정치이므로, 현장 지반조건에 따라 설계 허용압축지지력({pile.allowable_compression_kN:,.0f} kN) 100% 및 허용인발지지력(10%, {pile.resolved_uplift_kN:,.0f} kN) 이상을 만족하는 관입 길이를 현장에서 확인 후 시공하고 동재하/정재하시험으로 검증할 것.",
         f"말뚝 두부 정착 상세: PHC 말뚝 두부 보강철근 및 기초판 정착 상세는 인발력({evaluation.governing_max_uplift_kN:,.1f} kN)과 두부 결합조건({geom.pile_head_condition})에 부합하도록 시공하고 두부 매립깊이(100 mm 이상)를 준수할 것.",
-        f"기초판 배근 및 콘크리트 품질: 기초판 치수({geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m, fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa)와 상·하부 주철근 배근을 준수하고, 들뜸·인발 발생 시 상부 인장철근 정착길이를 확보할 것.",
+        f"기초판 배근 및 콘크리트 품질: 기초판 치수({geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m, fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa)와 상·하부 주철근 배근을 준수하고 정착길이를 확보할 것.",
         "타워크레인 앵커(Fixing Angle) 별도 확인: 기초판 내 타워크레인 마스트 고정용 앵커볼트·픽싱앵글 상세는 타워크레인 제조사 제공 도면 및 시방서에 따라 별도 시공·검측할 것.",
         "최종 날인 및 승인: 본 검토서는 사전 설계·검토용이며, 최종 시공 전 관계전문기술자(구조·토질 및 기초기술사)의 확인 및 날인이 필수입니다.",
     ])
@@ -299,14 +331,21 @@ def build_tower_crane_opinion_report(
         )
 
     # 3. 종합 의견 (갑지 수록)
+    bot_main, bot_area_txt = _split_rebar_spec(cap.rebar_spec_bot_x)
+    top_main, top_area_txt = _split_rebar_spec(cap.rebar_spec_top_x)
+
     if custom_opinion and str(custom_opinion).strip():
-        opinion_html = "<br>".join(escape(ln.strip()) for ln in str(custom_opinion).splitlines() if ln.strip())
+        opinion_html = "<br>".join(
+            f"• {escape(ln.lstrip('•').strip())}"
+            for ln in str(custom_opinion).splitlines()
+            if ln.strip()
+        )
     elif evaluation.is_all_ok:
         opinion_html = (
             f"• <b>{escape(crane_desc)}</b> 기초로 <b>기초판 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</b> "
             f"(fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa) 및 <b>{escape(pile.name)} {geom.n_piles}본 ({escape(geom.pattern_name)})</b>, "
-            f"하부 주철근 <b>{escape(cap.rebar_spec_bot_x)} / {escape(cap.rebar_spec_bot_y)}</b>, "
-            f"상부 주철근 <b>{escape(cap.rebar_spec_top_x)} / {escape(cap.rebar_spec_top_y)}</b> 적용 시 "
+            f"하부 주철근 <b>{escape(bot_main)} (X·Y 동일)</b>, "
+            f"상부 주철근 <b>{escape(top_main)} (X·Y 동일)</b> 적용 시 "
             f"360° 전 방향 선회 말뚝 지지력·수평거동 및 기초판 전단·휨 강도를 모두 만족하여 "
             f"<b style='color:#15803d;'>구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})</b>합니다. "
             f"(세부 항목별 검토 근거 및 도식은 별첨 참조)"
@@ -331,8 +370,7 @@ def build_tower_crane_opinion_report(
     appendix_html = ""
     if include_appendix_plots:
         cad_plan_svg = build_cad_plan_svg(evaluation, design_input, consts, us, uid="tc_rep_plan")
-        fig_polar = plot_polar_reactions(evaluation, us)
-        b64_polar = _fig_to_base64_png(fig_polar)
+        polar_svg = build_polar_reactions_svg(evaluation, us)
 
         coord_rows = "".join(
             f"<tr>"
@@ -361,7 +399,7 @@ def build_tower_crane_opinion_report(
       <div class="fig-cap">그림 1. 기초판·말뚝 CAD 평면 배치도 ({escape(geom.pattern_name)}, 단위: mm)</div>
     </div>
     <div class="fig-box">
-      <img src="data:image/png;base64,{b64_polar}" alt="360도 선회 말뚝 반력 분포">
+      {polar_svg}
       <div class="fig-cap">그림 2. 360° 선회 각도별 최대 압축·인발력 포락도 ({escape(f_lbl)})</div>
     </div>
   </div>
@@ -543,14 +581,14 @@ def build_tower_crane_opinion_report(
       <div class="spec-hero-sub">{escape(geom.pattern_name)}</div>
     </div>
     <div class="spec-hero-card">
-      <div class="spec-hero-lbl">기초판 하부 주철근 (X / Y)</div>
-      <div class="spec-hero-val">{escape(cap.rebar_spec_bot_x)}</div>
-      <div class="spec-hero-sub">Y방향: {escape(cap.rebar_spec_bot_y)} (fy={dc.fy_MPa:.0f})</div>
+      <div class="spec-hero-lbl">기초판 하부 주철근 (X·Y 동일)</div>
+      <div class="spec-hero-val">{escape(bot_main)}</div>
+      <div class="spec-hero-sub">{escape(bot_area_txt + ' · ' if bot_area_txt else '')}fy={dc.fy_MPa:.0f} MPa</div>
     </div>
     <div class="spec-hero-card">
-      <div class="spec-hero-lbl">기초판 상부 인장근 (X / Y)</div>
-      <div class="spec-hero-val">{escape(cap.rebar_spec_top_x)}</div>
-      <div class="spec-hero-sub">Y방향: {escape(cap.rebar_spec_top_y)} (인발·들뜸)</div>
+      <div class="spec-hero-lbl">기초판 상부 주철근 (X·Y 동일)</div>
+      <div class="spec-hero-val">{escape(top_main)}</div>
+      <div class="spec-hero-sub">{escape(top_area_txt + ' · ' if top_area_txt else '')}fy={dc.fy_MPa:.0f} MPa</div>
     </div>
   </div>
 
@@ -558,7 +596,10 @@ def build_tower_crane_opinion_report(
     <div class="sec-title">■ 1. 확정 기초판 규격 · 파일 본수 및 배근 상세</div>
     <table>
       <colgroup>
-        <col style="width:18%;"><col style="width:32%;"><col style="width:18%;"><col style="width:32%;">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
       </colgroup>
       <tbody>
         <tr>
@@ -576,8 +617,8 @@ def build_tower_crane_opinion_report(
         <tr>
           <th class="td-ro g-end">말뚝 배치 · 간격</th>
           <td class="td-l g-end">중심 1본 + 외곽 연단 1.25D · 최소간격 S = {geom.characteristic_spacing_m:.2f} m</td>
-          <th class="td-ro g-end">선단 지지 · 두부</th>
-          <td class="td-l">{escape(tip_desc)} (L={geom.pile_length_m:.1f}m) / {escape(head_desc)}</td>
+          <th class="td-ro g-end">선단 지지 · 길이</th>
+          <td class="td-l">{escape(tip_desc)} (허용지지력 확보 길이 현장 확인 후 시공) / {escape(head_desc)}</td>
         </tr>
         <tr>
           <th class="td-ro g-end">적용 타워크레인</th>
@@ -590,45 +631,43 @@ def build_tower_crane_opinion_report(
 
     <table style="margin-top:7px;">
       <colgroup>
-        <col style="width:20%;"><col style="width:28%;"><col style="width:16%;"><col style="width:18%;"><col style="width:18%;">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
       </colgroup>
       <thead>
         <tr>
           <th class="g-end">배근 위치</th>
           <th class="g-end">확정 배근 규격 (fy={dc.fy_MPa:.0f} MPa)</th>
-          <th>유효깊이 d (m)</th>
+          <th class="g-end">유효깊이 d (m)</th>
           <th>설계 철근량 As (mm²)</th>
-          <th>비고</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td class="td-ro g-end">하부 주철근 (X방향)</td>
           <td class="td-emph g-end">{escape(cap.rebar_spec_bot_x)}</td>
-          <td>{cap.d_bot_m:.2f}</td>
+          <td class="g-end">{cap.d_bot_m:.2f}</td>
           <td>{cap.As_design_bot_x_mm2:,.0f}</td>
-          <td>정모멘트 (압축 지배)</td>
         </tr>
         <tr>
           <td class="td-ro g-end">하부 주철근 (Y방향)</td>
           <td class="td-emph g-end">{escape(cap.rebar_spec_bot_y)}</td>
-          <td>{cap.d_bot_m:.2f}</td>
+          <td class="g-end">{cap.d_bot_m:.2f}</td>
           <td>{cap.As_design_bot_y_mm2:,.0f}</td>
-          <td>정모멘트 (압축 지배)</td>
         </tr>
         <tr>
           <td class="td-ro g-end">상부 주철근 (X방향)</td>
           <td class="td-emph g-end">{escape(cap.rebar_spec_top_x)}</td>
-          <td>{cap.d_top_m:.2f}</td>
+          <td class="g-end">{cap.d_top_m:.2f}</td>
           <td>{cap.As_design_top_x_mm2:,.0f}</td>
-          <td>인발·들뜸 (상부 인장)</td>
         </tr>
         <tr>
           <td class="td-ro g-end">상부 주철근 (Y방향)</td>
           <td class="td-emph g-end">{escape(cap.rebar_spec_top_y)}</td>
-          <td>{cap.d_top_m:.2f}</td>
+          <td class="g-end">{cap.d_top_m:.2f}</td>
           <td>{cap.As_design_top_y_mm2:,.0f}</td>
-          <td>인발·들뜸 (상부 인장)</td>
         </tr>
       </tbody>
     </table>

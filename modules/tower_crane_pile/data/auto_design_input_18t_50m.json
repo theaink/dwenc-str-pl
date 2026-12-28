@@ -19,14 +19,14 @@
     }
   },
   "design_constraints": {
-    "max_cap_width_m": 9.0,
+    "max_cap_width_m": 10.0,
     "min_cap_thickness_m": 1.0,
-    "max_cap_thickness_m": 2.0,
+    "max_cap_thickness_m": 2.1,
     "cap_thickness_step_m": 0.1,
     "fck_MPa": 24.0,
     "fy_MPa": 600.0,
     "min_pile_spacing_ratio_D": 2.5,
-    "max_pile_spacing_m": 6.5,
+    "max_pile_spacing_m": 9.0,
     "min_edge_distance_ratio_D": 1.25
   },
   "candidate_piles": [

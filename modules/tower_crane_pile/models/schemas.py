@@ -126,6 +126,10 @@ class DesignConstraints(BaseModel):
         default=None,
         description="KDS 14 20 22 후판 전단 크기효과계수(λs) 적용 여부 (미지정 시 YAML 기본값)",
     )
+    top_rebar_mode: Literal["slab_d13_300", "slab_d10_300", "auto_min"] = Field(
+        default="slab_d13_300",
+        description="기초판 상부 배근 기준 (기본: 내수압슬래브 연동 D13@300, 부족 시 자동 보강)",
+    )
 
     @model_validator(mode="before")
     @classmethod
