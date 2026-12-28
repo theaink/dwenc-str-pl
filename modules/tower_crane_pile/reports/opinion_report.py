@@ -38,6 +38,9 @@ def _format_pile_count_line(n_piles: int, pattern_name: str) -> str:
     pat = str(pattern_name or "").strip()
     if "(" in pat and ")" in pat:
         inner = pat.split("(", 1)[1].rsplit(")", 1)[0].replace(" + ", "+").strip()
+        if inner == f"{n_piles}본":
+            outer = pat.split("(", 1)[0].strip()
+            return f"총 {n_piles}본 ({outer})" if outer else f"총 {n_piles}본"
         return f"총 {n_piles}본 ({inner})"
     return f"총 {n_piles}본 ({pat})" if pat else f"총 {n_piles}본"
 
@@ -365,7 +368,7 @@ def build_tower_crane_opinion_report(
         add_rebar_row_html = (
             f"        <tr>\n"
             f"          <td class=\"td-ro g-end\">하부 보강근 (중앙)</td>\n"
-            f"          <td colspan=\"2\" class=\"td-emph\" style=\"color:#b45309; background:#fffbeb;\">"
+            f"          <td colspan=\"3\" class=\"td-emph\" style=\"color:#b45309; background:#fffbeb;\">"
             f"중앙 주열대 (폭 {cap.col_strip_width_m:.2f} m) 하부 보강근(ADD) 추가 검토 권장 (2차 판요소 해석 확인)</td>\n"
             f"        </tr>\n"
         )
@@ -662,13 +665,15 @@ def build_tower_crane_opinion_report(
     <table style="margin-top:7px;">
       <colgroup>
         <col style="width:calc(100% * 24 / 144);">
-        <col style="width:calc(100% * 60 / 144);">
-        <col style="width:calc(100% * 60 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
       </colgroup>
       <thead>
         <tr>
           <th class="g-end">배근 구분</th>
           <th class="g-end">X방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
+          <th class="g-end">배근 구분</th>
           <th>Y방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
         </tr>
       </thead>
@@ -676,11 +681,13 @@ def build_tower_crane_opinion_report(
         <tr>
           <td class="td-ro g-end">하부 주철근</td>
           <td class="td-emph g-end">{escape(bot_main)}</td>
+          <td class="td-ro g-end">하부 주철근</td>
           <td class="td-emph">{escape(bot_y_main)}</td>
         </tr>
         <tr>
           <td class="td-ro g-end">상부 주철근</td>
           <td class="td-emph g-end">{escape(top_main)}</td>
+          <td class="td-ro g-end">상부 주철근</td>
           <td class="td-emph">{escape(top_y_main)}</td>
         </tr>
 {add_rebar_row_html}      </tbody>
@@ -691,8 +698,7 @@ def build_tower_crane_opinion_report(
       <span class="cond-sep">|</span>
       <b>최대 인발 P_up</b> = {us.kN_to_force(evaluation.governing_max_uplift_kN):,.1f} {escape(f_lbl)}
       <span class="cond-sep">|</span>
-      <b>두부 수평변위</b> = {evaluation.fem_result.max_disp_mm:.2f} mm
-      <span class="cond-sep">|</span>
+      <b>두부 수평변위</b> = {evaluation.fem_result.max_disp_mm:.2f} mm<br>
       ※ 항목별 OK/NG 판정표 및 상세 산정근거는 <b>[별첨 1·2]</b> 참조
     </div>
   </div>
