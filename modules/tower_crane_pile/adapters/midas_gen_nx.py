@@ -1038,7 +1038,7 @@ class MidasGenNxAdapter:
             "Assign": {
                 "1": {
                     "TYPE": "USER",
-                    "NAME": f"Footing_Conc_fck{int(round(fck_MPa))}",
+                    "NAME": f"CONC_fck{int(round(fck_MPa))}",
                     "HE_SPEC": 0,
                     "HE_COND": 0,
                     "PLMT": 0,
@@ -1065,7 +1065,7 @@ class MidasGenNxAdapter:
         thik_payload = {
             "Assign": {
                 "1": {
-                    "NAME": f"Footing_H{int(round(H_cap * 1000))}",
+                    "NAME": f"CAP_H{int(round(H_cap * 1000))}",
                     "TYPE": "VALUE",
                     "bINOUT": False,
                     "T_IN": _sig_round(us.m_to_dist(H_cap), 8),
