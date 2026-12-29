@@ -238,6 +238,11 @@ def _gravity_in_dist_unit(unit_sys: UnitSystem) -> float:
     return 9.81 / unit_sys.c_L
 
 
+def _default_midas_windows_save_path(filename: str) -> str:
+    """MIDAS GEN NX가 실행되는 Windows PC에서 별도 폴더 생성 없이 바로 저장 가능한 기본 .mgbx 경로."""
+    return f"C:\\Users\\Public\\Documents\\{filename}"
+
+
 def _find_governing_crane_case(cases: list, cap_thickness_m: float = 0.0) -> Any:
     """Select the governing crane load row (max overturning moment at cap bottom, tie-break by vertical load)."""
     return max(
@@ -299,6 +304,7 @@ class MidasGenNxAdapter:
         unit_sys: UnitSystem | None = None,
         boundary_config: MidasBoundaryConfig | None = None,
         max_plate_mesh_m: float = 1.0,
+        save_file_path: str | None = None,
     ) -> MidasModelBundle:
         """Build complete ordered MIDAS GEN NX REST API payloads strictly matching midas_api_manual.md."""
         consts = self.constants
@@ -902,9 +908,11 @@ class MidasGenNxAdapter:
         # ------------------------------------------------------------------
         # 15. /doc/SAVEAS & 16. /doc/ANAL — Commit .mgb file before running solver (Section 2)
         # ------------------------------------------------------------------
-        save_dir = Path(tempfile.gettempdir()) / "midas_tc_models"
-        save_dir.mkdir(parents=True, exist_ok=True)
-        mgb_path = str(save_dir / f"tc_pile_{geom.n_piles}P.mgbx")
+        mgb_path = (
+            save_file_path.strip()
+            if (save_file_path and save_file_path.strip())
+            else _default_midas_windows_save_path(f"tc_pile_{geom.n_piles}P.mgbx")
+        )
         _add("POST", "/doc/SAVEAS", f"해석용 모델 파일 저장 ({mgb_path})", {"Argument": mgb_path})
         _add("POST", "/doc/ANAL", "MIDAS GEN NX 정적 해석 실행", {"Argument": {}})
 
@@ -987,6 +995,7 @@ class MidasGenNxAdapter:
         evaluation: SpreadFootingEvaluation,
         unit_sys: UnitSystem | None = None,
         spread_config: SpreadMidasConfig | None = None,
+        save_file_path: str | None = None,
     ) -> SpreadMidasModelBundle:
         """지내력기초(직사각형·비정형 다각형) Thick Plate + 지반 스프링(COMP 무인장 / LINEAR) MIDAS GEN NX 번들 생성.
 
@@ -1446,9 +1455,13 @@ class MidasGenNxAdapter:
         )
 
         # 12. /doc/SAVEAS & 13. /doc/ANAL
-        save_dir = Path(tempfile.gettempdir()) / "midas_tc_models"
-        save_dir.mkdir(parents=True, exist_ok=True)
-        mgb_path = str(save_dir / f"tc_spread_{geom.cap_width_x_m:.1f}x{geom.cap_width_y_m:.1f}.mgbx")
+        mgb_path = (
+            save_file_path.strip()
+            if (save_file_path and save_file_path.strip())
+            else _default_midas_windows_save_path(
+                f"tc_spread_{geom.cap_width_x_m:.1f}x{geom.cap_width_y_m:.1f}.mgbx"
+            )
+        )
         _add("POST", "/doc/SAVEAS", f"해석용 모델 파일 저장 ({mgb_path})", {"Argument": mgb_path})
         _add("POST", "/doc/ANAL", "MIDAS GEN NX 정적(비선형 압축전담) 해석 실행", {"Argument": {}})
 
