@@ -1510,7 +1510,6 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
     Literal["fixed", "pinned"],
     UnitSystem,
     TipBearingPreset,
-    bool,
     Literal["pile", "spread"],
     SpreadSoilConfig,
 ]:
@@ -2240,31 +2239,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
             except Exception as exc:
                 st.error(f"입력 파라미터 검증 오류: {exc}")
 
-        act_c1, act_c2 = st.columns([2.6, 1.4], gap="small")
-        with act_c1:
-            if foundation_mode == "spread":
-                st.caption(
-                    "💡 지내력기초 자동 최적화 추천 기준: **할증 없음 (`1.0×qa`)** · "
-                    "**최소 5% 안전여유 (`D/C < 0.95`)**  \n"
-                    "**표준규격 우선 (`7.0~8.0×1.5 / 8.5×1.6 / 9.0×1.7 / 9.5×1.9 / 10.0×2.1m`)** · "
-                    "**강체 형상비 (`4.0 ≤ 폭/두께 ≤ 6.0`)**"
-                )
-            else:
-                st.caption(
-                    "💡 자동 최적화 추천 기준: **5본 → 9본 우선** (5본 과소 시 7본 보완) · "
-                    "**최소 5% 안전여유 (`D/C < 0.95`)**  \n"
-                    "**표준규격 우선 (`7.0~8.0×1.5 / 8.5×1.6 / 9.0×1.7 / 9.5×1.9 / 10.0×2.1m`)** · "
-                    "**강체 형상비 (`4.0 ≤ 폭/두께 ≤ 6.0`)**"
-                )
-        with act_c2:
-            run_calc_top = st.button(
-                "🧮 지내력기초 설계 계산 실행" if foundation_mode == "spread" else "🧮 설계 계산 실행",
-                type="primary",
-                width="stretch",
-                key="tc_btn_run_auto_calc_top",
-            )
-
-    return parsed_result, head_cond, unit_sys, selected_tip_preset, run_calc_top, foundation_mode, soil_cfg
+    return parsed_result, head_cond, unit_sys, selected_tip_preset, foundation_mode, soil_cfg
 
 
 def _compute_spread_input_signature(
@@ -2303,6 +2278,98 @@ def render() -> None:
 
     with st.container():
         header_slot = st.container()
+        summary_slot = st.container()
+
+        # 어느 탭(자동/전문가/의견서)에서든 탭 이동 없이 즉시 수정 가능한 공용 STEP 0·1 접이식 패널
+        with st.expander(
+            "📋 공통 입력 조건 — 기초 형식 · 타워 기종 · 지반/말뚝 · 가동/비가동 하중표 · 재료/조합 (클릭하여 접기 / 펼치기)",
+            expanded=True,
+        ):
+            (
+                design_input,
+                head_cond,
+                unit_sys,
+                selected_tip_preset,
+                foundation_mode,
+                soil_cfg,
+            ) = _render_step_inputs_top_down(consts, state_si)
+
+        with header_slot:
+            mode_badge = "🔓 전문가 모드 활성" if is_admin_unlocked() else "🔒 일반 검토 모드"
+            if foundation_mode == "spread":
+                render_topbar(
+                    badge_text="KDS 11 50 05 / KDS 14 20 기준 적용",
+                    status_text=f"지내력기초 모드 · 단위계: {unit_sys.force}/{unit_sys.dist} · {mode_badge}",
+                )
+                render_page_header(
+                    title="타워크레인 지내력기초(직접기초) 구조검토 시스템",
+                    subtitle="360° 2D 무인장 접지압·전도(편심)·활동 안정성 및 KDS 14 20 단면 자동 최적 설계 · A4 구조검토의견서",
+                )
+            else:
+                render_topbar(
+                    badge_text=f"{consts.design_code} 기준 적용",
+                    status_text=f"PHC 말뚝기초 모드 · 단위계: {unit_sys.force}/{unit_sys.dist} · {mode_badge}",
+                )
+                render_page_header(
+                    title="타워크레인 PHC 말뚝기초 구조검토 시스템",
+                    subtitle="PHC D500·D600 중심 1본 + 외곽 1.25D 자동 최적 설계 · 고유 기종 DB · A4 구조검토의견서",
+                )
+            _render_disclaimer_banner(consts.disclaimer_text)
+
+        with summary_slot:
+            fmode_pill = (
+                '<span style="background:#FEF3C7; color:#92400E; border:1px solid #F59E0B; '
+                'padding:1px 8px; border-radius:999px; font-weight:800; font-size:0.74rem;">🧱 지내력기초</span>'
+                if foundation_mode == "spread"
+                else '<span style="background:#EFF6FF; color:#1D4ED8; border:1px solid #93C5FD; '
+                'padding:1px 8px; border-radius:999px; font-weight:800; font-size:0.74rem;">🔩 PHC 말뚝기초</span>'
+            )
+            if design_input is not None:
+                m_lbl_s = unit_sys.moment_label
+                f_lbl_s = unit_sys.force_label
+                s_lbl_s = unit_sys.bearing_label
+                gov_in_s = max(
+                    design_input.crane_loads.active_in_service_cases(),
+                    key=lambda c: abs(c.M_overturning_kNm),
+                )
+                gov_out_s = max(
+                    design_input.crane_loads.active_out_of_service_cases(),
+                    key=lambda c: abs(c.M_overturning_kNm),
+                )
+                in_m_s = unit_sys.kNm_to_moment(gov_in_s.M_overturning_kNm)
+                out_m_s = unit_sys.kNm_to_moment(gov_out_s.M_overturning_kNm)
+                out_h_s = unit_sys.kN_to_force(gov_out_s.H_horizontal_kN)
+                cond_detail = (
+                    f"qa={unit_sys.kPa_to_bearing(soil_cfg.allowable_bearing_kPa):,.1f} {escape(s_lbl_s)} · μ={soil_cfg.friction_coeff_mu:.2f}"
+                    if foundation_mode == "spread"
+                    else f"{escape('/'.join(p.name.replace(' (A종)', '') for p in design_input.candidate_piles))} · 선단 {escape(selected_tip_preset.layer_name)}"
+                )
+                combo_pill_top = (
+                    '<span style="background:#FEF3C7; color:#92400E; border:1px solid #F59E0B; '
+                    'padding:1px 8px; border-radius:999px; font-weight:800; font-size:0.73rem;">⚡ 1.2D+1.6TC 포함</span>'
+                    if design_input.design_constraints.include_conservative_16_combo
+                    else '<span style="background:var(--color-bg-subtle); color:var(--color-text-muted); '
+                    'border:1px solid var(--color-border-default); padding:1px 8px; border-radius:999px; '
+                    'font-weight:700; font-size:0.73rem;">KDS 기본 조합</span>'
+                )
+                st.markdown(
+                    f'<div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; '
+                    f'background:var(--color-bg-surface); border:1px solid var(--color-border-default); '
+                    f'border-radius:var(--radius-lg); padding:6px 12px; margin:0 0 0.4rem 0; font-size:0.78rem; color:var(--color-text-secondary);">'
+                    f'<div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">'
+                    f'{fmode_pill}'
+                    f'<b style="color:var(--color-text-primary);">{escape(design_input.project_info.name)}</b>'
+                    f'<span style="color:var(--color-border-strong);">|</span>'
+                    f'<span>{cond_detail}</span>'
+                    f'<span style="color:var(--color-border-strong);">|</span>'
+                    f'<span>가동 M=<b>{in_m_s:,.0f}</b> · 비가동 M=<b>{out_m_s:,.0f}</b> {escape(m_lbl_s)} (H={out_h_s:,.0f} {escape(f_lbl_s)})</span>'
+                    f'</div>'
+                    f'<div style="display:flex; align-items:center; gap:6px;">'
+                    f'<span style="color:var(--color-text-muted); font-size:0.74rem;">fck={design_input.design_constraints.fck_MPa:.0f} MPa</span>'
+                    f'{combo_pill_top}'
+                    f'</div></div>',
+                    unsafe_allow_html=True,
+                )
 
         tab_auto, tab_expert, tab_crane_db, tab_opinion, tab_kds = st.tabs([
             "1. 자동 최적 설계 · 판정",
@@ -2375,40 +2442,33 @@ def render() -> None:
             st.session_state["tc_man_coords_ver"] = st.session_state.get("tc_man_coords_ver", 0) + 1
 
         # =====================================================================
-        # TAB 1: STEP 0 (기초형식·기종·단위·말뚝/지내력) → STEP 1 (하중표) → STEP 2 (Top 3 결과)
+        # TAB 1: 자동 최적 설계 실행 및 STEP 2 (Top 3 결과 · 상세 검토)
         # =====================================================================
         with tab_auto:
-            (
-                design_input,
-                head_cond,
-                unit_sys,
-                selected_tip_preset,
-                trigger_calc,
-                foundation_mode,
-                soil_cfg,
-            ) = _render_step_inputs_top_down(consts, state_si)
-
-            with header_slot:
-                mode_badge = "🔓 전문가 모드 활성" if is_admin_unlocked() else "🔒 일반 검토 모드"
-                if foundation_mode == "spread":
-                    render_topbar(
-                        badge_text="KDS 11 50 05 / KDS 14 20 기준 적용",
-                        status_text=f"지내력기초 모드 · 단위계: {unit_sys.force}/{unit_sys.dist} · {mode_badge}",
+            with st.container(border=True, key="dw_auto_calc_bar"):
+                act_c1, act_c2 = st.columns([2.6, 1.4], gap="small", vertical_alignment="center")
+                with act_c1:
+                    if foundation_mode == "spread":
+                        st.caption(
+                            "💡 지내력기초 자동 최적화 추천 기준: **할증 없음 (`1.0×qa`)** · "
+                            "**최소 5% 안전여유 (`D/C < 0.95`)**  \n"
+                            "**표준규격 우선 (`7.0~8.0×1.5 / 8.5×1.6 / 9.0×1.7 / 9.5×1.9 / 10.0×2.1m`)** · "
+                            "**강체 형상비 (`4.0 ≤ 폭/두께 ≤ 6.0`)**"
+                        )
+                    else:
+                        st.caption(
+                            "💡 자동 최적화 추천 기준: **5본 → 9본 우선** (5본 과소 시 7본 보완) · "
+                            "**최소 5% 안전여유 (`D/C < 0.95`)**  \n"
+                            "**표준규격 우선 (`7.0~8.0×1.5 / 8.5×1.6 / 9.0×1.7 / 9.5×1.9 / 10.0×2.1m`)** · "
+                            "**강체 형상비 (`4.0 ≤ 폭/두께 ≤ 6.0`)**"
+                        )
+                with act_c2:
+                    trigger_calc = st.button(
+                        "🧮 지내력기초 설계 계산 실행" if foundation_mode == "spread" else "🧮 설계 계산 실행",
+                        type="primary",
+                        width="stretch",
+                        key="tc_btn_run_auto_calc_top",
                     )
-                    render_page_header(
-                        title="타워크레인 지내력기초(직접기초) 구조검토 시스템",
-                        subtitle="360° 2D 무인장 접지압·전도(편심)·활동 안정성 및 KDS 14 20 단면 자동 최적 설계 · A4 구조검토의견서",
-                    )
-                else:
-                    render_topbar(
-                        badge_text=f"{consts.design_code} 기준 적용",
-                        status_text=f"PHC 말뚝기초 모드 · 단위계: {unit_sys.force}/{unit_sys.dist} · {mode_badge}",
-                    )
-                    render_page_header(
-                        title="타워크레인 PHC 말뚝기초 구조검토 시스템",
-                        subtitle="PHC D500·D600 중심 1본 + 외곽 1.25D 자동 최적 설계 · 고유 기종 DB · A4 구조검토의견서",
-                    )
-                _render_disclaimer_banner(consts.disclaimer_text)
 
             if foundation_mode == "spread":
                 if design_input is not None:
