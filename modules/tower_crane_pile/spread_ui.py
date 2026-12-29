@@ -1354,14 +1354,47 @@ def render_spread_expert_workspace(
                     if midas_ctx.get("has_results"):
                         ctx_store = st.session_state.setdefault("tc_sp_midas_verified_ctx", {})
                         ctx_store[_spread_midas_geom_sig(m_eval)] = midas_ctx
+                        c_data_live = midas_ctx["contour_data"]
+                        avail_angs_live: list[int] = [int(a) for a in (c_data_live.get("available_angles_deg") or [])]
+                        gov_ang_live = c_data_live.get("gov_angle_deg")
+
+                        st.markdown("##### ③ MIDAS GEN NX 해석 컨투어 미리보기 (접지압 · 상/하부 휨모멘트)")
+                        ct_mode_arg = "envelope"
+                        ct_ang_arg: int | None = None
+                        if avail_angs_live:
+                            n_a_lbl = f"{len(avail_angs_live)}방위"
+                            mc_m1, mc_m2 = st.columns([1.8, 1.2], gap="small")
+                            with mc_m1:
+                                mode_opt = st.radio(
+                                    "컨투어 표시 기준",
+                                    options=[f"전 방위 포락 ({n_a_lbl} 최대값 중첩)", "방위별 개별 분포 (단일 선회각)"],
+                                    horizontal=True,
+                                    key=f"tc_sp_ct_mode_{sel_m_idx}",
+                                    label_visibility="collapsed",
+                                )
+                            if mode_opt.startswith("방위별"):
+                                ct_mode_arg = "angle"
+                                def_idx = avail_angs_live.index(int(gov_ang_live)) if (gov_ang_live is not None and int(gov_ang_live) in avail_angs_live) else 0
+                                with mc_m2:
+                                    ct_ang_arg = st.selectbox(
+                                        "선회각 선택 (θ)",
+                                        options=avail_angs_live,
+                                        index=def_idx,
+                                        format_func=lambda a: f"선회각 θ = {a}°{' (지배)' if (gov_ang_live is not None and a == int(gov_ang_live)) else ''}",
+                                        key=f"tc_sp_ct_ang_{sel_m_idx}",
+                                        label_visibility="collapsed",
+                                    )
+
                         svgs_live = build_spread_midas_contour_pack_svgs(
                             evaluation=m_eval,
                             design_input=m_input,
-                            contour_data=midas_ctx["contour_data"],
+                            contour_data=c_data_live,
                             unit_sys=m_unit,
+                            mode=ct_mode_arg,
+                            angle_deg=ct_ang_arg,
                             svg_width=340,
                             svg_height=345,
-                            uid_prefix=f"tc_sp_live_{sel_m_idx}",
+                            uid_prefix=f"tc_sp_live_{sel_m_idx}_{ct_mode_arg}_{ct_ang_arg}",
                         )
                         active_svgs = [
                             s for s in (
@@ -1372,14 +1405,15 @@ def render_spread_expert_workspace(
                             if s
                         ]
                         if active_svgs:
-                            st.markdown("##### ③ MIDAS GEN NX 해석 컨투어 미리보기 (접지압 · 상/하부 휨모멘트 포락)")
                             ct_cols = st.columns(len(active_svgs), gap="small")
                             for col_ct, svg_html in zip(ct_cols, active_svgs):
                                 with col_ct:
                                     st.markdown(svg_html, unsafe_allow_html=True)
+                            if svgs_live.get("mode_note"):
+                                st.caption(f"💡 {svgs_live['mode_note']}")
                         st.info(
                             "📎 **검토의견서 자동 연동 완료:** 본 MIDAS GEN NX 2차 FEM 결과(최종 배근 판정 · 컨투어 3종 · 비교표)가 "
-                            "`4. 구조검토의견서 (A4)` 탭의 갑지 및 **[별첨 3]**에 자동 연결되었습니다."
+                            "`4. 구조검토의견서 (A4)` 탭의 갑지 및 `[별첨 3]` 에 자동 연결되었습니다."
                         )
 
 
@@ -1435,8 +1469,10 @@ def render_spread_opinion_report_tab(
     has_matched_midas = bool(matched_midas_ctx and matched_midas_ctx.get("has_results"))
     inc_midas_report = False
     midas_shot_uri: str | None = None
+    rep_ct_mode = "envelope"
+    rep_ct_ang: int | None = None
     if has_matched_midas:
-        mc_chk1, mc_chk2 = st.columns([1.8, 1.6], gap="small")
+        mc_chk1, mc_chk2, mc_chk3 = st.columns([1.6, 1.0, 1.3], gap="small")
         with mc_chk1:
             inc_midas_report = st.checkbox(
                 "MIDAS GEN NX 2차 FEM 최종 배근 채택 · 컨투어 검증서([별첨 3]) 수록",
@@ -1445,6 +1481,24 @@ def render_spread_opinion_report_tab(
                 help="갑지 배근표·종합의견에 GEN NX 2차 FEM 검증 배근을 반영하고, 접지압·상/하부 휨모멘트 컨투어 및 비교표를 [별첨 3]으로 자동 수록합니다.",
             )
         with mc_chk2:
+            if inc_midas_report:
+                rep_avail_angs = [int(a) for a in (matched_midas_ctx.get("contour_data", {}).get("available_angles_deg") or [])]
+                rep_gov_ang = matched_midas_ctx.get("contour_data", {}).get("gov_angle_deg")
+                view_opts: list[tuple[str, str, int | None]] = [
+                    (f"전 방위 포락 ({len(rep_avail_angs)}방위 중첩)" if len(rep_avail_angs) >= 2 else "전 조합 포락", "envelope", None)
+                ]
+                for av in rep_avail_angs:
+                    lbl_a = f"단일 θ={av}°{' (지배)' if (rep_gov_ang is not None and av == int(rep_gov_ang)) else ''}"
+                    view_opts.append((lbl_a, "angle", av))
+                sel_view = st.selectbox(
+                    "별첨 3 초기 컨투어 뷰",
+                    options=view_opts,
+                    format_func=lambda x: x[0],
+                    key="tc_sp_rep_midas_ct_view",
+                    label_visibility="collapsed",
+                )
+                rep_ct_mode, rep_ct_ang = sel_view[1], sel_view[2]
+        with mc_chk3:
             if inc_midas_report:
                 up_shot = st.file_uploader(
                     "MIDAS GEN NX 원본 화면 캡처 추가 첨부 (선택, PNG/JPG)",
@@ -1458,7 +1512,7 @@ def render_spread_opinion_report_tab(
                     midas_shot_uri = f"data:{mime_img};base64,{base64.b64encode(raw_img).decode('ascii')}"
         st.caption(
             "✅ **MIDAS GEN NX 2차 FEM 해석 결과가 연결되었습니다.** "
-            "(필요 시 우측 파일 업로더로 GEN NX 프로그램 화면 캡처를 [별첨 3]에 함께 첨부할 수 있습니다.)"
+            "(HTML 미리보기·다운로드 파일 내 `[별첨 3]` 상단 버튼으로도 포락 ↔ 방위별(0°~315°) 전환 후 PDF 출력이 가능합니다.)"
         )
     else:
         st.caption(
@@ -1561,6 +1615,8 @@ def render_spread_opinion_report_tab(
         adopt_midas_rebar=bool(inc_midas_report),
         include_midas_appendix=bool(inc_midas_report),
         midas_screenshot_data_uri=midas_shot_uri,
+        midas_contour_mode=rep_ct_mode,
+        midas_contour_angle_deg=rep_ct_ang,
     )
 
     today_tag = datetime.now().strftime("%Y%m%d")

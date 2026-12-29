@@ -144,6 +144,8 @@ def build_spread_opinion_report(
     adopt_midas_rebar: bool = True,
     include_midas_appendix: bool = True,
     midas_screenshot_data_uri: Optional[str] = None,
+    midas_contour_mode: str = "envelope",
+    midas_contour_angle_deg: Optional[int] = None,
 ) -> str:
     """지내력기초(직접기초) A4 구조검토의견서 HTML 생성 (갑지 + 별첨 1·2 + 선택 별첨 3 MIDAS GEN NX FEM 검증서)."""
     consts = constants or load_design_constants()
@@ -379,7 +381,13 @@ def build_spread_opinion_report(
     <div class="sec-title">■ 360° 주요 선회각별 지반 접지압 · 유효접지율 · 전도 안전율 요약 (비가동시 지배 기준)</div>
     <table>
       <colgroup>
-        <col style="width:10%;"><col style="width:16%;"><col style="width:16%;"><col style="width:14%;"><col style="width:22%;"><col style="width:12%;"><col style="width:10%;">
+        <col style="width:calc(100% * 14 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 20 / 144);">
+        <col style="width:calc(100% * 32 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 14 / 144);">
       </colgroup>
       <thead>
         <tr>
@@ -402,11 +410,17 @@ def build_spread_opinion_report(
     <div style="font-size:13.5px; font-weight:900; color:#14233c;">[별첨 2] KDS 11 50 05 / 14 20 지반안정 · 단면 상세 검토 근거</div>
   </div>
 
+  <!-- 별첨 2 전체 표: 144등분 공통 열 축 정렬 (28 | 52 | 68 | 84 | 100 | 116 | 144) -->
   <div class="report-sec keep-together">
     <div class="sec-title">■ 1. 적용 타워크레인 작용하중 상세 (단위: {escape(f_lbl)}, {escape(m_lbl)})</div>
     <table>
       <colgroup>
-        <col style="width:24%;"><col style="width:15%;"><col style="width:14%;"><col style="width:13%;"><col style="width:14%;"><col style="width:20%;">
+        <col style="width:calc(100% * 28 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 44 / 144);">
       </colgroup>
       <thead>
         <tr>
@@ -426,7 +440,14 @@ def build_spread_opinion_report(
     <div class="sec-title">■ 2. KDS 11 50 05 지반안정성 · KDS 14 20 기초판 단면 검토 결과</div>
     <table>
       <colgroup>
-        <col style="width:9%;"><col style="width:28%;"><col style="width:11%;"><col style="width:11%;"><col style="width:8%;"><col style="width:8%;"><col style="width:7%;"><col style="width:18%;">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 40 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
+        <col style="width:calc(100% * 10 / 144);">
+        <col style="width:calc(100% * 10 / 144);">
+        <col style="width:calc(100% * 28 / 144);">
       </colgroup>
       <thead>
         <tr>
@@ -441,7 +462,13 @@ def build_spread_opinion_report(
     <div class="sec-title">■ 3. 기초판 상·하부 휨철근 산정 근거 (KDS 14 20 20 · 피복 하부 {bot_cov_mm_rep:.0f} / 상부 {top_cov_mm_rep:.0f} mm)</div>
     <table>
       <colgroup>
-        <col style="width:18%;"><col style="width:13%;"><col style="width:13%;"><col style="width:11%;"><col style="width:12%;"><col style="width:12%;"><col style="width:21%;">
+        <col style="width:calc(100% * 28 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 28 / 144);">
       </colgroup>
       <thead>
         <tr>
@@ -498,37 +525,99 @@ def build_spread_opinion_report(
 
     # 4-2. 별첨 3: MIDAS GEN NX 2차 유한요소(Plate+Spring) 정밀해석 컨투어 및 검증서
     midas_appendix_html = ""
+    midas_ct_script_html = ""
     if has_midas_ctx and include_midas_appendix and midas_context is not None:
         m_meta = midas_context.get("model_meta", {})
         c_data = midas_context.get("contour_data", {})
-        svgs_pack = build_spread_midas_contour_pack_svgs(
-            evaluation=evaluation,
-            design_input=design_input,
-            contour_data=c_data,
-            unit_sys=us,
-            svg_width=310,
-            svg_height=315,
-            uid_prefix="tc_sp_rep_fem",
-        )
-        contour_cards: List[str] = []
-        for svg_key, cap_txt in (
-            ("bearing_svg", f"그림 3. 지반 접지압 (q=kv·δz) 컨투어 ({s_lbl})"),
-            ("bot_moment_svg", f"그림 4. 하부 휨모멘트 포락 컨투어 ({m_lbl}/m)"),
-            ("top_moment_svg", f"그림 5. 상부 휨모멘트 포락 컨투어 ({m_lbl}/m)"),
-        ):
-            svg_str = svgs_pack.get(svg_key)
-            if svg_str:
-                contour_cards.append(
-                    f'<div class="fig-box" style="padding:5px;">{svg_str}'
-                    f'<div class="fig-cap" style="font-size:8.2px;">{escape(cap_txt)}</div></div>'
-                )
-        contour_grid_html = ""
-        if contour_cards:
-            n_cols = len(contour_cards)
-            contour_grid_html = (
-                f'<div style="display:grid; grid-template-columns:repeat({n_cols}, 1fr); gap:8px; margin-bottom:8px;">'
-                f"{''.join(contour_cards)}</div>"
+        avail_angs_rep: List[int] = [int(a) for a in (c_data.get("available_angles_deg") or [])]
+        n_ang_rep = len(avail_angs_rep)
+        env_btn_lbl = f"{n_ang_rep}방위 포락(중첩)" if n_ang_rep >= 2 else "전 조합 포락"
+
+        init_ct_key = "envelope"
+        if midas_contour_mode == "angle" and avail_angs_rep:
+            cand_a = midas_contour_angle_deg if midas_contour_angle_deg is not None else c_data.get("gov_angle_deg")
+            if cand_a is not None and int(cand_a) in avail_angs_rep:
+                init_ct_key = f"ang_{int(cand_a)}"
+            else:
+                init_ct_key = f"ang_{avail_angs_rep[0]}"
+
+        def _render_contour_panel(panel_key: str, mode_arg: str, ang_arg: Optional[int], is_active: bool) -> str:
+            pack = build_spread_midas_contour_pack_svgs(
+                evaluation=evaluation,
+                design_input=design_input,
+                contour_data=c_data,
+                unit_sys=us,
+                mode=mode_arg,
+                angle_deg=ang_arg,
+                svg_width=310,
+                svg_height=315,
+                uid_prefix=f"tc_sp_rep_{panel_key}",
             )
+            mode_tag_cap = f"θ={ang_arg}°" if (mode_arg == "angle" and ang_arg is not None) else env_btn_lbl
+            cards: List[str] = []
+            for svg_key, cap_txt in (
+                ("bearing_svg", f"그림 3. 지반 접지압 (q=kv·δz) [{mode_tag_cap}] ({s_lbl})"),
+                ("bot_moment_svg", f"그림 4. 하부 휨모멘트 [{mode_tag_cap}] ({m_lbl}/m)"),
+                ("top_moment_svg", f"그림 5. 상부 휨모멘트 [{mode_tag_cap}] ({m_lbl}/m)"),
+            ):
+                svg_str = pack.get(svg_key)
+                if svg_str:
+                    cards.append(
+                        f'<div class="fig-box" style="padding:5px;">{svg_str}'
+                        f'<div class="fig-cap" style="font-size:8.0px;">{escape(cap_txt)}</div></div>'
+                    )
+            if not cards:
+                return ""
+            n_cols = len(cards)
+            disp_css = "block" if is_active else "none"
+            note_txt = str(pack.get("mode_note") or "")
+            note_html = (
+                f'<div style="font-size:8.1px; color:#475569; font-weight:700; margin-top:4px; text-align:right;">'
+                f'※ {escape(note_txt)}</div>'
+                if note_txt
+                else ""
+            )
+            return (
+                f'<div class="fem-ct-panel" data-ct-key="{panel_key}" style="display:{disp_css}; margin-bottom:8px;">'
+                f'<div style="display:grid; grid-template-columns:repeat({n_cols}, 1fr); gap:8px;">'
+                f"{''.join(cards)}</div>{note_html}</div>"
+            )
+
+        panel_entries: List[tuple[str, str, str, Optional[int]]] = [("envelope", env_btn_lbl, "envelope", None)]
+        for a_val in avail_angs_rep:
+            panel_entries.append((f"ang_{a_val}", f"{a_val}°", "angle", a_val))
+
+        panel_blocks: List[str] = []
+        btn_items: List[str] = []
+        for p_key, p_lbl, p_mode, p_ang in panel_entries:
+            blk = _render_contour_panel(p_key, p_mode, p_ang, is_active=(p_key == init_ct_key))
+            if blk:
+                panel_blocks.append(blk)
+                act_cls = " active" if p_key == init_ct_key else ""
+                btn_items.append(
+                    f'<button type="button" class="fem-ct-btn{act_cls}" data-ct-key="{p_key}" '
+                    f'onclick="setFemCtMode(\'{p_key}\')">{escape(p_lbl)}</button>'
+                )
+
+        contour_switcher_html = ""
+        if len(btn_items) > 1:
+            contour_switcher_html = (
+                '<div class="fem-ct-bar">'
+                '<span class="fem-ct-lbl">컨투어 표시 전환 (인쇄 시 선택한 뷰로 출력):</span>'
+                f'<div class="fem-ct-btns">{"".join(btn_items)}</div>'
+                "</div>"
+            )
+            midas_ct_script_html = """<script>
+function setFemCtMode(key) {
+  document.querySelectorAll('.fem-ct-panel').forEach(function(el) {
+    el.style.display = (el.getAttribute('data-ct-key') === key) ? 'block' : 'none';
+  });
+  document.querySelectorAll('.fem-ct-btn').forEach(function(btn) {
+    btn.classList.toggle('active', btn.getAttribute('data-ct-key') === key);
+  });
+}
+</script>"""
+        contour_grid_html = contour_switcher_html + "".join(panel_blocks)
 
         def _fmt_opt_num(val: Any, fmt: str, suffix: str = "") -> str:
             if val is None:
@@ -612,11 +701,17 @@ def build_spread_opinion_report(
 
   {contour_grid_html}
 
+  <!-- 별첨 3 전체 표: 144등분 공통 열 축 정렬 (40 | 72 | 90 | 108 | 144) -->
   <div class="report-sec keep-together">
     <div class="sec-title">■ 1. Phase 1 (강체 2D 무인장) vs Phase 2 (MIDAS GEN NX Plate+Spring) 정합성 비교</div>
     <table>
       <colgroup>
-        <col style="width:30%;"><col style="width:10%;"><col style="width:15%;"><col style="width:16%;"><col style="width:11%;"><col style="width:18%;">
+        <col style="width:calc(100% * 40 / 144);">
+        <col style="width:calc(100% * 14 / 144);">
+        <col style="width:calc(100% * 18 / 144);">
+        <col style="width:calc(100% * 18 / 144);">
+        <col style="width:calc(100% * 18 / 144);">
+        <col style="width:calc(100% * 36 / 144);">
       </colgroup>
       <thead>
         <tr>
@@ -631,7 +726,13 @@ def build_spread_opinion_report(
     <div class="sec-title">■ 2. 2차 FEM 판요소(PLATEFORCEUL) KDS 14 20 70 유효 설계대 휨철근 · 보강근(ADD) 최종 판정</div>
     <table>
       <colgroup>
-        <col style="width:15%;"><col style="width:10%;"><col style="width:24%;"><col style="width:10%;"><col style="width:14%;"><col style="width:19%;"><col style="width:8%;">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 16 / 144);">
+        <col style="width:calc(100% * 32 / 144);">
+        <col style="width:calc(100% * 18 / 144);">
+        <col style="width:calc(100% * 18 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 12 / 144);">
       </colgroup>
       <thead>
         <tr>
@@ -668,7 +769,23 @@ def build_spread_opinion_report(
 <head>
 <meta charset="utf-8">
 <title>구조검토의견서(타워크레인 지내력기초) - {escape(site_name)}</title>
-<style>{_common_tc_report_css()}</style>
+<style>{_common_tc_report_css()}
+  .fem-ct-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+    background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px;
+    padding: 5px 8px; margin-bottom: 7px;
+  }
+  .fem-ct-lbl { font-size: 8.6px; font-weight: 800; color: #334155; }
+  .fem-ct-btns { display: flex; flex-wrap: wrap; gap: 4px; }
+  .fem-ct-btn {
+    background: #ffffff; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px;
+    padding: 2.5px 7px; font-size: 8.4px; font-weight: 700; cursor: pointer;
+  }
+  .fem-ct-btn.active {
+    background: #137fec; color: #ffffff; border-color: #137fec;
+  }
+  @media print { .fem-ct-bar { display: none !important; } }
+</style>
 </head>
 <body>
 <div class="print-bar">
@@ -835,6 +952,7 @@ def build_spread_opinion_report(
 
 {appendix_html}
 {midas_appendix_html}
+{midas_ct_script_html}
 {_IFRAME_AUTOFIT_SCRIPT}
 </body>
 </html>"""

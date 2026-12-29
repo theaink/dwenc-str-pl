@@ -630,6 +630,8 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
     assert midas_ctx["has_results"] is True
     assert midas_ctx["contour_data"]["has_bearing"] is True
     assert midas_ctx["contour_data"]["has_moments"] is True
+    assert 45 in midas_ctx["contour_data"]["available_angles_deg"]
+    assert "45" in midas_ctx["contour_data"]["by_angle"]
     assert midas_ctx["final_rebar"]["any_add_needed"] is False
 
     svgs_pack = build_spread_midas_contour_pack_svgs(
@@ -637,10 +639,22 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
         design_input=default_input,
         contour_data=midas_ctx["contour_data"],
         unit_sys=us,
+        mode="envelope",
     )
     assert svgs_pack["bearing_svg"] and "<svg" in svgs_pack["bearing_svg"]
     assert svgs_pack["bot_moment_svg"] and "<svg" in svgs_pack["bot_moment_svg"]
     assert svgs_pack["top_moment_svg"] and "<svg" in svgs_pack["top_moment_svg"]
+    assert "포락" in (svgs_pack.get("mode_note") or "")
+
+    svgs_ang45 = build_spread_midas_contour_pack_svgs(
+        evaluation=ev,
+        design_input=default_input,
+        contour_data=midas_ctx["contour_data"],
+        unit_sys=us,
+        mode="angle",
+        angle_deg=45,
+    )
+    assert svgs_ang45["top_moment_svg"] and "θ=45°" in svgs_ang45["top_moment_svg"]
 
     html_rep = build_spread_opinion_report(
         project={"site_name": "테스트 현장"},
@@ -655,3 +669,6 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
     assert "MIDAS GEN NX 2차 FEM 검증 반영" in html_rep
     assert "그림 3. 지반 접지압" in html_rep
     assert "그림 4. 하부 휨모멘트" in html_rep
+    assert "setFemCtMode" in html_rep
+    assert "width:calc(100% * 40 / 144);" in html_rep
+    assert "width:calc(100% * 28 / 144);" in html_rep

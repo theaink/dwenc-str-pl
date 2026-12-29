@@ -14,6 +14,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 from typing import Any, Literal
@@ -2820,6 +2821,23 @@ def evaluate_spread_fem_add_rebar(
     return pd.DataFrame(rows), summary
 
 
+def _parse_lc_angle_deg(lc_name: Any) -> int | None:
+    """하중케이스명(예: SVC_OUT_45, SVC_OUT_45(ST), ULT2_135(ST), 1.2D+1.3W (45°))에서 선회각(도) 추출."""
+    s = str(lc_name or "").strip()
+    if not s:
+        return None
+    s_clean = re.sub(r"\([^()]*\)\s*$", "", s).strip()
+    m = re.search(r"_(\d{1,3})\s*$", s_clean)
+    if not m:
+        m = re.search(r"\((\d{1,3})\s*°\)", s)
+    if not m:
+        return None
+    val = int(m.group(1))
+    if 0 <= val <= 360:
+        return val % 360
+    return None
+
+
 def extract_spread_midas_contour_data(
     bundle: SpreadMidasModelBundle,
     kv_kN_per_m3: float,
@@ -2829,6 +2847,7 @@ def extract_spread_midas_contour_data(
 ) -> dict[str, Any]:
     """MIDAS GEN NX /post/TABLE 응답(DISPLACEMENTG, PLATEFORCEUL)에서
     A4 벡터 SVG 컨투어 렌더링용 요소별 접지압(q=kv·δz) 및 상·하부 휨모멘트(Mu*) 셀 데이터 추출 (SI 단위).
+    전 방위 포락(Envelope)과 개별 선회각(0°~315°)별 데이터를 모두 반환한다.
     """
     out: dict[str, Any] = {
         "has_bearing": False,
@@ -2838,6 +2857,7 @@ def extract_spread_midas_contour_data(
         "settle_max_mm": 0.0,
         "q_max_xy_m": (0.0, 0.0),
         "bearing_cells": [],
+        "bearing_envelope_cells": [],
         "bot_max_kNm_m": 0.0,
         "bot_max_xy_m": (0.0, 0.0),
         "bot_max_eid": None,
@@ -2847,6 +2867,9 @@ def extract_spread_midas_contour_data(
         "top_max_eid": None,
         "top_moment_cells": [],
         "pf_filter_mode": "대기",
+        "available_angles_deg": [],
+        "gov_angle_deg": None,
+        "by_angle": {},
     }
 
     elem_bounds = bundle.elem_bounds_xy_m
@@ -2862,7 +2885,59 @@ def extract_spread_midas_contour_data(
             for eid, (xc, yc) in bundle.elem_centers_xy_m.items()
         }
 
-    # 1) 지반 접지압 컨투어 (DISPLACEMENTG 지배 사용하중 케이스 기준 q = kv · max(0, -dz))
+    by_angle: dict[str, dict[str, Any]] = {}
+
+    def _ensure_angle_entry(ang: int) -> dict[str, Any]:
+        k = str(ang)
+        if k not in by_angle:
+            by_angle[k] = {
+                "angle_deg": ang,
+                "has_bearing": False,
+                "gov_disp_lc": "-",
+                "q_max_kPa": 0.0,
+                "settle_max_mm": 0.0,
+                "q_max_xy_m": (0.0, 0.0),
+                "bearing_cells": [],
+                "has_moments": False,
+                "bot_max_kNm_m": 0.0,
+                "bot_max_xy_m": (0.0, 0.0),
+                "bot_max_eid": None,
+                "bot_moment_cells": [],
+                "top_max_kNm_m": 0.0,
+                "top_max_xy_m": (0.0, 0.0),
+                "top_max_eid": None,
+                "top_moment_cells": [],
+            }
+        return by_angle[k]
+
+    def _build_bearing_from_df(df_sub: pd.DataFrame, col_node: str) -> tuple[list[dict[str, float]], float, tuple[float, float]]:
+        node_q_map: dict[int, float] = {}
+        max_q_node = 0.0
+        max_q_xy = (0.0, 0.0)
+        for n_raw, dz_m in zip(df_sub[col_node], df_sub["_dz_m"]):
+            try:
+                nid = int(float(n_raw))
+            except (TypeError, ValueError):
+                continue
+            q_val = max(0.0, -float(dz_m)) * float(kv_kN_per_m3)
+            if q_val > node_q_map.get(nid, -1.0):
+                node_q_map[nid] = q_val
+            if q_val >= max_q_node:
+                max_q_node = q_val
+                if nid in bundle.node_xy_m:
+                    max_q_xy = bundle.node_xy_m[nid]
+        cells: list[dict[str, float]] = []
+        for eid, (x0, y0, x1, y1) in elem_bounds.items():
+            nids_e = bundle.elem_node_ids.get(eid)
+            if nids_e:
+                q_vals = [node_q_map[n] for n in nids_e if n in node_q_map]
+                q_cell = sum(q_vals) / len(q_vals) if q_vals else 0.0
+            else:
+                q_cell = 0.0
+            cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(q_cell, 2)})
+        return cells, max_q_node, max_q_xy
+
+    # 1) 지반 접지압 컨투어 (DISPLACEMENTG: 전 방위 포락 + 지배 케이스 + 방위별 개별)
     if displacement_resp and elem_bounds:
         df_disp_raw, u_disp = parse_post_table_response(displacement_resp)
         df_disp = _filter_service_rows(df_disp_raw)
@@ -2880,30 +2955,8 @@ def extract_spread_midas_contour_data(
                 gov_lc = str(df_v.iloc[idx_min_dz][c_load]) if c_load else "ALL"
                 df_gov = df_v[df_v[c_load].astype(str) == gov_lc] if c_load else df_v
 
-                node_q_map: dict[int, float] = {}
-                max_q_node = 0.0
-                max_q_xy = (0.0, 0.0)
-                for n_raw, dz_m in zip(df_gov[c_node], df_gov["_dz_m"]):
-                    try:
-                        nid = int(float(n_raw))
-                    except (TypeError, ValueError):
-                        continue
-                    q_val = max(0.0, -float(dz_m)) * float(kv_kN_per_m3)
-                    node_q_map[nid] = q_val
-                    if q_val >= max_q_node:
-                        max_q_node = q_val
-                        if nid in bundle.node_xy_m:
-                            max_q_xy = bundle.node_xy_m[nid]
-
-                bearing_cells: list[dict[str, float]] = []
-                for eid, (x0, y0, x1, y1) in elem_bounds.items():
-                    nids_e = bundle.elem_node_ids.get(eid)
-                    if nids_e:
-                        q_vals = [node_q_map[n] for n in nids_e if n in node_q_map]
-                        q_cell = sum(q_vals) / len(q_vals) if q_vals else 0.0
-                    else:
-                        q_cell = 0.0
-                    bearing_cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(q_cell, 2)})
+                bearing_cells, max_q_node, max_q_xy = _build_bearing_from_df(df_gov, c_node)
+                env_cells, _, _ = _build_bearing_from_df(df_v, c_node)
 
                 if bearing_cells and max_q_node > 1e-6:
                     out["has_bearing"] = True
@@ -2912,13 +2965,35 @@ def extract_spread_midas_contour_data(
                     out["settle_max_mm"] = round((max_q_node / max(float(kv_kN_per_m3), 1e-6)) * 1000.0, 2)
                     out["q_max_xy_m"] = max_q_xy
                     out["bearing_cells"] = bearing_cells
+                    out["bearing_envelope_cells"] = env_cells
+                    gov_a = _parse_lc_angle_deg(gov_lc)
+                    if gov_a is not None:
+                        out["gov_angle_deg"] = gov_a
 
-    # 2) 상·하부 휨모멘트 포락 컨투어 (PLATEFORCEUL 전 계수하중케이스 요소별 포락)
+                if c_load:
+                    df_v["_ang"] = df_v[c_load].map(_parse_lc_angle_deg)
+                    for ang_val, df_ang in df_v.dropna(subset=["_ang"]).groupby("_ang"):
+                        ang_i = int(ang_val)
+                        idx_a_min = int(np.argmin(df_ang["_dz_m"].to_numpy(dtype=float)))
+                        lc_a = str(df_ang.iloc[idx_a_min][c_load])
+                        df_a_gov = df_ang[df_ang[c_load].astype(str) == lc_a]
+                        a_cells, a_qmax, a_xy = _build_bearing_from_df(df_a_gov, c_node)
+                        if a_cells and a_qmax > 1e-6:
+                            ent = _ensure_angle_entry(ang_i)
+                            ent["has_bearing"] = True
+                            ent["gov_disp_lc"] = lc_a
+                            ent["q_max_kPa"] = round(a_qmax, 2)
+                            ent["settle_max_mm"] = round((a_qmax / max(float(kv_kN_per_m3), 1e-6)) * 1000.0, 2)
+                            ent["q_max_xy_m"] = a_xy
+                            ent["bearing_cells"] = a_cells
+
+    # 2) 상·하부 휨모멘트 컨투어 (PLATEFORCEUL: 전 방위 포락 + 방위별 개별 포락)
     if plateforce_resp and elem_bounds:
         df_pf_raw, u_pf = parse_post_table_response(plateforce_resp)
         df_pf, pf_mode = _filter_plateforce_center_rows(df_pf_raw)
         out["pf_filter_mode"] = pf_mode
         c_elem = _find_col(df_pf, ["Elem", "ELEM", "Element"])
+        c_load_pf = _find_col(df_pf, ["Load", "LOAD", "LC"])
         c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
         c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
         c_mxy = _find_col(df_pf, ["Mxy", "MXY"])
@@ -2935,8 +3010,17 @@ def extract_spread_midas_contour_data(
             bot_env_arr = np.maximum(np.maximum(0.0, mxx_k + mxy_a), np.maximum(0.0, myy_k + mxy_a))
             top_env_arr = np.maximum(np.maximum(0.0, -mxx_k + mxy_a), np.maximum(0.0, -myy_k + mxy_a))
 
+            lc_angles = (
+                [_parse_lc_angle_deg(v) for v in df_pf[c_load_pf]]
+                if c_load_pf
+                else [None] * n_r
+            )
+
             elem_bot_max: dict[int, float] = {}
             elem_top_max: dict[int, float] = {}
+            ang_bot_max: dict[int, dict[int, float]] = {}
+            ang_top_max: dict[int, dict[int, float]] = {}
+
             for idx_r, raw_el in enumerate(df_pf[c_elem]):
                 try:
                     eid = int(float(raw_el))
@@ -2950,22 +3034,38 @@ def extract_spread_midas_contour_data(
                     elem_bot_max[eid] = bv
                 if tv > elem_top_max.get(eid, -1.0):
                     elem_top_max[eid] = tv
+                ang_r = lc_angles[idx_r]
+                if ang_r is not None:
+                    ab = ang_bot_max.setdefault(ang_r, {})
+                    at = ang_top_max.setdefault(ang_r, {})
+                    if bv > ab.get(eid, -1.0):
+                        ab[eid] = bv
+                    if tv > at.get(eid, -1.0):
+                        at[eid] = tv
 
-            bot_cells: list[dict[str, float]] = []
-            top_cells: list[dict[str, float]] = []
-            b_peak, b_xy, b_eid = 0.0, (0.0, 0.0), None
-            t_peak, t_xy, t_eid = 0.0, (0.0, 0.0), None
-            for eid, (x0, y0, x1, y1) in elem_bounds.items():
-                bv = elem_bot_max.get(eid, 0.0)
-                tv = elem_top_max.get(eid, 0.0)
-                bot_cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(bv, 2)})
-                top_cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(tv, 2)})
-                cx_e, cy_e = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
-                if bv >= b_peak:
-                    b_peak, b_xy, b_eid = bv, (cx_e, cy_e), eid
-                if tv >= t_peak:
-                    t_peak, t_xy, t_eid = tv, (cx_e, cy_e), eid
+            def _pack_moment_cells(
+                eb_map: dict[int, float],
+                et_map: dict[int, float],
+            ) -> tuple[list[dict[str, float]], list[dict[str, float]], float, tuple[float, float], int | None, float, tuple[float, float], int | None]:
+                b_cells: list[dict[str, float]] = []
+                t_cells: list[dict[str, float]] = []
+                b_pk, b_xy, b_id = 0.0, (0.0, 0.0), None
+                t_pk, t_xy, t_id = 0.0, (0.0, 0.0), None
+                for eid, (x0, y0, x1, y1) in elem_bounds.items():
+                    bv = eb_map.get(eid, 0.0)
+                    tv = et_map.get(eid, 0.0)
+                    b_cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(bv, 2)})
+                    t_cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(tv, 2)})
+                    cx_e, cy_e = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+                    if bv >= b_pk:
+                        b_pk, b_xy, b_id = bv, (cx_e, cy_e), eid
+                    if tv >= t_pk:
+                        t_pk, t_xy, t_id = tv, (cx_e, cy_e), eid
+                return b_cells, t_cells, b_pk, b_xy, b_id, t_pk, t_xy, t_id
 
+            bot_cells, top_cells, b_peak, b_xy, b_eid, t_peak, t_xy, t_eid = _pack_moment_cells(
+                elem_bot_max, elem_top_max
+            )
             if bot_cells:
                 out["has_moments"] = True
                 out["bot_max_kNm_m"] = round(b_peak, 2)
@@ -2977,6 +3077,30 @@ def extract_spread_midas_contour_data(
                 out["top_max_eid"] = t_eid
                 out["top_moment_cells"] = top_cells
 
+            for ang_i in sorted(set(ang_bot_max.keys()) | set(ang_top_max.keys())):
+                ab_c, at_c, ab_pk, ab_xy, ab_id, at_pk, at_xy, at_id = _pack_moment_cells(
+                    ang_bot_max.get(ang_i, {}), ang_top_max.get(ang_i, {})
+                )
+                if ab_c:
+                    ent = _ensure_angle_entry(ang_i)
+                    ent["has_moments"] = True
+                    ent["bot_max_kNm_m"] = round(ab_pk, 2)
+                    ent["bot_max_xy_m"] = ab_xy
+                    ent["bot_max_eid"] = ab_id
+                    ent["bot_moment_cells"] = ab_c
+                    ent["top_max_kNm_m"] = round(at_pk, 2)
+                    ent["top_max_xy_m"] = at_xy
+                    ent["top_max_eid"] = at_id
+                    ent["top_moment_cells"] = at_c
+
+    avail_angs = sorted(int(k) for k in by_angle.keys())
+    out["available_angles_deg"] = avail_angs
+    out["by_angle"] = by_angle
+    if out["gov_angle_deg"] is None and avail_angs:
+        out["gov_angle_deg"] = max(
+            avail_angs,
+            key=lambda a: (by_angle[str(a)].get("q_max_kPa", 0.0), by_angle[str(a)].get("bot_max_kNm_m", 0.0)),
+        )
     return out
 
 

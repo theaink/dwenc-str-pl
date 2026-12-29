@@ -1045,6 +1045,8 @@ def build_spread_midas_contour_svg(
     scale_ref_disp: float,
     val_converter: Any = None,
     palette: str = "moment",
+    load_angle_deg: Optional[float] = None,
+    mode_badge: str = "",
     svg_width: int = 340,
     svg_height: int = 350,
     uid: str = "tc_fem_ct",
@@ -1102,14 +1104,21 @@ def build_spread_midas_contour_svg(
         f'font-family:\'Pretendard\',\'Malgun Gothic\',sans-serif;">',
         "<defs>",
         f'<linearGradient id="{uid}_grad" x1="0%" y1="0%" x2="100%" y2="0%">{grad_stops}</linearGradient>',
+        f'<marker id="{uid}_arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        f'<path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#1e293b"/></marker>',
         "</defs>",
         f'<rect x="0" y="0" width="{svg_width}" height="36" fill="#f8fafc"/>',
         f'<line x1="0" y1="36" x2="{svg_width}" y2="36" stroke="#e2e8f0" stroke-width="1"/>',
         f'<text x="10" y="15" font-size="10.2" font-weight="800" fill="#0f172a">{escape(title)}</text>',
-        f'<text x="10" y="29" font-size="8.3" font-weight="600" fill="#64748b">{escape(subtitle)}</text>',
+        f'<text x="10" y="29" font-size="8.0" font-weight="600" fill="#64748b">{escape(subtitle)}</text>',
         f'<text x="{svg_width - 10}" y="15" text-anchor="end" font-size="9.2" font-weight="800" fill="#b91c1c">'
         f'MAX {max_val_disp:,.1f} {escape(unit_label)}</text>',
     ]
+    if mode_badge:
+        parts.append(
+            f'<text x="{svg_width - 10}" y="29" text-anchor="end" font-size="7.8" font-weight="800" fill="#0369a1">'
+            f'[{escape(mode_badge)}]</text>'
+        )
 
     # Plate element cells
     for c in cells:
@@ -1139,6 +1148,25 @@ def build_spread_midas_contour_svg(
     )
     for lx_m, ly_m in mast_corners:
         parts.append(f'<circle cx="{tx(lx_m):.2f}" cy="{ty(ly_m):.2f}" r="2.2" fill="#0f172a"/>')
+
+    # Single-angle load direction arrow (boom / overturning direction)
+    if load_angle_deg is not None:
+        rad = math.radians(float(load_angle_deg))
+        ox_px = tx(float(geom.mast_offset_x_m))
+        oy_px = ty(float(geom.mast_offset_y_m))
+        arr_len = min(avail_w, avail_h) * 0.34
+        ax_end = ox_px + arr_len * math.cos(rad)
+        ay_end = oy_px - arr_len * math.sin(rad)
+        lbl_x = ox_px + (arr_len + 12.0) * math.cos(rad)
+        lbl_y = oy_px - (arr_len + 12.0) * math.sin(rad) + 3.0
+        parts.append(
+            f'<line x1="{ox_px:.2f}" y1="{oy_px:.2f}" x2="{ax_end:.2f}" y2="{ay_end:.2f}" '
+            f'stroke="#ffffff" stroke-width="4.2" stroke-linecap="round" stroke-opacity="0.85"/>'
+            f'<line x1="{ox_px:.2f}" y1="{oy_px:.2f}" x2="{ax_end:.2f}" y2="{ay_end:.2f}" '
+            f'stroke="#1e293b" stroke-width="2.0" stroke-linecap="round" marker-end="url(#{uid}_arr)"/>'
+            f'<text x="{lbl_x:.2f}" y="{lbl_y:.2f}" text-anchor="middle" font-size="8.6" font-weight="800" '
+            f'fill="#0f172a" stroke="#ffffff" stroke-width="2.6" paint-order="stroke">θ={int(round(load_angle_deg))}°</text>'
+        )
 
     # Peak value marker
     if max_val_disp > 1e-6:
@@ -1171,59 +1199,130 @@ def build_spread_midas_contour_pack_svgs(
     design_input: AutoDesignInput,
     contour_data: Dict[str, Any],
     unit_sys: Optional[UnitSystem] = None,
+    mode: str = "envelope",
+    angle_deg: Optional[int] = None,
     svg_width: int = 330,
     svg_height: int = 335,
     uid_prefix: str = "tc_fem",
 ) -> Dict[str, Optional[str]]:
-    """MIDAS GEN NX 해석 결과 기반 3종 벡터 컨투어(접지압 q · 하부 휨모멘트 · 상부 휨모멘트) SVG 생성."""
+    """MIDAS GEN NX 해석 결과 기반 3종 벡터 컨투어(접지압 q · 하부 휨모멘트 · 상부 휨모멘트) SVG 생성.
+
+    - mode='envelope': 전 방위(8방위 0°~315° 등) 하중조합의 요소별 최대값 중첩(Envelope) 분포
+    - mode='angle': 선택한 단일 선회각(angle_deg) 작용 시의 접지압 · 상/하부 휨모멘트 분포 (+ 방향 화살표)
+    """
     us = unit_sys or UnitSystem()
     s_lbl = us.bearing_label
     m_lbl = f"{us.moment_label}/m"
+    avail_angs: List[int] = list(contour_data.get("available_angles_deg") or [])
+    by_angle: Dict[str, Dict[str, Any]] = contour_data.get("by_angle") or {}
+    n_ang = len(avail_angs)
+    ang_span_txt = (
+        f"{n_ang}방위(0°~{max(avail_angs)}°)"
+        if n_ang >= 2
+        else "전 하중"
+    )
+
+    use_angle_mode = False
+    sel_ang: Optional[int] = None
+    src_data: Dict[str, Any] = contour_data
+    if mode == "angle" and by_angle:
+        cand_a = angle_deg if angle_deg is not None else contour_data.get("gov_angle_deg")
+        if cand_a is not None and str(int(cand_a)) in by_angle:
+            sel_ang = int(cand_a)
+            src_data = by_angle[str(sel_ang)]
+            use_angle_mode = True
+        elif avail_angs:
+            sel_ang = int(avail_angs[0])
+            src_data = by_angle[str(sel_ang)]
+            use_angle_mode = True
+
+    mode_badge = (
+        f"단일 θ={sel_ang}°"
+        if use_angle_mode and sel_ang is not None
+        else (f"{n_ang}방위 포락" if n_ang >= 2 else "포락 중첩")
+    )
+    mode_note = (
+        f"단일 선회각 θ = {sel_ang}° 작용 시의 지반 접지압(사용) 및 상·하부 휨모멘트(계수) 분포입니다 (화살표 = 전도모멘트 작용 방향)."
+        if use_angle_mode and sel_ang is not None
+        else f"{ang_span_txt} 전 방향 하중조합의 요소별 최대값을 1장에 중첩한 포락(Envelope) 분포입니다 (4방향 동시 작용 아님)."
+    )
+
     result: Dict[str, Optional[str]] = {
         "bearing_svg": None,
         "bot_moment_svg": None,
         "top_moment_svg": None,
+        "mode_note": mode_note,
+        "mode_badge": mode_badge,
     }
 
-    if contour_data.get("has_bearing") and contour_data.get("bearing_cells"):
-        q_max_disp = us.kPa_to_bearing(float(contour_data.get("q_max_kPa", 0.0)))
-        qa_disp = us.kPa_to_bearing(evaluation.soil.allowable_bearing_kPa)
-        settle_mm = float(contour_data.get("settle_max_mm", 0.0))
-        gov_lc = str(contour_data.get("gov_disp_lc", "-"))
+    # 공통 컬러 스케일 기준 (방위별 전환 시에도 색상 강도 직관 비교 가능)
+    qa_disp = us.kPa_to_bearing(evaluation.soil.allowable_bearing_kPa)
+    global_q_disp = us.kPa_to_bearing(float(contour_data.get("q_max_kPa", 0.0)))
+    global_b_disp = us.kNm_to_moment(float(contour_data.get("bot_max_kNm_m", 0.0)))
+    global_t_disp = us.kNm_to_moment(float(contour_data.get("top_max_kNm_m", 0.0)))
+
+    b_cells_src = (
+        src_data.get("bearing_cells")
+        if use_angle_mode
+        else (contour_data.get("bearing_envelope_cells") or contour_data.get("bearing_cells"))
+    )
+    if src_data.get("has_bearing") and b_cells_src:
+        q_max_disp = us.kPa_to_bearing(float(src_data.get("q_max_kPa", 0.0)))
+        settle_mm = float(src_data.get("settle_max_mm", 0.0))
+        gov_lc = str(src_data.get("gov_disp_lc", "-"))
+        q_sub = (
+            f"{gov_lc} · 최대 침하 {settle_mm:.2f} mm"
+            if use_angle_mode
+            else f"{ang_span_txt} 포락 · 최대 침하 {settle_mm:.2f} mm"
+        )
         result["bearing_svg"] = build_spread_midas_contour_svg(
             evaluation=evaluation,
             design_input=design_input,
-            cells=contour_data["bearing_cells"],
+            cells=b_cells_src,
             title="① 지반 접지압 (q = kv·δz)",
-            subtitle=f"지배 {gov_lc} · 최대 침하 {settle_mm:.2f} mm",
+            subtitle=q_sub,
             unit_label=s_lbl,
             max_val_disp=q_max_disp,
-            max_xy_m=contour_data.get("q_max_xy_m", (0.0, 0.0)),
-            scale_ref_disp=max(qa_disp, q_max_disp, 1.0),
+            max_xy_m=src_data.get("q_max_xy_m", (0.0, 0.0)),
+            scale_ref_disp=max(qa_disp, global_q_disp, q_max_disp, 1.0),
             val_converter=us.kPa_to_bearing,
             palette="bearing",
+            load_angle_deg=float(sel_ang) if use_angle_mode and sel_ang is not None else None,
+            mode_badge=mode_badge,
             svg_width=svg_width,
             svg_height=svg_height,
             uid=f"{uid_prefix}_q",
         )
 
-    if contour_data.get("has_moments") and contour_data.get("bot_moment_cells"):
-        b_max_disp = us.kNm_to_moment(float(contour_data.get("bot_max_kNm_m", 0.0)))
-        t_max_disp = us.kNm_to_moment(float(contour_data.get("top_max_kNm_m", 0.0)))
-        b_eid = contour_data.get("bot_max_eid")
-        t_eid = contour_data.get("top_max_eid")
+    if src_data.get("has_moments") and src_data.get("bot_moment_cells"):
+        b_max_disp = us.kNm_to_moment(float(src_data.get("bot_max_kNm_m", 0.0)))
+        t_max_disp = us.kNm_to_moment(float(src_data.get("top_max_kNm_m", 0.0)))
+        b_eid = src_data.get("bot_max_eid")
+        t_eid = src_data.get("top_max_eid")
+        b_sub = (
+            f"θ={sel_ang}° 계수조합 · 최대 Elem #{b_eid}"
+            if (use_angle_mode and b_eid)
+            else (f"{ang_span_txt} 최대 포락 · Elem #{b_eid}" if b_eid else f"{ang_span_txt} 최대 포락")
+        )
+        t_sub = (
+            f"θ={sel_ang}° 계수조합 · 최대 Elem #{t_eid}"
+            if (use_angle_mode and t_eid)
+            else (f"{ang_span_txt} 최대 포락 · Elem #{t_eid}" if t_eid else f"{ang_span_txt} 최대 포락")
+        )
         result["bot_moment_svg"] = build_spread_midas_contour_svg(
             evaluation=evaluation,
             design_input=design_input,
-            cells=contour_data["bot_moment_cells"],
+            cells=src_data["bot_moment_cells"],
             title="② 하부 휨모멘트 (Mu,bot*)",
-            subtitle=f"전 계수조합 포락 · 국부최대 Elem #{b_eid}" if b_eid else "전 계수조합 포락",
+            subtitle=b_sub,
             unit_label=m_lbl,
             max_val_disp=b_max_disp,
-            max_xy_m=contour_data.get("bot_max_xy_m", (0.0, 0.0)),
-            scale_ref_disp=max(b_max_disp, 1.0),
+            max_xy_m=src_data.get("bot_max_xy_m", (0.0, 0.0)),
+            scale_ref_disp=max(global_b_disp, b_max_disp, 1.0),
             val_converter=us.kNm_to_moment,
             palette="moment",
+            load_angle_deg=float(sel_ang) if use_angle_mode and sel_ang is not None else None,
+            mode_badge=mode_badge,
             svg_width=svg_width,
             svg_height=svg_height,
             uid=f"{uid_prefix}_mb",
@@ -1231,15 +1330,17 @@ def build_spread_midas_contour_pack_svgs(
         result["top_moment_svg"] = build_spread_midas_contour_svg(
             evaluation=evaluation,
             design_input=design_input,
-            cells=contour_data["top_moment_cells"],
+            cells=src_data["top_moment_cells"],
             title="③ 상부 휨모멘트 (Mu,top*)",
-            subtitle=f"전 계수조합 포락 · 국부최대 Elem #{t_eid}" if t_eid else "전 계수조합 포락",
+            subtitle=t_sub,
             unit_label=m_lbl,
             max_val_disp=t_max_disp,
-            max_xy_m=contour_data.get("top_max_xy_m", (0.0, 0.0)),
-            scale_ref_disp=max(t_max_disp, 1.0),
+            max_xy_m=src_data.get("top_max_xy_m", (0.0, 0.0)),
+            scale_ref_disp=max(global_t_disp, t_max_disp, 1.0),
             val_converter=us.kNm_to_moment,
             palette="top_moment",
+            load_angle_deg=float(sel_ang) if use_angle_mode and sel_ang is not None else None,
+            mode_badge=mode_badge,
             svg_width=svg_width,
             svg_height=svg_height,
             uid=f"{uid_prefix}_mt",
