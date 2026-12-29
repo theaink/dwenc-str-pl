@@ -2,10 +2,10 @@
 
 다른 PC에서 `git clone https://github.com/theaink/dwenc-str-pl.git` 후 바로 이어서 개발·검토할 수 있도록 현재 구현 상태, 설계 기준, 검증 결과, 다음 작업 후보를 정리한 문서입니다.
 
-- **최종 업데이트:** 2026-12-29 (`main` 브랜치, 최신 커밋 `7446093` 기준)
+- **최종 업데이트:** 2026-12-30 (`main` 브랜치, 최신 커밋 `30550c8` 이후 핸드오프 반영 기준)
 - **GitHub 저장소:** `https://github.com/theaink/dwenc-str-pl.git`
 - **배포 주소:** `https://dwenc-str-pl.streamlit.app/` *(하위 모듈만 수정된 커밋 반영 시 앱 우측 하단 `Manage app → ⋮ → Reboot app` 권장)*
-- **테스트 검증 상태:** `pytest -q` → **55 passed, 2 skipped (실패 0건, 100% 통과)** *(standalone 대조 2건은 외부 폴더 부재 시 자동 skip)*
+- **테스트 검증 상태:** 2026-12-29 기준 `pytest -q` 55 passed / 2 skipped 이후, 2026-12-30 추가 테스트(`test_midas_gen_nx.py` #14~#16: 마스트 편심·회전, 픽싱앵글 패치 분산, KDS 유효 설계대, 방위별 컨투어·별첨 3·144격자 검증)는 Python 미설치 PC 작업으로 미실행 — **다음 Python 환경 PC에서 `pytest -q` 1회 실행 권장**.
 
 ---
 
@@ -33,9 +33,13 @@ python -m venv .venv
 
 | 모듈 | 경로 | 핵심 기능 | 레이아웃 / 문서 |
 | :--- | :--- | :--- | :--- |
-| **1. 장비하중 검토** | `modules/equip_load/` | 슬래브 위 건설장비 운행 검토, 장비 DB(1,340+종) | 위→아래 STEP 4열 격자, A4 의견서(독립 문서정보) |
-| **2. 보 이어치기 검토** | `modules/beam_joint/` | RC 보 이어치기 전단마찰·철근 검토, DXF 자동 인식 | 위→아래 STEP 4열 격자, A4 의견서(독립 문서정보) |
-| **3. 타워크레인 기초** | `modules/tower_crane_pile/` | **PHC 말뚝기초 + 지내력기초(직접기초)** 듀얼 모드 자동 최적 설계, 비정형 CAD 스케치패드, 실시간 KDS 수식 엑셀(.xlsx), MIDAS GEN NX 실서버 연동(말뚝·지내력 모두 지원), A4 의견서, 검토 파일(`.json`) 저장·불러오기 | 상단 접이식 공통 입력 + 1줄 요약/저장·불러오기 바 + 5개 탭 |
+| **1. 장비 운행 구조검토** | `modules/equip_load/` | 슬래브 상부 장비 운행 및 아웃리거 구조검토 | 위→아래 STEP 4열 격자, A4 의견서(독립 문서정보) |
+| **2. RC 보 이어치기 보강 검토** | `modules/beam_joint/` | 수직·수평 이어치기 전단마찰 보강근 및 정착길이 산정, DXF 자동 인식 | 위→아래 STEP 4열 격자, A4 의견서(독립 문서정보) |
+| **3. 타워크레인 기초 검토** | `modules/tower_crane_pile/` | **지내력·말뚝기초 자동설계(수계산 및 MIDAS 연동)**, 비정형 CAD 스케치패드(마스트 편심·회전 포함), 실시간 KDS 수식 엑셀(.xlsx), MIDAS GEN NX 2차 FEM 컨투어·최종 배근 채택 및 A4 의견서(`[별첨 3]`), 검토 파일(`.json`) 저장·불러오기 | 상단 접이식 공통 입력 + 1줄 요약/저장·불러오기 바 + 5개 탭 |
+
+- **홈 화면 (`core/home.py`, `modules/registry.py`, 2026-12-30 정리 완료):**
+  - 우측 상단 통계 카드 3종(`운영 모듈 / 장비 DB / 확장 예정`) 삭제 및 `1,422종 DB` 태그 제거.
+  - 모듈 제목 단순화(`장비 운행 구조검토`, `RC 보 이어치기 보강 검토`, `타워크레인 기초 검토`) 및 1줄 간결 설명 + `word-break: keep-all` 적용.
 
 - **공통 규칙:**
   - 3개 모듈의 의견서 문서정보(`현장명 / 작성자 / 검토자 / 연락처`)는 **모듈별 독립 유지**.
@@ -76,24 +80,41 @@ python -m venv .venv
 
 ---
 
-## 4. MIDAS GEN NX 실서버 연동 검증 메모 (`adapters/midas_gen_nx.py`)
+## 4. MIDAS GEN NX 실서버 연동 검증 및 2026-12-30 고도화 내역 (`adapters/midas_gen_nx.py`, `spread_view.py`, `spread_opinion_report.py`, `spread_ui.py`)
 
-- **지내력기초 실서버 검증 완료 (2026-12-29):**
-  - **재질/두께명 16자 제한:** `/db/MATL` 명칭은 영문 16자 이내 필수 (`CONC_fck24`, `CAP_H1750` 적용 완료).
-  - **압축전담 무인장 스프링(`/db/NSPR`):** `ID=1 LINEAR` 수평 안정 스프링(`kh/kv`, 강체 이동·회전 방지) + `ID=2 COMP` (`DIR: 5` = `Dz-`, 하향 침하만 압축 저항) 실서버 통과 확인.
-  - **동시 재하 정적 케이스(`/db/STLD` + `/db/BODF` + `/db/CNLD`):** 비선형 `COMP` 스프링은 선형 중첩 불가하므로, `2방위(0°/45°)` 또는 `8방위(0°~315°, 비정형/인접기둥 시 자동 기본값)` 각각의 사용·계수 조합에 자중 계수(`-1.0/-1.2/-0.9`)와 크레인 하중을 동시 재하하고 포락 조합(`ENV_SVC`, `ENV_ULT`)을 별도 생성.
-  - **Streamlit Cloud(Linux) → Windows PC 저장 경로:** `/doc/SAVEAS` 기본 경로를 `C:\Users\Public\Documents\tc_spread_...mgbx` (PHC는 `tc_pile_...mgbx`)로 지정하고 UI에서 직접 변경 가능하도록 처리 완료.
-  - **`/post/TABLE` 결과 파싱 및 2차 FEM 보강근(ADD):** `PLATEFORCEUL` 중복·빈 헤더 자동 고유화 처리 완료. `DISPLACEMENTG`에서 $q_{\max} = k_v \cdot \delta_{z,\max}$ 및 면적 가중 접지율 역산, `PLATEFORCEUL`에서 Wood-Armer($M \pm |M_{xy}|$) 기반 하부/상부 X·Y 2차 FEM 휨철근 및 중앙 주열대 보강근(`+D16@200` 등) 자동 산정.
+### 4-1. 실서버 연동 기본 검증 (2026-12-29)
+- **재질/두께명 16자 제한:** `/db/MATL` 명칭은 영문 16자 이내 필수 (`CONC_fck24`, `CAP_H1750`).
+- **압축전담 무인장 스프링(`/db/NSPR`):** `ID=1 LINEAR` 수평 안정 스프링(`kh/kv`, 강체 이동·회전 방지) + `ID=2 COMP` (`DIR: 5` = `Dz-`, 하향 침하만 압축 저항).
+- **동시 재하 정적 케이스(`/db/STLD` + `/db/BODF` + `/db/CNLD`):** 비선형 `COMP` 스프링은 선형 중첩 불가하므로, `2방위(0°/45°)` 또는 `8방위(0°~315°)` 각각의 사용·계수 조합에 자중 계수와 크레인 하중을 동시 재하하고 포락 조합(`ENV_SVC`, `ENV_ULT`)을 별도 생성.
+- **저장 경로:** `/doc/SAVEAS` 기본 경로 `C:\Users\Public\Documents\tc_spread_...mgbx` (UI 변경 가능).
 - **연결 트러블슈팅:** `HTTP 404: client does not exist` 발생 시 PC의 MIDAS GEN NX → `Apps → API Settings`에서 `Connected` 상태 확인 및 최신 `MAPI-Key` 재복사 필요.
+
+### 4-2. 지내력기초 2차 FEM 정밀해석 정합성 해결 및 의견서 통합 (2026-12-30 완료)
+- **커밋 `e5cd37b` — 마스트 4모서리 등가 우력 분산 + 마스트 편심(`dx, dy`)·회전각(`θ`) 지원:**
+  - 단일 절점 집중모멘트 재하로 발생하던 판요소 특이점(`9,399 kN·m/m`, 17배 폭증)을 마스트 4모서리 픽싱앵글 등가 우력(`MX=MY=MZ=0`) 분산으로 근본 해결.
+  - 기초판 중심 대비 마스트 편심(`mast_offset_x_m`, `mast_offset_y_m`) 및 회전각(`mast_angle_deg`) 입력을 Phase 1 해석, Phase 2 MIDAS, CAD 스케치패드, 2D/3D 뷰어, `.json` 저장/불러오기에 전면 연동.
+- **커밋 `d7824f6` — 픽싱앵글 정착폭 패치 분산 + `PLATEFORCEUL` 다중 포맷 추출:**
+  - 각 마스트 레그의 픽싱앵글 정착폭(`R ≈ 0.55 m`, Lagrange 평형 오차 0.0 보정) 패치 하중 분산 적용.
+  - MIDAS 실서버 `PLATEFORCEUL`의 `Node` 열 포맷(`"Center"` / `"0"` / `""` / 4절점 출력 시 `(Elem, Load)` 요소 평균 폴백) 자동 대응 및 UI에 추출 기준 표시.
+- **커밋 `4bcf65a` — KDS 14 20 70 §4.2.2.1 유효 설계대(`Design Strip`) 단면 평균 모멘트 적용:**
+  - `0.5 m` 단일 요소 국부 피크(`445.4 kN·m/m`)로 인해 발생하던 과보수 상부 보강근(`+D13@300 ADD`) 문제를 로컬 KDS 공식 원문(`data/kds_cache/KDS_142070.json` §4.2.2.1(3)·(4) 식 4.2-1) 기반 유효폭 단면 평균으로 해결 → 실무 계산서와 정합(`D22@200 / D13@300`, 전 영역 OK).
+- **커밋 `0f7cf41` → `30b2264` → `30550c8` — GEN NX 2차 FEM 컨투어 · 모드 전환 · A4 의견서 `[별첨 3]` & 144등분 열 정렬:**
+  - **벡터 SVG 컨투어 3종** (`spread_view.py`): ① 지반 접지압(`q=kv·δz`), ② 하부 휨모멘트(`Mu,bot*`), ③ 상부 휨모멘트(`Mu,top*`) 오프라인 벡터 SVG 생성.
+  - **포락 ↔ 방위별(`0°~315°`) 모드 전환:** `(ST)`/`(CB)` 접미사를 제거해 선회각별 셀 데이터를 분리 추출하고, TAB 3·TAB 4·다운로드 HTML(`[별첨 3]` 상단 버튼, 인쇄 시 숨김)에서 **`전 방위 포락(8방위 중첩)`**과 **`단일 선회각(0°~315° + 하중 방향 화살표)`**을 즉시 전환 가능.
+  - **A4 의견서 통합 (`spread_opinion_report.py`):** TAB 3 실행 결과를 TAB 4에 자동 매칭해 갑지 최종 배근표·종합의견 반영 + `[별첨 3]`(컨투어 3종 · Phase 1 vs 2 비교표 · KDS 유효 설계대 배근 판정표 · 선택 원본 캡처) 수록.
+  - **A4 전 표 144등분 공통 열 축 정렬:** 갑지 및 `[별첨 1·2·3]` 전체 10개 표를 `calc(100% * N / 144)` 공통 격자로 정렬하여 한 페이지 내 표들의 세로 경계선을 일직선으로 통일.
+- **커밋 `098c0fd` → `d12ddac` — 플랫폼 홈 초기화면 정리:** 우측 통계 카드 3종 및 `1,422종 DB` 태그 삭제, 모듈 제목·1줄 설명 간결화.
 
 ---
 
 ## 5. 다음 작업 후보 (우선순위 순)
 
-1. **지내력기초 MIDAS GEN NX 실서버 결과 정밀 대조 확인 (다음 출근 시 바로 확인):**
-   - `7446093` 반영 후 실제 GEN NX에서 받아온 `DISPLACEMENTG`($q_{\max}$, 접지율) 및 `PLATEFORCEUL`(Wood-Armer 2차 FEM 보강근 `ADD`) 수치가 MIDAS 화면 컨투어와 일치하는지 교차 확인.
-2. **PHC 말뚝기초에도 `2방위/8방위` 및 `PLATEFORCEUL` 2차 FEM 보강근 산정 확장 (선택):**
-   - 지내력기초에 적용된 `evaluate_spread_fem_add_rebar` 패턴을 PHC 말뚝기초 MIDAS 연동 탭에도 확장 적용.
+1. **Python 환경 PC에서 전체 단위 테스트(`pytest -q`) 1회 실행 및 실서버 최종 점검:**
+   - 2026-12-30 추가된 `test_midas_gen_nx.py`(#14~#16) 포함 전체 회귀 테스트 확인.
+   - Streamlit Cloud에서 지내력기초 GEN NX 실서버 실행 후 TAB 3 방위별(`0°~315°`) 컨투어 전환 및 TAB 4 `[별첨 3]` A4 PDF 출력 레이아웃 최종 확인.
+2. **PHC 말뚝기초에도 `2방위/8방위` · 컨투어 · `PLATEFORCEUL` 2차 FEM 보강근 및 `[별첨 3]` 확장 (선택):**
+   - 지내력기초에 구축 완료된 `build_spread_midas_report_context` / `[별첨 3]` 패턴을 PHC 말뚝기초 MIDAS 연동 탭 및 `opinion_report.py`에도 동일 적용.
+   - PHC 말뚝기초 `opinion_report.py`의 별첨 표도 144등분 공통 열 축 정렬 일괄 점검.
 3. **로컬 KDS 캐시 `KDS 11 50 05` (얕은기초 설계기준) 1회 동기화:**
    - `tools/sync_kds_cache.py`에 코드가 추가되어 있으므로, 필요 시 KCSC 인증키로 1회 실행해 `data/kds_cache/`에 얕은기초 공식 원문 추가 적재.
 4. **타워 기종 DB 실무 기종 추가 및 사내 배포 점검:**
