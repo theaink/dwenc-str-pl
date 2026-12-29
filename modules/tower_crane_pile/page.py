@@ -51,6 +51,12 @@ from modules.tower_crane_pile.engine.optimizer import (
     run_auto_optimization,
 )
 from modules.tower_crane_pile.engine.units import DistUnitCode, ForceUnitCode, UnitSystem
+from modules.tower_crane_pile.project_io import (
+    apply_project_payload_to_session,
+    build_project_filename,
+    parse_tc_project_json,
+    serialize_tc_project_json,
+)
 from modules.tower_crane_pile.models.schemas import (
     AutoDesignInput,
     CandidatePile,
@@ -2274,6 +2280,19 @@ def render() -> None:
     """`dwenc-str-pl` 플랫폼 표준 진입 함수 (장비하중 모듈과 동일한 전폭 위→아래 STEP 구성)."""
     consts = load_design_constants()
     state_si = _init_tc_state_si(consts)
+
+    # 대기 중인 검토 프로젝트 파일(.json) 복원 — 위젯 생성 전에 적용하여 키 충돌 완전 차단
+    pending_proj = st.session_state.pop("_tc_pending_project_payload", None)
+    if isinstance(pending_proj, dict):
+        restored_us = apply_project_payload_to_session(pending_proj, state_si, st.session_state)
+        _push_si_to_unit_widgets(state_si, restored_us, force_overwrite=True)
+        loaded_name = str(
+            (state_si.get("project") or {}).get("site_name")
+            or state_si.get("proj_name")
+            or "검토 파일"
+        )
+        st.toast(f"📂 '{loaded_name}' 검토 조건을 복원했습니다. 계산 실행 버튼을 눌러 결과를 확인하세요.", icon="✅")
+
     crane_cnt = len(load_tower_crane_db())
 
     with st.container():
@@ -2352,24 +2371,70 @@ def render() -> None:
                     'border:1px solid var(--color-border-default); padding:1px 8px; border-radius:999px; '
                     'font-weight:700; font-size:0.73rem;">KDS 기본 조합</span>'
                 )
-                st.markdown(
-                    f'<div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; '
-                    f'background:var(--color-bg-surface); border:1px solid var(--color-border-default); '
-                    f'border-radius:var(--radius-lg); padding:6px 12px; margin:0 0 0.4rem 0; font-size:0.78rem; color:var(--color-text-secondary);">'
-                    f'<div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">'
-                    f'{fmode_pill}'
-                    f'<b style="color:var(--color-text-primary);">{escape(design_input.project_info.name)}</b>'
-                    f'<span style="color:var(--color-border-strong);">|</span>'
-                    f'<span>{cond_detail}</span>'
-                    f'<span style="color:var(--color-border-strong);">|</span>'
-                    f'<span>가동 M=<b>{in_m_s:,.0f}</b> · 비가동 M=<b>{out_m_s:,.0f}</b> {escape(m_lbl_s)} (H={out_h_s:,.0f} {escape(f_lbl_s)})</span>'
-                    f'</div>'
-                    f'<div style="display:flex; align-items:center; gap:6px;">'
-                    f'<span style="color:var(--color-text-muted); font-size:0.74rem;">fck={design_input.design_constraints.fck_MPa:.0f} MPa</span>'
-                    f'{combo_pill_top}'
-                    f'</div></div>',
-                    unsafe_allow_html=True,
-                )
+                sum_col, save_col, load_col = st.columns([3.85, 0.72, 0.73], gap="small", vertical_alignment="center")
+                with sum_col:
+                    st.markdown(
+                        f'<div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; '
+                        f'background:var(--color-bg-surface); border:1px solid var(--color-border-default); '
+                        f'border-radius:var(--radius-lg); padding:6px 12px; font-size:0.78rem; color:var(--color-text-secondary);">'
+                        f'<div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">'
+                        f'{fmode_pill}'
+                        f'<b style="color:var(--color-text-primary);">{escape(design_input.project_info.name)}</b>'
+                        f'<span style="color:var(--color-border-strong);">|</span>'
+                        f'<span>{cond_detail}</span>'
+                        f'<span style="color:var(--color-border-strong);">|</span>'
+                        f'<span>가동 M=<b>{in_m_s:,.0f}</b> · 비가동 M=<b>{out_m_s:,.0f}</b> {escape(m_lbl_s)} (H={out_h_s:,.0f} {escape(f_lbl_s)})</span>'
+                        f'</div>'
+                        f'<div style="display:flex; align-items:center; gap:6px;">'
+                        f'<span style="color:var(--color-text-muted); font-size:0.74rem;">fck={design_input.design_constraints.fck_MPa:.0f} MPa</span>'
+                        f'{combo_pill_top}'
+                        f'</div></div>',
+                        unsafe_allow_html=True,
+                    )
+                with save_col:
+                    proj_json_str = serialize_tc_project_json(state_si, st.session_state)
+                    st.download_button(
+                        label="💾 검토 저장",
+                        data=proj_json_str.encode("utf-8"),
+                        file_name=build_project_filename(state_si),
+                        mime="application/json",
+                        width="stretch",
+                        key="tc_proj_save_dl_btn",
+                        help="현재 입력 조건(하중·지반·말뚝·피복·1.6TC·비정형 CAD·수동 좌표·MIDAS 설정)을 .json 파일로 저장합니다. (MAPI-Key 제외)",
+                    )
+                with load_col:
+                    with st.popover("📂 불러오기", width="stretch"):
+                        st.markdown("##### 📂 저장된 검토 파일 (.json) 불러오기")
+                        st.caption("이전에 **`💾 검토 저장`**으로 내려받은 `.json` 파일을 선택하면 모든 입력·하중·비정형 CAD·좌표가 즉시 복원됩니다.")
+                        up_proj = st.file_uploader(
+                            "검토 프로젝트 파일 선택 (.json)",
+                            type=["json"],
+                            key="tc_proj_load_uploader",
+                            label_visibility="collapsed",
+                        )
+                        if up_proj is not None:
+                            try:
+                                parsed_proj = parse_tc_project_json(up_proj.getvalue())
+                                p_si = parsed_proj["state_si"]
+                                p_mode = "지내력기초" if p_si.get("foundation_mode") == "spread" else "PHC 말뚝기초"
+                                p_name = str(
+                                    (p_si.get("project") or {}).get("site_name")
+                                    or p_si.get("proj_name")
+                                    or "-"
+                                )
+                                saved_at = str(parsed_proj.get("saved_at") or "-")
+                                st.info(f"**{p_mode}** · {p_name}  \n저장 시각: `{saved_at}`")
+                                if st.button(
+                                    "✅ 이 조건으로 즉시 복원",
+                                    type="primary",
+                                    width="stretch",
+                                    key="tc_proj_apply_load_btn",
+                                ):
+                                    st.session_state["_tc_pending_project_payload"] = parsed_proj
+                                    st.rerun()
+                            except Exception as exc:
+                                st.error(f"파일 읽기 오류: {exc}")
+                st.markdown('<div style="height:0.35rem;"></div>', unsafe_allow_html=True)
 
         tab_auto, tab_expert, tab_crane_db, tab_opinion, tab_kds = st.tabs([
             "1. 자동 최적 설계 · 판정",
