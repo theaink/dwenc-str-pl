@@ -20,7 +20,7 @@ def render_home() -> None:
 
     st.markdown(
         _compact_html(
-            f"""
+            """
             <div class="dw-hero-compact">
                 <div>
                     <div class="dw-hero-brand-row">
@@ -32,20 +32,6 @@ def render_home() -> None:
                     </div>
                     <h2>건축구조 기술지원 통합 플랫폼</h2>
                     <p>현장 구조검토 모듈을 선택해 KDS 기준 자동 검토와 기술검토 의견서를 즉시 출력하세요.</p>
-                </div>
-                <div class="dw-hero-stats">
-                    <div class="dw-hero-stat">
-                        <div class="num">{len(ACTIVE_MODULES)}</div>
-                        <div class="lbl">운영 모듈</div>
-                    </div>
-                    <div class="dw-hero-stat">
-                        <div class="num">1,422</div>
-                        <div class="lbl">장비 DB</div>
-                    </div>
-                    <div class="dw-hero-stat">
-                        <div class="num">{len(UPCOMING_MODULES)}</div>
-                        <div class="lbl">확장 예정</div>
-                    </div>
                 </div>
             </div>
             """
@@ -77,7 +63,7 @@ def render_home() -> None:
                                 <div class="dw-mod-title">{mod.name}</div>
                                 <span class="dw-badge-live">● 운영중</span>
                             </div>
-                            <div class="dw-mod-desc-short">{mod.summary}</div>
+                            <div class="dw-mod-desc-short" style="word-break:keep-all;">{mod.summary}</div>
                             <div class="dw-mod-tags">{tags_html}</div>
                         </div>
                     </div>
@@ -119,7 +105,7 @@ def render_home() -> None:
                                 <div class="dw-mod-title" style="font-size:0.97rem; color:var(--color-text-secondary);">{up['name']}</div>
                                 <span class="dw-badge-soon">예정</span>
                             </div>
-                            <div class="dw-mod-desc-short" style="font-size:0.81rem; margin-bottom:0.35rem;">{up['summary']}</div>
+                            <div class="dw-mod-desc-short" style="font-size:0.81rem; margin-bottom:0.35rem; word-break:keep-all;">{up['summary']}</div>
                             <div class="dw-mod-tags">{tags_html}</div>
                         </div>
                     </div>
