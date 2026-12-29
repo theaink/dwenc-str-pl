@@ -600,6 +600,9 @@ def render_spread_expert_workspace(
                         st.session_state["tc_sp_man_bx"] = float(g_c.cap_width_x_m)
                         st.session_state["tc_sp_man_by"] = float(g_c.cap_width_y_m)
                         st.session_state["tc_sp_man_hc"] = float(g_c.cap_thickness_m)
+                        st.session_state["tc_sp_mast_ox"] = 0.0
+                        st.session_state["tc_sp_mast_oy"] = 0.0
+                        st.session_state["tc_sp_mast_ang"] = 0.0
                         st.session_state["tc_sp_cap_shape"] = "직사각형 (Bx × By)"
                         st.session_state["tc_sp_poly_df"] = _sp_rect_poly_df(g_c.cap_width_x_m, g_c.cap_width_y_m)
                         st.session_state["tc_sp_poly_ver"] += 1
@@ -649,6 +652,41 @@ def render_spread_expert_workspace(
                     st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
                     run_sp_man = st.button("🧮 지내력기초 수동 검증 실행", type="primary", width="stretch", key="tc_sp_man_run_btn")
 
+                mo1, mo2, mo3 = st.columns(3, gap="small")
+                with mo1:
+                    sp_mast_ox = st.number_input(
+                        "마스트 중심 X 편심 dx (m)",
+                        min_value=-10.0,
+                        max_value=10.0,
+                        value=float(st.session_state.get("tc_sp_mast_ox", 0.0)),
+                        step=0.1,
+                        format="%.2f",
+                        key="tc_sp_mast_ox",
+                        help="기초판 배근 축(X·Y)은 유지한 채 마스트 설치 중심만 X축으로 이동합니다.",
+                    )
+                with mo2:
+                    sp_mast_oy = st.number_input(
+                        "마스트 중심 Y 편심 dy (m)",
+                        min_value=-10.0,
+                        max_value=10.0,
+                        value=float(st.session_state.get("tc_sp_mast_oy", 0.0)),
+                        step=0.1,
+                        format="%.2f",
+                        key="tc_sp_mast_oy",
+                        help="기초판 배근 축(X·Y)은 유지한 채 마스트 설치 중심만 Y축으로 이동합니다.",
+                    )
+                with mo3:
+                    sp_mast_ang = st.number_input(
+                        "마스트 회전각 θ (° · 반시계)",
+                        min_value=-180.0,
+                        max_value=180.0,
+                        value=float(st.session_state.get("tc_sp_mast_ang", 0.0)),
+                        step=5.0,
+                        format="%.1f",
+                        key="tc_sp_mast_ang",
+                        help="기초판 X축(주철근 방향) 대비 마스트의 설치 회전각(°)입니다. Phase 2 MIDAS 연동 시 회전된 4개 픽싱앵글 절점에 등가 우력이 자동 재하됩니다.",
+                    )
+
                 state_si["spread_man_bx"] = float(sp_bx)
                 state_si["spread_man_by"] = float(sp_by)
                 state_si["spread_man_hc"] = float(sp_hc)
@@ -672,7 +710,10 @@ def render_spread_expert_workspace(
                             (-0.5 * sp_bx, 0.5 * sp_by),
                         ]
 
-                    st.markdown("**🎨 비정형 지내력기초 미니 CAD 스케치패드** (마스트 중심 = `0, 0`)")
+                    st.markdown(
+                        f"**🎨 비정형 지내력기초 미니 CAD 스케치패드** "
+                        f"(기초 원점 = `0, 0` · 마스트 중심 `({sp_mast_ox:+.2f}, {sp_mast_oy:+.2f}) m`, `{sp_mast_ang:+.1f}°`)"
+                    )
                     st.caption(
                         "💡 격자 스냅·직교(ON) 상태로 클릭하여 꼭짓점을 찍고 시작점(초록 원)을 클릭하거나 "
                         "**[✅ 기초판 형상 반영]**을 누르면 아래 꼭짓점 좌표표에 즉시 이관됩니다."
@@ -686,6 +727,9 @@ def render_spread_expert_workspace(
                         by_ref_m=float(sp_by),
                         h_cap_m=float(sp_hc),
                         allow_piles=False,
+                        mast_offset_x_m=float(sp_mast_ox),
+                        mast_offset_y_m=float(sp_mast_oy),
+                        mast_angle_deg=float(sp_mast_ang),
                         key="tc_sp_cad_sketch",
                     )
                     if cad_res is not None:
@@ -869,6 +913,9 @@ def render_spread_expert_workspace(
                         cap_thickness_m=float(sp_hc),
                         cap_polygon_xy_m=poly_pts_arg,
                         extra_column_loads=extra_cols,
+                        mast_offset_x_m=float(sp_mast_ox),
+                        mast_offset_y_m=float(sp_mast_oy),
+                        mast_angle_deg=float(sp_mast_ang),
                     )
                     with st.spinner("지내력기초 360° 무인장 평형 해석 및 KDS 단면 검토 중..."):
                         man_ev = evaluate_spread_footing(
@@ -894,8 +941,13 @@ def render_spread_expert_workspace(
                     if man_ev.geometry.is_irregular_cap
                     else f"{man_ev.geometry.cap_width_x_m:.2f}×{man_ev.geometry.cap_width_y_m:.2f}"
                 )
+                mast_tag = (
+                    f" · 마스트({man_ev.geometry.mast_offset_x_m:+.2f},{man_ev.geometry.mast_offset_y_m:+.2f}m/{man_ev.geometry.mast_angle_deg:+.0f}°)"
+                    if man_ev.geometry.has_mast_ecc_or_rotation
+                    else ""
+                )
                 man_title = (
-                    f"[지내력 수동 검증안] {shape_tag}×{man_ev.geometry.cap_thickness_m:.2f}m "
+                    f"[지내력 수동 검증안] {shape_tag}×{man_ev.geometry.cap_thickness_m:.2f}m{mast_tag} "
                     f"(qa={man_snap['unit_sys'].kPa_to_bearing(man_ev.soil.allowable_bearing_kPa):,.0f} {man_snap['unit_sys'].bearing_label})"
                 )
                 spread_candidates.append((man_title, man_ev, man_snap["design_input"], man_snap["unit_sys"]))
@@ -1039,8 +1091,15 @@ def render_spread_expert_workspace(
                         help="간격이 작을수록 접지압·판모멘트 정밀도가 높아지나 절점/요소 수가 증가합니다. (권장 0.50 m)",
                     )
                 with ms4:
-                    needs_8dir = bool(m_geom.is_irregular_cap or m_geom.extra_column_loads)
-                    cand_dir_sig = f"{sel_m_idx}|{m_geom.is_irregular_cap}|{len(m_geom.extra_column_loads)}"
+                    needs_8dir = bool(
+                        m_geom.is_irregular_cap
+                        or m_geom.extra_column_loads
+                        or m_geom.has_mast_ecc_or_rotation
+                    )
+                    cand_dir_sig = (
+                        f"{sel_m_idx}|{m_geom.is_irregular_cap}|{len(m_geom.extra_column_loads)}|"
+                        f"{m_geom.mast_offset_x_m:.3f}|{m_geom.mast_offset_y_m:.3f}|{m_geom.mast_angle_deg:.2f}"
+                    )
                     if st.session_state.get("tc_sp_midas_dir_sig") != cand_dir_sig:
                         st.session_state["tc_sp_midas_dir_sig"] = cand_dir_sig
                         st.session_state["tc_sp_midas_ang_mode"] = "8dir" if needs_8dir else "2dir"
@@ -1050,7 +1109,7 @@ def render_spread_expert_workspace(
                         format_func=lambda v: "2방위 (0°·45°)" if v == "2dir" else "8방위 (0°~315° 전방위)",
                         horizontal=True,
                         key="tc_sp_midas_ang_mode",
-                        help="대칭 직사각형은 2방위(0°·45°)로 충분하며, 비정형 다각형(L자 등)·인접 기둥 편심 하중 시 8방위(45° 간격 전방위)를 권장합니다.",
+                        help="대칭 직사각형은 2방위(0°·45°)로 충분하며, 비정형 다각형(L자 등)·인접 기둥·마스트 편심/회전 시 8방위(45° 간격 전방위)를 권장합니다.",
                     )
 
                 dir_note = (
@@ -1061,7 +1120,7 @@ def render_spread_expert_workspace(
                 st.caption(
                     f"📌 **Bowles 추천 kv = {def_kv:,.0f} kN/m³** (`120 × qa`) · **{dir_note}** · "
                     f"각 절점의 실제 지배면적 $A_i = \\sum A_e / 4$에 $k_v$를 곱해 `/db/NSPR` 스프링 강성을 자동 산정하며, "
-                    f"비선형 압축전담(`COMP`) 정합을 위해 **자중(`/db/BODF`) + 크레인 하중(`/db/CNLD`) 동시 재하 정적 케이스(`/db/STLD`)**를 자동 생성합니다."
+                    f"단일 절점 집중모멘트 특이점 방지를 위해 **마스트 4개 모서리(픽싱앵글 위치) 등가 우력 분산(`/db/CNLD`) + 자중(`/db/BODF`) 동시 재하 정적 케이스(`/db/STLD`)**를 자동 생성합니다."
                 )
 
             spread_m_cfg = SpreadMidasConfig(
@@ -1230,6 +1289,10 @@ def render_spread_expert_workspace(
                     plateforce_resp=pf_resp,
                 )
                 st.dataframe(comp_df, width="stretch", hide_index=True)
+                st.caption(
+                    "💡 단위폭 최대 휨모멘트(`Mu/m`)는 **Phase 1: KDS 14 20 70 중앙 주열대(75% 집중) 단위폭 설계모멘트** vs "
+                    "**Phase 2: 마스트 4모서리 픽싱앵글 등가 우력 분산 모델의 Plate 요소 중심(`Center`) 최대 모멘트** 기준으로 대등 비교됩니다."
+                )
 
                 st.markdown("##### ② 2차 FEM 판요소(`PLATEFORCEUL`) 기반 KDS 휨철근 · 중앙부 보강근(ADD) 자동 산정")
                 use_wa = st.checkbox(

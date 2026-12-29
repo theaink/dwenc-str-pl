@@ -148,6 +148,7 @@ class SpreadMidasModelBundle(BaseModel):
     unit_system: UnitSystem
     spread_config: SpreadMidasConfig
     mast_center_node_id: int
+    mast_leg_node_ids: list[int] = Field(default_factory=list)
     footing_node_ids: list[int]
     cap_plate_elem_ids: list[int]
     node_tributary_areas_m2: dict[int, float]
@@ -167,6 +168,7 @@ class SpreadMidasModelBundle(BaseModel):
                 "unit_system": self.unit_system.to_midas_unit_dict(),
                 "spread_config": self.spread_config.model_dump(),
                 "mast_center_node_id": self.mast_center_node_id,
+                "mast_leg_node_ids": self.mast_leg_node_ids,
                 "n_footing_nodes": len(self.footing_node_ids),
                 "n_cap_plate_elems": len(self.cap_plate_elem_ids),
                 "total_area_m2": round(self.total_area_m2, 4),
@@ -188,6 +190,65 @@ def _sig_round(val: float, sig: int = 8) -> float:
     if not math.isfinite(val) or abs(val) < 1e-30:
         return 0.0
     return float(f"{val:.{sig}g}")
+
+
+def _distribute_wrench_to_leg_nodes_si(
+    leg_nodes_xy_m: list[tuple[int, float, float]],
+    fx_kN: float,
+    fy_kN: float,
+    fz_kN: float,
+    mx_kNm: float,
+    my_kNm: float,
+    mz_kNm: float,
+    fallback_nid: int,
+    ref_xy_m: tuple[float, float] = (0.0, 0.0),
+) -> list[tuple[int, float, float, float, float, float, float]]:
+    """타워크레인 마스트 하부 6자유도 합력(Fx, Fy, Fz, Mx, My, Mz, 기준점 ref_xy_m 기준)을
+    마스트 4개 모서리(픽싱앵글 위치) 절점의 순수 절점력(FX, FY, FZ; MX=MY=MZ=0)으로 정역학적 등가 분배.
+
+    - 2D Plate 단일 절점에 집중모멘트(MX, MY)를 직접 재하할 때 발생하는 O(1/r) 수치 특이점을 제거함.
+    - 마스트 편심(ref_xy_m != (0,0)) 및 임의 회전각(θ)에서도 기준점(ref_xy_m) 기준 정역학 평형 성립:
+        Σ Fz_i = Fz,   Σ ((y_i - ry) · Fz_i) = Mx,   Σ (-(x_i - rx) · Fz_i) = My
+        Σ Fx_i = Fx,   Σ Fy_i = Fy,                   Σ ((x_i - rx)·Fy_i - (y_i - ry)·Fx_i) = Mz
+    - 유효 비일직선 절점이 3개 미만인 퇴화 케이스에서는 중앙 절점 집중 재하로 안전 폴백.
+    """
+    n_legs = len(leg_nodes_xy_m)
+    rx, ry = float(ref_xy_m[0]), float(ref_xy_m[1])
+    if n_legs >= 3:
+        xs = np.array([pt[1] - rx for pt in leg_nodes_xy_m], dtype=float)
+        ys = np.array([pt[2] - ry for pt in leg_nodes_xy_m], dtype=float)
+        a_z = np.vstack([np.ones(n_legs, dtype=float), ys, -xs])
+        g_z = a_z @ a_z.T
+
+        x_bar = float(np.mean(xs))
+        y_bar = float(np.mean(ys))
+        dx = xs - x_bar
+        dy = ys - y_bar
+        j_polar = float(np.sum(dx * dx + dy * dy))
+
+        if j_polar > 1e-6 and int(np.linalg.matrix_rank(a_z, tol=1e-6)) == 3:
+            try:
+                lam = np.linalg.solve(g_z, np.array([fz_kN, mx_kNm, my_kNm], dtype=float))
+                fz_vec = a_z.T @ lam
+                mz_c = mz_kNm - (x_bar * fy_kN - y_bar * fx_kN)
+                fx_vec = (fx_kN / n_legs) - (mz_c / j_polar) * dy
+                fy_vec = (fy_kN / n_legs) + (mz_c / j_polar) * dx
+                return [
+                    (
+                        leg_nodes_xy_m[i][0],
+                        float(fx_vec[i]),
+                        float(fy_vec[i]),
+                        float(fz_vec[i]),
+                        0.0,
+                        0.0,
+                        0.0,
+                    )
+                    for i in range(n_legs)
+                ]
+            except np.linalg.LinAlgError:
+                pass
+
+    return [(fallback_nid, fx_kN, fy_kN, fz_kN, mx_kNm, my_kNm, mz_kNm)]
 
 
 def _subdivide_axis_coordinates(
@@ -1097,8 +1158,15 @@ class MidasGenNxAdapter:
             x_min, x_max = -0.5 * geom.cap_width_x_m, 0.5 * geom.cap_width_x_m
             y_min, y_max = -0.5 * geom.cap_width_y_m, 0.5 * geom.cap_width_y_m
 
-        raw_x: set[float] = {0.0, -0.5 * mx_m, 0.5 * mx_m, x_min, x_max}
-        raw_y: set[float] = {0.0, -0.5 * my_m, 0.5 * my_m, y_min, y_max}
+        ox_m = float(geom.mast_offset_x_m)
+        oy_m = float(geom.mast_offset_y_m)
+        mast_corners_m = geom.mast_corner_coords_xy_m(mx_m, my_m)
+
+        raw_x: set[float] = {0.0, ox_m, x_min, x_max}
+        raw_y: set[float] = {0.0, oy_m, y_min, y_max}
+        for lx_m, ly_m in mast_corners_m:
+            raw_x.add(lx_m)
+            raw_y.add(ly_m)
         for vx, vy in poly_verts:
             raw_x.add(vx)
             raw_y.add(vy)
@@ -1153,8 +1221,20 @@ class MidasGenNxAdapter:
         footing_node_ids = sorted(node_xy_m.keys())
         mast_center_node_id = min(
             footing_node_ids,
-            key=lambda nid: node_xy_m[nid][0] ** 2 + node_xy_m[nid][1] ** 2,
+            key=lambda nid: (node_xy_m[nid][0] - ox_m) ** 2 + (node_xy_m[nid][1] - oy_m) ** 2,
         )
+        mast_leg_node_ids: list[int] = []
+        if mx_m > 1e-3 and my_m > 1e-3:
+            for tx_m, ty_m in mast_corners_m:
+                leg_nid = min(
+                    footing_node_ids,
+                    key=lambda nid: (node_xy_m[nid][0] - tx_m) ** 2 + (node_xy_m[nid][1] - ty_m) ** 2,
+                )
+                if leg_nid not in mast_leg_node_ids:
+                    mast_leg_node_ids.append(leg_nid)
+        if not mast_leg_node_ids:
+            mast_leg_node_ids = [mast_center_node_id]
+        mast_leg_nodes_xy = [(nid, node_xy_m[nid][0], node_xy_m[nid][1]) for nid in mast_leg_node_ids]
 
         _add(
             "POST",
@@ -1350,6 +1430,15 @@ class MidasGenNxAdapter:
         def _append_cnld(nid: int, lc_name: str, fx: float, fy: float, fz: float, mx: float, my: float, mz: float) -> None:
             key_n = str(nid)
             arr = cnld_by_node.setdefault(key_n, [])
+            for existing in arr:
+                if existing["LCNAME"] == lc_name:
+                    existing["FX"] = _sig_round(float(existing["FX"]) + fx, 8)
+                    existing["FY"] = _sig_round(float(existing["FY"]) + fy, 8)
+                    existing["FZ"] = _sig_round(float(existing["FZ"]) + fz, 8)
+                    existing["MX"] = _sig_round(float(existing["MX"]) + mx, 8)
+                    existing["MY"] = _sig_round(float(existing["MY"]) + my, 8)
+                    existing["MZ"] = _sig_round(float(existing["MZ"]) + mz, 8)
+                    return
             arr.append(
                 {
                     "ID": len(arr) + 1,
@@ -1385,16 +1474,28 @@ class MidasGenNxAdapter:
             P_net_kN = c_case.P_vertical_kN * spec["f_p"] - (u_buoy_kN * spec["buoy_factor"] if has_buoyancy else 0.0)
             T_kNm = c_case.T_torsion_kNm * spec["f_t"]
 
-            _append_cnld(
-                nid=mast_center_node_id,
-                lc_name=lc_name,
-                fx=us.kN_to_force(H_kN * math.cos(rad)),
-                fy=us.kN_to_force(H_kN * math.sin(rad)),
-                fz=-us.kN_to_force(P_net_kN),
-                mx=-us.kNm_to_moment(M_eff_kNm * math.sin(rad)),
-                my=us.kNm_to_moment(M_eff_kNm * math.cos(rad)),
-                mz=us.kNm_to_moment(T_kNm),
+            leg_loads_si = _distribute_wrench_to_leg_nodes_si(
+                leg_nodes_xy_m=mast_leg_nodes_xy,
+                fx_kN=H_kN * math.cos(rad),
+                fy_kN=H_kN * math.sin(rad),
+                fz_kN=-P_net_kN,
+                mx_kNm=-M_eff_kNm * math.sin(rad),
+                my_kNm=M_eff_kNm * math.cos(rad),
+                mz_kNm=T_kNm,
+                fallback_nid=mast_center_node_id,
+                ref_xy_m=(ox_m, oy_m),
             )
+            for l_nid, l_fx_kN, l_fy_kN, l_fz_kN, l_mx_kNm, l_my_kNm, l_mz_kNm in leg_loads_si:
+                _append_cnld(
+                    nid=l_nid,
+                    lc_name=lc_name,
+                    fx=us.kN_to_force(l_fx_kN),
+                    fy=us.kN_to_force(l_fy_kN),
+                    fz=us.kN_to_force(l_fz_kN),
+                    mx=us.kNm_to_moment(l_mx_kNm),
+                    my=us.kNm_to_moment(l_my_kNm),
+                    mz=us.kNm_to_moment(l_mz_kNm),
+                )
             for c_nid, col_p_kN, _ in extra_col_nodes:
                 _append_cnld(
                     nid=c_nid,
@@ -1420,10 +1521,15 @@ class MidasGenNxAdapter:
             f"각 하중케이스별 자중 계수(-1.0 / -1.2 / -0.9, -Z 방향) 동시 등록",
             {"Assign": bodf_assign},
         )
+        cnld_target_desc = (
+            f"마스트 4모서리 픽싱앵글 절점({mast_leg_node_ids}) 등가 우력 분산"
+            if len(mast_leg_node_ids) >= 3
+            else f"마스트 중앙 절점(Node #{mast_center_node_id}) 집중하중"
+        )
         _add(
             "POST",
             "/db/CNLD",
-            f"마스트 중앙 절점(Node #{mast_center_node_id}) {ang_mode_label} 계수 적용 집중하중 동시 재하",
+            f"{cnld_target_desc} {ang_mode_label} 계수 적용 동시 재하",
             {"Assign": {k_n: {"ITEMS": items} for k_n, items in cnld_by_node.items()}},
         )
 
@@ -1513,6 +1619,7 @@ class MidasGenNxAdapter:
             unit_system=us,
             spread_config=cfg,
             mast_center_node_id=mast_center_node_id,
+            mast_leg_node_ids=mast_leg_node_ids,
             footing_node_ids=footing_node_ids,
             cap_plate_elem_ids=cap_plate_elem_ids,
             node_tributary_areas_m2={nid: round(a, 6) for nid, a in node_trib_area.items()},
@@ -1919,232 +2026,20 @@ def build_phase1_vs_midas_comparison(
     return pd.DataFrame(rows)
 
 
-def _parse_base_rebar_spec(spec: str) -> tuple[float, int]:
-    """'D22@200 (1,936 mm²/m)' -> (1935.5 mm²/m, 200 mm) 파싱."""
-    txt = str(spec or "").strip()
-    head = txt.split("(", 1)[0].strip()
-    dia_mm = 0
-    spacing_mm = 200
-    if "@" in head:
-        d_part, s_part = head.split("@", 1)
-        digits_d = "".join(ch for ch in d_part if ch.isdigit())
-        digits_s = "".join(ch for ch in s_part if ch.isdigit())
-        if digits_d:
-            dia_mm = int(digits_d)
-        if digits_s:
-            spacing_mm = max(50, int(digits_s))
-    if dia_mm > 0:
-        return _rebar_nominal_area_mm2(dia_mm) * (1000.0 / spacing_mm), spacing_mm
-    return 0.0, spacing_mm
-
-
-def _select_fem_add_rebar_spec(
-    deficit_tension_N_per_m: float,
-    base_spacing_mm: int,
-    fy_main_MPa: float,
-    fy_small_MPa: float,
-    constants: DesignConstants,
-) -> tuple[str, float]:
-    """부족 인장력(N/m)을 만족하는 최소 추가 보강근(ADD) 규격 선정 (주철근 사이 @base_spacing 배치 우선)."""
-    if deficit_tension_N_per_m <= 1e-3:
-        return "ADD 불필요", 0.0
-
-    cand_dias = [13, 16, 19, 22, 25, 29, 32]
-    # 주철근과 동일 간격(주철근 사이 1:1 추가 배근)을 최우선, 부족 시 @200/@150/@100 검토
-    sp_order: list[int] = []
-    for sp in (base_spacing_mm, 300, 200, 150, 100):
-        if sp >= 100 and sp not in sp_order:
-            sp_order.append(sp)
-
-    for sp in sp_order:
-        for dia in cand_dias:
-            area_pm = _rebar_nominal_area_mm2(dia) * (1000.0 / sp)
-            fy_bar = _resolve_fy_for_bar_dia(dia, fy_main_MPa, fy_small_MPa, constants)
-            if area_pm * fy_bar >= deficit_tension_N_per_m - 1e-3:
-                return f"+D{dia}@{sp} ({area_pm:,.0f} mm²/m)", area_pm
-
-    # 매우 큰 모멘트 시 최대 규격 2겹 안내
-    max_area = _rebar_nominal_area_mm2(32) * (1000.0 / 100.0)
-    return f"+D32@100 이상 (2단·두께증대 검토)", max_area
-
-
-def evaluate_spread_fem_add_rebar(
-    design_input: AutoDesignInput,
-    evaluation: SpreadFootingEvaluation,
-    plateforce_resp: dict[str, Any] | None = None,
-    elem_centers_xy_m: dict[int, tuple[float, float]] | None = None,
-    unit_sys: UnitSystem | None = None,
-    constants: DesignConstants | None = None,
-    use_wood_armer: bool = True,
-) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """MIDAS GEN NX PLATEFORCEUL 결과 기반 KDS 14 20 20 2차 FEM 판요소 휨철근 및 중앙부 보강근(ADD) 자동 산정.
-
-    - Wood-Armer 옵션 ON(기본): 하부 Mu* = max(0, M + |Mxy|), 상부 Mu* = max(0, -M + |Mxy|)
-    - Phase 1 기본 배근(rebar_spec_bot/top)의 실제 인장내력(As_base × fy_base)과 비교하여
-      부족 시 주철근 사이 배치 가능한 최소 보강근(ADD, 예: +D16@200)을 자동 제안함.
+def _filter_plateforce_center_rows(df_pf: pd.DataFrame) -> pd.DataFrame:
+    """MIDAS PLATEFORCEUL 테이블에서 모서리 절점(Node i,j,k,l) 국부 피크를 배제하고
+    요소 중심(Center) 설계모멘트 행만 추출 (Center 행이 없는 약식 테이블은 원본 유지).
     """
-    consts = constants or load_design_constants()
-    us = unit_sys or UnitSystem(force="KN", dist="M")
-    m_lbl = us.moment_label
-    geom = evaluation.geometry
-    cap = evaluation.cap_result
-    dc = design_input.design_constraints
-    fy_main = float(dc.fy_MPa)
-    fy_sm = _resolve_fy_small_MPa(fy_main, dc.fy_small_MPa, consts)
-    col_strip_half = 0.5 * cap.col_strip_width_m
-
-    # 4개 검토면 정의: (key, label, is_top, d_m, base_spec)
-    face_specs = [
-        ("bot_x", "하부 X방향 (Mxx+)", False, cap.d_bot_m, cap.rebar_spec_bot_x),
-        ("bot_y", "하부 Y방향 (Myy+)", False, cap.d_bot_m, cap.rebar_spec_bot_y),
-        ("top_x", "상부 X방향 (Mxx-)", True, cap.d_top_m, cap.rebar_spec_top_x),
-        ("top_y", "상부 Y방향 (Myy-)", True, cap.d_top_m, cap.rebar_spec_top_y),
-    ]
-
-    # PLATEFORCEUL에서 면별 최대 모멘트 및 지배 요소/하중 추출
-    fem_peaks: dict[str, dict[str, Any]] = {}
-    has_mxy = False
-    if plateforce_resp:
-        df_pf, u_pf = parse_post_table_response(plateforce_resp)
-        if not df_pf.empty:
-            c_elem = _find_col(df_pf, ["Elem", "ELEM", "Element"])
-            c_load = _find_col(df_pf, ["Load", "LOAD", "LC"])
-            c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
-            c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
-            c_mxy = _find_col(df_pf, ["Mxy", "MXY"])
-            has_mxy = c_mxy is not None
-
-            mxx_s = pd.to_numeric(df_pf[c_mxx], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_mxx else np.zeros(len(df_pf))
-            myy_s = pd.to_numeric(df_pf[c_myy], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_myy else np.zeros(len(df_pf))
-            mxy_s = pd.to_numeric(df_pf[c_mxy], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_mxy else np.zeros(len(df_pf))
-
-            # Force·Dist/Dist = Force → kN·m/m 환산
-            mxx_kNm = np.array([u_pf.force_to_kN(v) for v in mxx_s])
-            myy_kNm = np.array([u_pf.force_to_kN(v) for v in myy_s])
-            mxy_abs = np.array([abs(u_pf.force_to_kN(v)) for v in mxy_s]) if use_wood_armer else np.zeros(len(df_pf))
-
-            face_arrays = {
-                "bot_x": np.maximum(0.0, mxx_kNm + mxy_abs),
-                "bot_y": np.maximum(0.0, myy_kNm + mxy_abs),
-                "top_x": np.maximum(0.0, -mxx_kNm + mxy_abs),
-                "top_y": np.maximum(0.0, -myy_kNm + mxy_abs),
-            }
-            for f_key, arr in face_arrays.items():
-                if arr.size == 0:
-                    continue
-                idx_max = int(np.argmax(arr))
-                mu_val = float(arr[idx_max])
-                elem_txt = "-"
-                zone_txt = "-"
-                if c_elem:
-                    raw_el = df_pf.iloc[idx_max][c_elem]
-                    try:
-                        eid = int(float(raw_el))
-                        elem_txt = f"Elem #{eid}"
-                        if elem_centers_xy_m and eid in elem_centers_xy_m:
-                            ex, ey = elem_centers_xy_m[eid]
-                            zone_txt = (
-                                "중앙 주열대"
-                                if (abs(ex) <= col_strip_half + 1e-6 and abs(ey) <= col_strip_half + 1e-6)
-                                else "외곽부"
-                            )
-                    except (TypeError, ValueError):
-                        elem_txt = str(raw_el)
-                lc_txt = str(df_pf.iloc[idx_max][c_load]) if c_load else "-"
-                fem_peaks[f_key] = {
-                    "mu_kNm_per_m": mu_val,
-                    "elem_txt": elem_txt,
-                    "zone_txt": zone_txt,
-                    "load_txt": lc_txt,
-                }
-
-    rows: list[dict[str, Any]] = []
-    any_add_needed = False
-    add_recommendations: list[str] = []
-
-    for f_key, label, is_top, d_m, base_spec in face_specs:
-        base_area_pm, base_sp_mm = _parse_base_rebar_spec(base_spec)
-        fy_base = _resolve_fy_for_spec(base_spec, fy_main, fy_sm, consts)
-        base_short = base_spec.split(" (")[0].strip() if " (" in base_spec else base_spec
-
-        peak = fem_peaks.get(f_key)
-        if peak is None:
-            rows.append(
-                {
-                    "검토 면 (방향)": label,
-                    f"FEM Mu* ({m_lbl}/m)": None,
-                    "지배 요소 / 영역": "GEN NX 해석 대기",
-                    "FEM 필요 As (mm²/m)": None,
-                    "기본 배근 (As)": f"{base_short} ({base_area_pm:,.0f})",
-                    "부족 As (mm²/m)": None,
-                    "2차 FEM 보강근 (ADD)": "PLATEFORCEUL 대기",
-                    "판정": "대기",
-                }
-            )
-            continue
-
-        mu_kNm = peak["mu_kNm_per_m"]
-        phi_mn_max, as_req_main, _, _, _, _ = _solve_flexural_reinforcement(
-            Mu_kNm=mu_kNm,
-            width_m=1.0,
-            d_m=d_m,
-            cap_thickness_m=geom.cap_thickness_m,
-            fck_MPa=dc.fck_MPa,
-            fy_MPa=fy_main,
-            constants=consts,
-            is_top_face=is_top,
-            fy_small_MPa=fy_sm,
-        )
-        # 기본 배근 인장내력(As_base * fy_base) vs FEM 소요 인장력(As_req_main * fy_main)
-        req_tension_N = as_req_main * fy_main
-        base_tension_N = base_area_pm * fy_base
-        deficit_tension_N = max(0.0, req_tension_N - base_tension_N)
-        deficit_as_equiv = deficit_tension_N / max(fy_main, 1.0)
-
-        if mu_kNm > phi_mn_max + 1e-6:
-            add_txt = "⚠️ 단면 휨상한(φMn,max) 초과 — 기초판 두께 증대 필요"
-            status_txt = "두께 부족"
-            any_add_needed = True
-            add_recommendations.append(f"{label}: 단면 휨상한 초과 ({us.kNm_to_moment(mu_kNm):,.1f} > {us.kNm_to_moment(phi_mn_max):,.1f} {m_lbl}/m)")
-        elif deficit_tension_N <= 1e-3:
-            add_txt = "✅ 기본 배근 충분 (ADD 불필요)"
-            status_txt = "OK"
-        else:
-            add_spec, _ = _select_fem_add_rebar_spec(
-                deficit_tension_N_per_m=deficit_tension_N,
-                base_spacing_mm=base_sp_mm,
-                fy_main_MPa=fy_main,
-                fy_small_MPa=fy_sm,
-                constants=consts,
-            )
-            add_txt = f"⚠️ {add_spec}"
-            status_txt = "ADD 보강"
-            any_add_needed = True
-            zone_tag = f" [{peak['zone_txt']}]" if peak["zone_txt"] != "-" else ""
-            add_recommendations.append(f"{label}{zone_tag}: {add_spec} 추가 (기본 {base_short} 사이 배근)")
-
-        loc_str = f"{peak['elem_txt']} ({peak['zone_txt']})" if peak["zone_txt"] != "-" else peak["elem_txt"]
-        rows.append(
-            {
-                "검토 면 (방향)": label,
-                f"FEM Mu* ({m_lbl}/m)": round(us.kNm_to_moment(mu_kNm), 1),
-                "지배 요소 / 영역": loc_str,
-                "FEM 필요 As (mm²/m)": round(as_req_main, 0),
-                "기본 배근 (As)": f"{base_short} ({base_area_pm:,.0f})",
-                "부족 As (mm²/m)": round(deficit_as_equiv, 0),
-                "2차 FEM 보강근 (ADD)": add_txt,
-                "판정": status_txt,
-            }
-        )
-
-    summary = {
-        "has_results": bool(fem_peaks),
-        "use_wood_armer": bool(use_wood_armer),
-        "has_mxy": has_mxy,
-        "any_add_needed": any_add_needed,
-        "add_recommendations": add_recommendations,
-    }
-    return pd.DataFrame(rows), summary
+    if df_pf.empty:
+        return df_pf
+    c_loc = _find_col(df_pf, ["Node", "NODE", "Part", "PART", "Position"])
+    if not c_loc:
+        return df_pf
+    loc_upper = df_pf[c_loc].astype(str).str.strip().str.upper()
+    center_mask = loc_upper.isin(["CENTER", "CENTRE", "CEN"])
+    if center_mask.any():
+        return df_pf.loc[center_mask].copy()
+    return df_pf
 
 
 def extract_spread_midas_metrics(
@@ -2205,7 +2100,8 @@ def extract_spread_midas_metrics(
                     metrics["min_contact_ratio_pct"] = float(min(contact_list))
 
     if plateforce_resp:
-        df_pf, u_pf = parse_post_table_response(plateforce_resp)
+        df_pf_raw, u_pf = parse_post_table_response(plateforce_resp)
+        df_pf = _filter_plateforce_center_rows(df_pf_raw)
         if not df_pf.empty:
             c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
             c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
@@ -2247,9 +2143,17 @@ def build_spread_phase1_vs_midas_comparison(
     p1_q_kPa = evaluation.governing_q_max_kPa if math.isfinite(evaluation.governing_q_max_kPa) else 0.0
     p1_settle_mm = (p1_q_kPa / max(kv_kN_per_m3, 1e-6)) * 1000.0
     p1_contact_pct = evaluation.governing_out_service_contact_ratio * 100.0
-    p1_mu_per_m_kNm = max(
+    # 2D 판요소 중심(Center) 최대 단위폭 모멘트와 물리량을 일치시키기 위해
+    # Phase 1 역시 KDS 14 20 70 (4.1.3.4) 중앙 주열대(75% 집중) 단위폭 최대 모멘트를 기준으로 비교
+    p1_avg_mu_per_m_kNm = max(
         cap.Mu_bot_x_kNm / max(geom.cap_width_y_m, 1e-6),
         cap.Mu_bot_y_kNm / max(geom.cap_width_x_m, 1e-6),
+    )
+    p1_mu_per_m_kNm = max(
+        p1_avg_mu_per_m_kNm,
+        (0.75 * cap.Mu_bot_x_kNm) / max(0.5 * geom.cap_width_y_m, 1e-6),
+        (0.75 * cap.Mu_bot_y_kNm) / max(0.5 * geom.cap_width_x_m, 1e-6),
+        float(cap.col_strip_Mu_per_m_kNm),
     )
 
     items = [
@@ -2391,11 +2295,12 @@ def evaluate_spread_fem_add_rebar(
         ("top_y", "상부 Y방향 (Myy-)", True, cap.d_top_m, cap.rebar_spec_top_y),
     ]
 
-    # PLATEFORCEUL에서 면별 최대 모멘트 및 지배 요소/하중 추출
+    # PLATEFORCEUL에서 면별 최대 모멘트 및 지배 요소/하중 추출 (요소 Center 기준)
     fem_peaks: dict[str, dict[str, Any]] = {}
     has_mxy = False
     if plateforce_resp:
-        df_pf, u_pf = parse_post_table_response(plateforce_resp)
+        df_pf_raw, u_pf = parse_post_table_response(plateforce_resp)
+        df_pf = _filter_plateforce_center_rows(df_pf_raw)
         if not df_pf.empty:
             c_elem = _find_col(df_pf, ["Elem", "ELEM", "Element"])
             c_load = _find_col(df_pf, ["Load", "LOAD", "LC"])
@@ -2435,7 +2340,10 @@ def evaluate_spread_fem_add_rebar(
                             ex, ey = elem_centers_xy_m[eid]
                             zone_txt = (
                                 "중앙 주열대"
-                                if (abs(ex) <= col_strip_half + 1e-6 and abs(ey) <= col_strip_half + 1e-6)
+                                if (
+                                    abs(ex - float(geom.mast_offset_x_m)) <= col_strip_half + 1e-6
+                                    and abs(ey - float(geom.mast_offset_y_m)) <= col_strip_half + 1e-6
+                                )
                                 else "외곽부"
                             )
                     except (TypeError, ValueError):

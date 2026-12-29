@@ -411,3 +411,118 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
         unit_sys=us,
     )
     assert add_df_dup.loc[add_df_dup["검토 면 (방향)"] == "하부 X방향 (Mxx+)"].iloc[0]["FEM Mu* (kN·m/m)"] == pytest.approx(490.0, rel=1e-3)
+
+    # 10. Mast 4-corner leg load distribution: zero concentrated nodal moments (MX=MY=MZ=0) & exact 6-DOF equilibrium
+    assert len(bundle.mast_leg_node_ids) == 4
+    node_map = smap["/db/NODE"]["Assign"]
+    cnld_map = smap["/db/CNLD"]["Assign"]
+    mx_w, my_w = inp_16.crane_loads.effective_mast_dims_m()
+    for leg_nid in bundle.mast_leg_node_ids:
+        nd = node_map[str(leg_nid)]
+        assert abs(abs(float(nd["X"])) - 0.5 * mx_w) < 1e-6
+        assert abs(abs(float(nd["Y"])) - 0.5 * my_w) < 1e-6
+
+    # Check static equilibrium of distributed CNLD forces for SVC_OUT_0 and SVC_OUT_45
+    out_case = inp_16.crane_loads.active_out_of_service_cases()[0]
+    m_eff_svc = abs(out_case.M_overturning_kNm) + abs(out_case.H_horizontal_kN) * geom.cap_thickness_m
+    for ang_deg, lc_check in ((0.0, "SVC_OUT_0"), (45.0, "SVC_OUT_45")):
+        import math as _math
+
+        rad_c = _math.radians(ang_deg)
+        sum_fx = sum_fy = sum_fz = sum_mx = sum_my = sum_mz = 0.0
+        for nid_str, entry in cnld_map.items():
+            x_n = float(node_map[nid_str]["X"])
+            y_n = float(node_map[nid_str]["Y"])
+            for it in entry["ITEMS"]:
+                if it["LCNAME"] != lc_check:
+                    continue
+                assert it["MX"] == 0.0 and it["MY"] == 0.0 and it["MZ"] == 0.0
+                fx_i, fy_i, fz_i = float(it["FX"]), float(it["FY"]), float(it["FZ"])
+                sum_fx += fx_i
+                sum_fy += fy_i
+                sum_fz += fz_i
+                sum_mx += y_n * fz_i
+                sum_my += -x_n * fz_i
+                sum_mz += x_n * fy_i - y_n * fx_i
+        assert sum_fx == pytest.approx(abs(out_case.H_horizontal_kN) * _math.cos(rad_c), abs=1e-3)
+        assert sum_fy == pytest.approx(abs(out_case.H_horizontal_kN) * _math.sin(rad_c), abs=1e-3)
+        assert sum_fz == pytest.approx(-out_case.P_vertical_kN, abs=1e-3)
+        assert sum_mx == pytest.approx(-m_eff_svc * _math.sin(rad_c), rel=1e-5, abs=1e-3)
+        assert sum_my == pytest.approx(m_eff_svc * _math.cos(rad_c), rel=1e-5, abs=1e-3)
+        assert sum_mz == pytest.approx(out_case.T_torsion_kNm, abs=1e-3)
+
+    # 11. PLATEFORCEUL Center-row filtering ignores nodal corner singularity spikes & matches KDS column-strip Mu/m
+    pf_with_nodal_spike = {
+        "Spread_Footing_Plate_Force_UL": {
+            "FORCE": "KN",
+            "DIST": "M",
+            "HEAD": ["Index", "Elem", "Load", "Node", "Mxx", "Myy", "Mxy"],
+            "DATA": [
+                ["1", str(center_eid), "ULT2_0(ST)", "Center", "745.0", "520.0", "30.0"],
+                ["2", str(center_eid), "ULT2_0(ST)", "45", "9399.33", "6100.0", "800.0"],
+            ],
+        }
+    }
+    comp_spike_df = build_spread_phase1_vs_midas_comparison(
+        evaluation=ev,
+        kv_kN_per_m3=kv_def,
+        node_tributary_areas_m2=bundle.node_tributary_areas_m2,
+        unit_sys=us,
+        displacement_resp=mock_disp,
+        plateforce_resp=pf_with_nodal_spike,
+    )
+    row_m_sp = comp_spike_df.loc[comp_spike_df["비교 항목"] == "기초판 단위폭 최대 휨모멘트 (Mu/m)"].iloc[0]
+    assert row_m_sp["Phase 2 (MIDAS Plate+Spring)"] == pytest.approx(745.0, rel=1e-3)
+    assert row_m_sp["Phase 1 (강체 2D 무인장)"] == pytest.approx(ev.cap_result.col_strip_Mu_per_m_kNm, abs=1e-2)
+
+    add_spike_df, _ = evaluate_spread_fem_add_rebar(
+        design_input=inp_16,
+        evaluation=ev,
+        plateforce_resp=pf_with_nodal_spike,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        unit_sys=us,
+        use_wood_armer=True,
+    )
+    assert add_spike_df.loc[add_spike_df["검토 면 (방향)"] == "하부 X방향 (Mxx+)"].iloc[0]["FEM Mu* (kN·m/m)"] == pytest.approx(775.0, rel=1e-3)
+
+    # 12. Offset + rotated mast (dx=0.6m, dy=-0.4m, angle=35 deg): exact rotated leg nodes & global 6-DOF equilibrium
+    geom_rot = SpreadFootingGeometry(
+        cap_width_x_m=8.0,
+        cap_width_y_m=8.0,
+        cap_thickness_m=1.6,
+        mast_offset_x_m=0.6,
+        mast_offset_y_m=-0.4,
+        mast_angle_deg=35.0,
+    )
+    assert geom_rot.has_mast_ecc_or_rotation is True
+    ev_rot = evaluate_spread_footing(default_input, soil, geom_rot)
+    assert ev_rot.governing_q_max_kPa > ev.governing_q_max_kPa  # Mast eccentricity increases peak bearing pressure
+    cfg_rot = SpreadMidasConfig(kv_kN_per_m3=kv_def, kh_ratio_of_kv=0.25, spring_type="COMP", mesh_size_m=0.50, load_angle_mode="8dir")
+    bundle_rot = adapter.build_spread_model_bundle(default_input, ev_rot, unit_sys=us, spread_config=cfg_rot)
+    smap_rot = _step_map(bundle_rot)
+    assert len(bundle_rot.mast_leg_node_ids) == 4
+    n_map_rot = smap_rot["/db/NODE"]["Assign"]
+    c_map_rot = smap_rot["/db/CNLD"]["Assign"]
+    out_rot = default_input.crane_loads.active_out_of_service_cases()[0]
+    m_eff_rot = abs(out_rot.M_overturning_kNm) + abs(out_rot.H_horizontal_kN) * geom_rot.cap_thickness_m
+    sum_fx = sum_fy = sum_fz = sum_mx = sum_my = sum_mz = 0.0
+    for nid_str, entry in c_map_rot.items():
+        x_n = float(n_map_rot[nid_str]["X"])
+        y_n = float(n_map_rot[nid_str]["Y"])
+        for it in entry["ITEMS"]:
+            if it["LCNAME"] != "SVC_OUT_0":
+                continue
+            assert it["MX"] == 0.0 and it["MY"] == 0.0 and it["MZ"] == 0.0
+            fx_i, fy_i, fz_i = float(it["FX"]), float(it["FY"]), float(it["FZ"])
+            sum_fx += fx_i
+            sum_fy += fy_i
+            sum_fz += fz_i
+            sum_mx += (y_n - geom_rot.mast_offset_y_m) * fz_i
+            sum_my += -(x_n - geom_rot.mast_offset_x_m) * fz_i
+            sum_mz += (x_n - geom_rot.mast_offset_x_m) * fy_i - (y_n - geom_rot.mast_offset_y_m) * fx_i
+    assert sum_fx == pytest.approx(abs(out_rot.H_horizontal_kN), abs=1e-3)
+    assert sum_fy == pytest.approx(0.0, abs=1e-3)
+    assert sum_fz == pytest.approx(-out_rot.P_vertical_kN, abs=1e-3)
+    assert sum_mx == pytest.approx(0.0, abs=1e-3)
+    assert sum_my == pytest.approx(m_eff_rot, rel=1e-5, abs=1e-3)
+    assert sum_mz == pytest.approx(out_rot.T_torsion_kNm, abs=1e-3)

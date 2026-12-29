@@ -207,26 +207,36 @@ def build_spread_cad_plan_svg(
             f'<text x="{ex_px:.1f}" y="{ey_px - 9:.1f}" text-anchor="middle" font-size="8.6" font-weight="800" fill="#92400e">{escape(ec.label)}</text>'
         )
 
-    # Mast base outline
-    mw_px = Wmx * scale
-    mh_px = Wmy * scale
+    # Mast base outline (supports offset + rotation angle)
+    mast_corners = geom.mast_corner_coords_xy_m(Wmx, Wmy)
+    mast_poly_str = " ".join(f"{tx(px):.2f},{ty(py):.2f}" for px, py in mast_corners)
+    mcx = tx(float(geom.mast_offset_x_m))
+    mcy = ty(float(geom.mast_offset_y_m))
+    mast_sub_txt = f"{_fmt_mm(Wmx)}×{_fmt_mm(Wmy)}"
+    if geom.has_mast_ecc_or_rotation:
+        mast_sub_txt += f" ({geom.mast_angle_deg:+.0f}°)"
     parts.append(
-        f'<rect x="{cx - 0.5 * mw_px:.2f}" y="{cy - 0.5 * mh_px:.2f}" width="{mw_px:.2f}" height="{mh_px:.2f}" '
+        f'<polygon points="{mast_poly_str}" '
         f'fill="#ffffff" fill-opacity="0.82" stroke="#0f172a" stroke-width="1.6"/>'
-        f'<rect x="{cx - 0.5 * mw_px:.2f}" y="{cy - 0.5 * mh_px:.2f}" width="{mw_px:.2f}" height="{mh_px:.2f}" '
-        f'fill="url(#{uid}_mast)" stroke="none"/>'
-        f'<text x="{cx:.1f}" y="{cy - 2:.1f}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0f172a">MAST</text>'
-        f'<text x="{cx:.1f}" y="{cy + 10:.1f}" text-anchor="middle" font-size="8.6" font-weight="700" fill="#334155">'
-        f'{_fmt_mm(Wmx)}×{_fmt_mm(Wmy)}</text>'
+        f'<polygon points="{mast_poly_str}" fill="url(#{uid}_mast)" stroke="none"/>'
+    )
+    for lx_m, ly_m in mast_corners:
+        parts.append(
+            f'<circle cx="{tx(lx_m):.2f}" cy="{ty(ly_m):.2f}" r="2.6" fill="#0f172a" stroke="#ffffff" stroke-width="0.9"/>'
+        )
+    parts.append(
+        f'<text x="{mcx:.1f}" y="{mcy - 2:.1f}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0f172a">MAST</text>'
+        f'<text x="{mcx:.1f}" y="{mcy + 10:.1f}" text-anchor="middle" font-size="8.2" font-weight="700" fill="#334155">'
+        f'{mast_sub_txt}</text>'
     )
 
-    # Governing slew direction arrow from center
+    # Governing slew direction arrow from mast center
     rad = math.radians(gov_ang)
     arr_len = min(cap_w_px, cap_h_px) * 0.36
-    ax2 = cx + math.cos(rad) * arr_len
-    ay2 = cy - math.sin(rad) * arr_len
+    ax2 = mcx + math.cos(rad) * arr_len
+    ay2 = mcy - math.sin(rad) * arr_len
     parts.append(
-        f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{ax2:.1f}" y2="{ay2:.1f}" '
+        f'<line x1="{mcx:.1f}" y1="{mcy:.1f}" x2="{ax2:.1f}" y2="{ay2:.1f}" '
         f'stroke="#ea580c" stroke-width="2.4" marker-end="url(#{uid}_arr)"/>'
     )
 
@@ -444,6 +454,9 @@ def build_spread_combined_plan_and_3d_html(
         "H": float(geom.cap_thickness_m),
         "Wmx": float(Wmx),
         "Wmy": float(Wmy),
+        "mastOx": float(geom.mast_offset_x_m),
+        "mastOy": float(geom.mast_offset_y_m),
+        "mastAng": float(geom.mast_angle_deg),
         "poly": [[round(px, 4), round(py, 4)] for px, py in geom.resolved_cap_polygon_xy_m],
         "bbox": [round(xmin_b, 4), round(xmax_b, 4), round(ymin_b, 4), round(ymax_b, 4)],
         "isPoly": bool(geom.is_irregular_cap),
@@ -765,20 +778,22 @@ function draw3D(st) {{
   capFaces.sort((a, b) => b.depth - a.depth);
   capFaces.forEach(f => drawPoly3(f.pts, f.fill, f.stroke, f.lw, f.alpha));
 
-  // 4. Mast lattice tower (above z = 0)
+  // 4. Mast lattice tower (above z = 0, supports mast offset + rotation)
   const mx = D.Wmx * 0.5, my = D.Wmy * 0.5;
+  const mox = D.mastOx || 0.0, moy = D.mastOy || 0.0;
+  const mRad = (D.mastAng || 0.0) * Math.PI / 180.0;
+  const mCos = Math.cos(mRad), mSin = Math.sin(mRad);
+  const mastCorner = (lx, ly) => [mox + lx * mCos - ly * mSin, moy + lx * mSin + ly * mCos];
+  const mCorners = [mastCorner(-mx, -my), mastCorner(mx, -my), mastCorner(mx, my), mastCorner(-mx, my)];
   const mastH = maxDim * 0.56;
-  const mb = [
-    project3D(-mx,-my,0, W, H, scale), project3D(mx,-my,0, W, H, scale),
-    project3D(mx,my,0, W, H, scale), project3D(-mx,my,0, W, H, scale)
-  ];
+  const mb = mCorners.map(p => project3D(p[0], p[1], 0, W, H, scale));
   drawPoly3(mb, "rgba(100,116,139,0.35)", "#0f172a", 1.3, 1.0);
   const segs = 4;
   ctx3.save();
   for (let s = 0; s < segs; s++) {{
     const z0 = (s / segs) * mastH, z1 = ((s + 1) / segs) * mastH;
-    const bPts = [[-mx,-my],[mx,-my],[mx,my],[-mx,my]].map(p => project3D(p[0], p[1], z0, W, H, scale));
-    const tPts = [[-mx,-my],[mx,-my],[mx,my],[-mx,my]].map(p => project3D(p[0], p[1], z1, W, H, scale));
+    const bPts = mCorners.map(p => project3D(p[0], p[1], z0, W, H, scale));
+    const tPts = mCorners.map(p => project3D(p[0], p[1], z1, W, H, scale));
     ctx3.strokeStyle = "#d97706"; ctx3.lineWidth = 1.5;
     for (let i = 0; i < 4; i++) {{
       const ni = (i + 1) % 4;
@@ -791,17 +806,17 @@ function draw3D(st) {{
   }}
   ctx3.restore();
 
-  // 5. Rotating Jib, Counter-Jib, Tie Rods, Hook & Ground Slew Arrow
+  // 5. Rotating Jib, Counter-Jib, Tie Rods, Hook & Ground Slew Arrow (anchored at mast center)
   const rad = curAng * Math.PI / 180.0;
   const cdx = Math.cos(rad), cdy = Math.sin(rad);
   const jibLen = maxDim * 0.72;
   const cjLen = maxDim * 0.30;
-  const pMastTop = project3D(0, 0, mastH, W, H, scale);
-  const pApex = project3D(0, 0, mastH + maxDim * 0.12, W, H, scale);
-  const pTip = project3D(cdx * jibLen, cdy * jibLen, mastH + maxDim * 0.06, W, H, scale);
-  const pBack = project3D(-cdx * cjLen, -cdy * cjLen, mastH, W, H, scale);
-  const pHookTop = project3D(cdx * jibLen * 0.80, cdy * jibLen * 0.80, mastH + maxDim * 0.05, W, H, scale);
-  const pHookBot = project3D(cdx * jibLen * 0.80, cdy * jibLen * 0.80, mastH * 0.45, W, H, scale);
+  const pMastTop = project3D(mox, moy, mastH, W, H, scale);
+  const pApex = project3D(mox, moy, mastH + maxDim * 0.12, W, H, scale);
+  const pTip = project3D(mox + cdx * jibLen, moy + cdy * jibLen, mastH + maxDim * 0.06, W, H, scale);
+  const pBack = project3D(mox - cdx * cjLen, moy - cdy * cjLen, mastH, W, H, scale);
+  const pHookTop = project3D(mox + cdx * jibLen * 0.80, moy + cdy * jibLen * 0.80, mastH + maxDim * 0.05, W, H, scale);
+  const pHookBot = project3D(mox + cdx * jibLen * 0.80, moy + cdy * jibLen * 0.80, mastH * 0.45, W, H, scale);
 
   ctx3.save();
   ctx3.strokeStyle = "#475569"; ctx3.lineWidth = 3.0;
@@ -820,9 +835,9 @@ function draw3D(st) {{
   ctx3.setLineDash([]);
   ctx3.fillStyle = "#ea580c"; ctx3.beginPath(); ctx3.arc(pHookBot.sx, pHookBot.sy, 3.0, 0, Math.PI * 2); ctx3.fill();
 
-  // Slew direction arrow on cap top
-  const a0 = project3D(cdx * (mx + 0.3), cdy * (my + 0.3), 0.05, W, H, scale);
-  const a1 = project3D(cdx * hx * 0.90, cdy * hy * 0.90, 0.05, W, H, scale);
+  // Slew direction arrow on cap top (from mast center)
+  const a0 = project3D(mox + cdx * (mx + 0.3), moy + cdy * (my + 0.3), 0.05, W, H, scale);
+  const a1 = project3D(mox + cdx * Math.min(hx * 0.85, maxDim * 0.42), moy + cdy * Math.min(hy * 0.85, maxDim * 0.42), 0.05, W, H, scale);
   ctx3.strokeStyle = "#f59e0b"; ctx3.lineWidth = 2.6;
   ctx3.beginPath(); ctx3.moveTo(a0.sx, a0.sy); ctx3.lineTo(a1.sx, a1.sy); ctx3.stroke();
   ctx3.fillStyle = "#f59e0b"; ctx3.beginPath(); ctx3.arc(a1.sx, a1.sy, 4.0, 0, Math.PI * 2); ctx3.fill();

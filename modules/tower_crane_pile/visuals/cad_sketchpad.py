@@ -492,20 +492,36 @@ export default function(component) {
     ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.stroke();
     ctx.restore();
 
-    // 2. Mast footprint
+    // 2. Mast footprint (supports offset + rotation angle)
     const wmx = st.cfg.wmx || 2.0;
     const wmy = st.cfg.wmy || 2.0;
-    const [mx0, my0] = toScr(-wmx * 0.5, wmy * 0.5);
+    const mox = st.cfg.mox || 0.0;
+    const moy = st.cfg.moy || 0.0;
+    const mang = st.cfg.mang || 0.0;
+    const mRad = mang * Math.PI / 180.0;
+    const mCos = Math.cos(mRad), mSin = Math.sin(mRad);
+    const mCornersScr = [
+      [-wmx * 0.5, -wmy * 0.5],
+      [wmx * 0.5, -wmy * 0.5],
+      [wmx * 0.5, wmy * 0.5],
+      [-wmx * 0.5, wmy * 0.5],
+    ].map(([lx, ly]) => toScr(mox + lx * mCos - ly * mSin, moy + lx * mSin + ly * mCos));
+    const [mcx, mcy] = toScr(mox, moy);
     ctx.save();
     ctx.fillStyle = "rgba(148, 163, 184, 0.28)";
     ctx.strokeStyle = "#475569";
     ctx.lineWidth = 1.5;
-    ctx.fillRect(mx0, my0, wmx * scale, wmy * scale);
-    ctx.strokeRect(mx0, my0, wmx * scale, wmy * scale);
+    ctx.beginPath();
+    ctx.moveTo(mCornersScr[0][0], mCornersScr[0][1]);
+    for (let i = 1; i < 4; i++) ctx.lineTo(mCornersScr[i][0], mCornersScr[i][1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = "#334155";
     ctx.font = "700 9.5px Pretendard, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(`MAST ${wmx.toFixed(1)}×${wmy.toFixed(1)}m`, cx, my0 + 12);
+    const mLbl = Math.abs(mang) > 1e-3 ? `MAST ${wmx.toFixed(1)}×${wmy.toFixed(1)}m (${mang.toFixed(0)}°)` : `MAST ${wmx.toFixed(1)}×${wmy.toFixed(1)}m`;
+    ctx.fillText(mLbl, mcx, mcy + 3);
     ctx.restore();
 
     // 3. Drawn polygon / polyline
@@ -1231,6 +1247,9 @@ def render_cad_polygon_sketchpad(
     edge_offset_m: float = 0.625,
     min_spacing_m: float = 1.25,
     allow_piles: bool = True,
+    mast_offset_x_m: float = 0.0,
+    mast_offset_y_m: float = 0.0,
+    mast_angle_deg: float = 0.0,
     key: str = "tc_cad_poly_sketch",
 ) -> tuple[list[tuple[float, float]], list[dict[str, Any]]] | None:
     """비정형 기초판 (+ 선택 말뚝 배치) 통합 미니 CAD 스케치패드를 렌더링하고 (꼭짓점, 말뚝) 튜플 반환."""
@@ -1246,6 +1265,9 @@ def render_cad_polygon_sketchpad(
             else []
         ),
         "allowPiles": bool(allow_piles),
+        "mox": round(float(mast_offset_x_m), 3),
+        "moy": round(float(mast_offset_y_m), 3),
+        "mang": round(float(mast_angle_deg), 2),
     }
     init_sig = hashlib.md5(json.dumps(sig_obj).encode("utf-8")).hexdigest()[:12]
 
@@ -1263,6 +1285,9 @@ def render_cad_polygon_sketchpad(
         "allowPiles": bool(allow_piles),
         "wmx": float(mast_wx_m),
         "wmy": float(mast_wy_m),
+        "mox": float(mast_offset_x_m),
+        "moy": float(mast_offset_y_m),
+        "mang": float(mast_angle_deg),
         "bx": float(bx_ref_m),
         "by": float(by_ref_m),
         "hcap": float(h_cap_m),

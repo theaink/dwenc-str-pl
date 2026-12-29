@@ -50,17 +50,49 @@ class SpreadSoilConfig(BaseModel):
 
 
 class SpreadFootingGeometry(BaseModel):
-    """지내력기초(직접기초) 기초판 기하 제원 (직사각형 및 비정형 다각형 지원)."""
+    """지내력기초(직접기초) 기초판 기하 제원 (직사각형·비정형 다각형 및 마스트 편심·회전 지원)."""
 
     cap_width_x_m: float = Field(..., gt=0.5)
     cap_width_y_m: float = Field(..., gt=0.5)
     cap_thickness_m: float = Field(..., gt=0.3)
     cap_polygon_xy_m: list[tuple[float, float]] | None = None
     extra_column_loads: list[ExtraColumnLoad] = Field(default_factory=list)
+    mast_offset_x_m: float = Field(default=0.0, description="마스트 중심 X 편심 좌표 (m, 기초판 기준)")
+    mast_offset_y_m: float = Field(default=0.0, description="마스트 중심 Y 편심 좌표 (m, 기초판 기준)")
+    mast_angle_deg: float = Field(default=0.0, description="마스트 반시계 회전각 (deg, 기초판 X축 대비)")
 
     @property
     def is_irregular_cap(self) -> bool:
         return self.cap_polygon_xy_m is not None and len(self.cap_polygon_xy_m) >= 3
+
+    @property
+    def has_mast_ecc_or_rotation(self) -> bool:
+        return (
+            abs(float(self.mast_offset_x_m)) > 1e-6
+            or abs(float(self.mast_offset_y_m)) > 1e-6
+            or abs(float(self.mast_angle_deg) % 360.0) > 1e-6
+        )
+
+    def mast_corner_coords_xy_m(self, mast_wx_m: float, mast_wy_m: float) -> list[tuple[float, float]]:
+        """편심(mast_offset_x/y) 및 회전각(mast_angle_deg)이 반영된 마스트 4개 모서리(픽싱앵글) 좌표 반환."""
+        hx = 0.5 * max(float(mast_wx_m), 0.0)
+        hy = 0.5 * max(float(mast_wy_m), 0.0)
+        rad = math.radians(float(self.mast_angle_deg))
+        c_a = math.cos(rad)
+        s_a = math.sin(rad)
+        ox = float(self.mast_offset_x_m)
+        oy = float(self.mast_offset_y_m)
+        return [
+            (round(ox + lx * c_a - ly * s_a, 6), round(oy + lx * s_a + ly * c_a, 6))
+            for lx, ly in ((-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy))
+        ]
+
+    def mast_bbox_xy_m(self, mast_wx_m: float, mast_wy_m: float) -> tuple[float, float, float, float]:
+        """회전·편심된 마스트 외접 경계 (min_x, max_x, min_y, max_y) 반환."""
+        corners = self.mast_corner_coords_xy_m(mast_wx_m, mast_wy_m)
+        xs = [p[0] for p in corners]
+        ys = [p[1] for p in corners]
+        return min(xs), max(xs), min(ys), max(ys)
 
     @property
     def resolved_cap_polygon_xy_m(self) -> list[tuple[float, float]]:
@@ -728,6 +760,12 @@ def _compute_spread_combo_summary(
     Mx_cap_f = W_net_f * xc_cap
     My_cap_f = W_net_f * yc_cap
 
+    # 마스트 편심 위치 (ox_m, oy_m)에 작용하는 크레인 축하중의 편심 모멘트
+    ox_m = float(geometry.mast_offset_x_m)
+    oy_m = float(geometry.mast_offset_y_m)
+    Mx_crane_ecc = P_crane_f * ox_m
+    My_crane_ecc = P_crane_f * oy_m
+
     include_extra_cols = (factors.dead_cap >= 1.0 - 1e-6) and bool(geometry.extra_column_loads)
     col_factor = factors.dead_cap if is_ultimate else 1.0
     P_extra_f = 0.0
@@ -772,8 +810,8 @@ def _compute_spread_combo_summary(
 
     for idx, ang in enumerate(angles_deg):
         rad = math.radians(ang)
-        Mx = M_total * math.cos(rad) + Mx_cap_f + Mx_extra_f
-        My = M_total * math.sin(rad) + My_cap_f + My_extra_f
+        Mx = M_total * math.cos(rad) + Mx_cap_f + Mx_crane_ecc + Mx_extra_f
+        My = M_total * math.sin(rad) + My_cap_f + My_crane_ecc + My_extra_f
 
         if is_poly:
             res = solve_polygon_no_tension_bearing(
@@ -931,31 +969,43 @@ def evaluate_spread_cap_kds(
 
     X, Y, dA = precomputed_grid
     rad_arr = np.radians(np.asarray(angles_deg, dtype=float))
+    ox_m = float(geometry.mast_offset_x_m)
+    oy_m = float(geometry.mast_offset_y_m)
+    rad_m = math.radians(float(geometry.mast_angle_deg))
+    cos_m, sin_m = math.cos(rad_m), math.sin(rad_m)
 
-    # 1) 2방향 뚫림전단 위험단면 (마스트 외곽 d/2)
+    # 1) 2방향 뚫림전단 위험단면 (편심·회전된 마스트 외곽 d/2)
     c1 = min(Bx, mx_m + d_bot)
     c2 = min(By, my_m + d_bot)
     b0_mast = 2.0 * (c1 + c2)
     J_cx = (d_bot * (c1**3)) / 6.0 + (c1 * (d_bot**3)) / 6.0 + (c2 * d_bot * (c1**2)) / 2.0
     J_cy = (d_bot * (c2**3)) / 6.0 + (c2 * (d_bot**3)) / 6.0 + (c1 * d_bot * (c2**2)) / 2.0
-    inside_punch = (np.abs(X) <= 0.5 * c1) & (np.abs(Y) <= 0.5 * c2)
+    dX_m = X - ox_m
+    dY_m = Y - oy_m
+    Xl = dX_m * cos_m + dY_m * sin_m
+    Yl = -dX_m * sin_m + dY_m * cos_m
+    inside_punch = (np.abs(Xl) <= 0.5 * c1) & (np.abs(Yl) <= 0.5 * c2)
 
-    # 2) 1방향 전단 위험단면 (마스트 면에서 d 거리 — 비정형 다각형 시 실제 단면 절단폭 보수 적용)
-    x_crit = 0.5 * mx_m + d_bot
-    y_crit = 0.5 * my_m + d_bot
-    m_1w_px = (X >= x_crit).astype(float) * dA
-    m_1w_nx = (X <= -x_crit).astype(float) * dA
-    m_1w_py = (Y >= y_crit).astype(float) * dA
-    m_1w_ny = (Y <= -y_crit).astype(float) * dA
+    # 2) 1방향 전단 위험단면 (편심 마스트 등가 외곽면에서 d 거리 — 비정형 다각형 시 실제 단면 절단폭 보수 적용)
+    x_face_pos = ox_m + 0.5 * mx_m
+    x_face_neg = ox_m - 0.5 * mx_m
+    y_face_pos = oy_m + 0.5 * my_m
+    y_face_neg = oy_m - 0.5 * my_m
+    x_crit_pos = x_face_pos + d_bot
+    x_crit_neg = x_face_neg - d_bot
+    y_crit_pos = y_face_pos + d_bot
+    y_crit_neg = y_face_neg - d_bot
+    m_1w_px = (X >= x_crit_pos).astype(float) * dA
+    m_1w_nx = (X <= x_crit_neg).astype(float) * dA
+    m_1w_py = (Y >= y_crit_pos).astype(float) * dA
+    m_1w_ny = (Y <= y_crit_neg).astype(float) * dA
 
-    x_face = 0.5 * mx_m
-    y_face = 0.5 * my_m
     if geometry.is_irregular_cap:
         cap_poly = geometry.resolved_cap_polygon_xy_m
-        pos_sx = [w for w in (polygon_slice_width_at_x(cap_poly, x_crit), polygon_slice_width_at_x(cap_poly, -x_crit)) if w > 1e-3]
-        pos_sy = [w for w in (polygon_slice_width_at_y(cap_poly, y_crit), polygon_slice_width_at_y(cap_poly, -y_crit)) if w > 1e-3]
-        pos_fx = [w for w in (polygon_slice_width_at_x(cap_poly, x_face), polygon_slice_width_at_x(cap_poly, -x_face)) if w > 1e-3]
-        pos_fy = [w for w in (polygon_slice_width_at_y(cap_poly, y_face), polygon_slice_width_at_y(cap_poly, -y_face)) if w > 1e-3]
+        pos_sx = [w for w in (polygon_slice_width_at_x(cap_poly, x_crit_pos), polygon_slice_width_at_x(cap_poly, x_crit_neg)) if w > 1e-3]
+        pos_sy = [w for w in (polygon_slice_width_at_y(cap_poly, y_crit_pos), polygon_slice_width_at_y(cap_poly, y_crit_neg)) if w > 1e-3]
+        pos_fx = [w for w in (polygon_slice_width_at_x(cap_poly, x_face_pos), polygon_slice_width_at_x(cap_poly, x_face_neg)) if w > 1e-3]
+        pos_fy = [w for w in (polygon_slice_width_at_y(cap_poly, y_face_pos), polygon_slice_width_at_y(cap_poly, y_face_neg)) if w > 1e-3]
         eff_By_1way = min(By, min(pos_sx)) if pos_sx else By
         eff_Bx_1way = min(Bx, min(pos_sy)) if pos_sy else Bx
         eff_By_flex = min(By, max(my_m, min(pos_fx))) if pos_fx else By
@@ -971,11 +1021,11 @@ def evaluate_spread_cap_kds(
     phi_Vc_1way_x = phi_v * vc_1way_MPa * eff_By_1way * d_bot * 1000.0
     phi_Vc_1way_y = phi_v * vc_1way_MPa * eff_Bx_1way * d_bot * 1000.0
 
-    # 3) 휨모멘트 위험단면 (마스트 외곽면: KDS 14 20 70 4.2.2.1)
-    arm_px = np.maximum(0.0, X - x_face) * dA
-    arm_nx = np.maximum(0.0, -X - x_face) * dA
-    arm_py = np.maximum(0.0, Y - y_face) * dA
-    arm_ny = np.maximum(0.0, -Y - y_face) * dA
+    # 3) 휨모멘트 위험단면 (편심 마스트 등가 외곽면: KDS 14 20 70 4.2.2.1)
+    arm_px = np.maximum(0.0, X - x_face_pos) * dA
+    arm_nx = np.maximum(0.0, x_face_neg - X) * dA
+    arm_py = np.maximum(0.0, Y - y_face_pos) * dA
+    arm_ny = np.maximum(0.0, y_face_neg - Y) * dA
 
     max_mast_vu_MPa = 0.0
     mast_combo_gov = "-"
@@ -1008,11 +1058,11 @@ def evaluate_spread_cap_kds(
         # 순 상향 지반반력 = 계수 총접지압 - 계수 기초판 자중(부력 차감)
         q_net_mat = q_gross_mat - w_self_u
 
-        # (a) 2방향 뚫림전단
+        # (a) 2방향 뚫림전단 (회전된 마스트 주축 기준 분해)
         upward_inside = np.sum(q_net_mat[:, inside_punch], axis=1) * dA
         Vu_punch_vec = np.maximum(0.0, summary.P_crane_factored_kN - upward_inside)
-        Mux_vec = np.abs(summary.M_crane_factored_kNm * np.cos(rad_arr))
-        Muy_vec = np.abs(summary.M_crane_factored_kNm * np.sin(rad_arr))
+        Mux_vec = np.abs(summary.M_crane_factored_kNm * np.cos(rad_arr - rad_m))
+        Muy_vec = np.abs(summary.M_crane_factored_kNm * np.sin(rad_arr - rad_m))
         vu_mast_vec = (
             (Vu_punch_vec / 1000.0) / max(b0_mast * d_bot, 1e-6)
             + pcd.unbalanced_moment_gamma_v * (Mux_vec / 1000.0) * (0.5 * c1) / max(J_cx, 1e-6)
@@ -1571,6 +1621,25 @@ def evaluate_spread_footing(
             note=f"γf={cap_res.unbal_gamma_f:.2f}, b_eff={cap_res.unbal_b_eff_m:.2f}m",
         ),
     ]
+
+    # 마스트 편심·회전 시 4개 마스트 모서리가 기초판 내부에 모두 포함되는지 기하 검토
+    mx_chk, my_chk = cl.effective_mast_dims_m()
+    mast_corners_chk = geometry.mast_corner_coords_xy_m(mx_chk, my_chk)
+    if not all(point_in_polygon(cx_m, cy_m, poly_verts) for cx_m, cy_m in mast_corners_chk):
+        checks.append(
+            CheckItemResult(
+                code="CAP_MAST_GEOMETRY",
+                name="마스트 기초판 내부 배치 여유 (편심·회전)",
+                category="pile_cap",
+                demand=1.0,
+                capacity=0.0,
+                unit="m",
+                dc_ratio=9.99,
+                is_ok=False,
+                governing_combo="기하 배치",
+                note="마스트 모서리가 기초판 외곽 경계를 벗어남 — 편심/회전각 축소 또는 기초판 확대 필요",
+            )
+        )
 
     failed_reasons = [f"{ck.name} (D/C={ck.dc_ratio:.2f})" for ck in checks if not ck.is_ok]
     is_all_ok = len(failed_reasons) == 0
