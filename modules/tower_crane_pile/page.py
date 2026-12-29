@@ -2294,14 +2294,9 @@ def render() -> None:
     with st.container():
         header_slot = st.container()
 
-        expert_tab_lbl = (
-            "2. 전문가 모드 (🔓 수동배치 · 엑셀 · MIDAS)"
-            if is_admin_unlocked()
-            else "2. 전문가 모드 (🔒 수동배치 · 엑셀 · MIDAS)"
-        )
         tab_auto, tab_expert, tab_crane_db, tab_opinion, tab_kds = st.tabs([
             "1. 자동 최적 설계 · 판정",
-            expert_tab_lbl,
+            "2. 전문가 모드 (수동배치 · 엑셀 · MIDAS)",
             f"3. 타워 기종 DB 관리 ({crane_cnt}종)",
             "4. 구조검토의견서(갑지)",
             "5. KDS 설계기준 안내",
