@@ -9,12 +9,21 @@ import pytest
 
 from modules.tower_crane_pile.adapters.midas_gen_nx import (
     MidasGenNxAdapter,
+    SpreadMidasConfig,
     build_phase1_vs_midas_comparison,
+    build_spread_phase1_vs_midas_comparison,
     compute_phc_vertical_spring_kv,
+    default_spread_kv_kN_per_m3,
+    evaluate_spread_fem_add_rebar,
     parse_post_table_response,
 )
 from modules.tower_crane_pile.engine.constants import load_design_constants
 from modules.tower_crane_pile.engine.optimizer import run_auto_optimization
+from modules.tower_crane_pile.engine.spread_footing import (
+    SpreadFootingGeometry,
+    SpreadSoilConfig,
+    evaluate_spread_footing,
+)
 from modules.tower_crane_pile.engine.units import UnitSystem
 from modules.tower_crane_pile.models.schemas import AutoDesignInput, MidasBoundaryConfig
 
@@ -229,3 +238,153 @@ def test_default_midas_tip_mode_is_cons_and_spring_mode_uses_kds_kv_formula(
     tip_nid = str(bundle_spring.pile_tip_node_ids[0])
     assert smap_sp["/db/NSPR"]["Assign"][tip_nid]["ITEMS"][0]["SDR"][2] == pytest.approx(kv_exp, rel=1e-4)
     assert smap_sp["/db/CONS"]["Assign"][tip_nid]["ITEMS"][0]["CONSTRAINT"] == "0000010"
+
+
+def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
+    default_input: AutoDesignInput,
+) -> None:
+    """Verify spread footing MIDAS bundle: exact tributary area, COMP Dz- springs, concurrent BODF/CNLD, polygon mesh & parser."""
+    soil = SpreadSoilConfig(allowable_bearing_kPa=300.0, friction_coeff_mu=0.45)
+    geom = SpreadFootingGeometry(cap_width_x_m=8.0, cap_width_y_m=8.0, cap_thickness_m=1.6)
+    inp_16 = default_input.model_copy(
+        update={
+            "design_constraints": default_input.design_constraints.model_copy(
+                update={"include_conservative_16_combo": True}
+            )
+        }
+    )
+    ev = evaluate_spread_footing(inp_16, soil, geom)
+    adapter = MidasGenNxAdapter()
+    kv_def = default_spread_kv_kN_per_m3(300.0)
+    assert kv_def == pytest.approx(36000.0)
+
+    cfg = SpreadMidasConfig(kv_kN_per_m3=kv_def, kh_ratio_of_kv=0.25, spring_type="COMP", mesh_size_m=0.80)
+    us = UnitSystem(force="KN", dist="M")
+    bundle = adapter.build_spread_model_bundle(inp_16, ev, unit_sys=us, spread_config=cfg)
+    smap = _step_map(bundle)
+
+    # 1. Exact tributary area conservation: sum(A_i) == 8.0 * 8.0 = 64.0 m²
+    assert bundle.total_area_m2 == pytest.approx(64.0, rel=1e-6)
+    assert sum(bundle.node_tributary_areas_m2.values()) == pytest.approx(64.0, rel=1e-5)
+
+    # 2. COMP mode emits 2 spring items per node: LINEAR horizontal + COMP Dz(-) (DIR=5)
+    sample_nid = str(bundle.footing_node_ids[0])
+    items = smap["/db/NSPR"]["Assign"][sample_nid]["ITEMS"]
+    assert len(items) == 2
+    assert items[0]["TYPE"] == "LINEAR"
+    assert items[0]["SDR"][2] == 0.0
+    assert items[1]["TYPE"] == "COMP"
+    assert items[1]["DIR"] == 5
+    assert items[1]["STIFF"] == pytest.approx(kv_def * bundle.node_tributary_areas_m2[int(sample_nid)], rel=1e-4)
+
+    # 3. Concurrent STLD + BODF + CNLD include service (4) + ultimate (3+2)*2 = 10 cases (with 1.2D+1.6TC)
+    assert len(bundle.service_lc_names) == 4
+    assert len(bundle.ultimate_lc_names) == 10
+    assert len(smap["/db/STLD"]["Assign"]) == 14
+    assert len(smap["/db/BODF"]["Assign"]) == 14
+    assert len(smap["/db/LCOM-GEN"]["Assign"]) == 2  # ENV_SVC, ENV_ULT
+
+    # 4. Dry-Run JSON serializes cleanly
+    parsed = json.loads(bundle.to_dry_run_json())
+    assert parsed["meta"]["foundation_type"] == "spread_footing"
+    assert parsed["post_table_requests"]["DISPLACEMENTG"]["Argument"]["LOAD_CASE_NAMES"][0].endswith("(ST)")
+
+    # 5. Irregular L-shaped polygon footing masks out cutout elements cleanly
+    l_poly = [(-4.0, -4.0), (4.0, -4.0), (4.0, 1.0), (1.0, 1.0), (1.0, 4.0), (-4.0, 4.0)]
+    geom_poly = SpreadFootingGeometry(
+        cap_width_x_m=8.0,
+        cap_width_y_m=8.0,
+        cap_thickness_m=1.6,
+        cap_polygon_xy_m=l_poly,
+    )
+    ev_poly = evaluate_spread_footing(default_input, soil, geom_poly)
+    bundle_poly = adapter.build_spread_model_bundle(default_input, ev_poly, unit_sys=us, spread_config=cfg)
+    # L-shape area = 8*8 - 3*3 = 55.0 m²
+    assert bundle_poly.total_area_m2 == pytest.approx(55.0, abs=0.5)
+    assert sum(bundle_poly.node_tributary_areas_m2.values()) == pytest.approx(bundle_poly.total_area_m2, rel=1e-5)
+
+    # 6. /post/TABLE comparison parser converts DZ settlement into bearing pressure q = kv * dz and contact ratio
+    n0, n1 = bundle.footing_node_ids[0], bundle.footing_node_ids[1]
+    mock_disp = {
+        "Spread_Footing_Displacement": {
+            "FORCE": "KN",
+            "DIST": "M",
+            "HEAD": ["Node", "Load", "DX", "DY", "DZ", "RX", "RY", "RZ"],
+            "DATA": [
+                [str(n0), "SVC_OUT_45(ST)", "0.0", "0.0", "-0.005", "0", "0", "0"],  # q = 36000*0.005 = 180 kPa
+                [str(n1), "SVC_OUT_45(ST)", "0.0", "0.0", "0.001", "0", "0", "0"],   # uplift (non-contact)
+            ],
+        }
+    }
+    mock_pf = {
+        "Spread_Footing_Plate_Force_UL": {
+            "FORCE": "KN",
+            "DIST": "M",
+            "HEAD": ["Elem", "Load", "Mxx", "Myy"],
+            "DATA": [["1", "ULT1_45(ST)", "420.5", "380.0"]],
+        }
+    }
+    comp_df = build_spread_phase1_vs_midas_comparison(
+        evaluation=ev,
+        kv_kN_per_m3=kv_def,
+        node_tributary_areas_m2={n0: 1.0, n1: 1.0},
+        unit_sys=us,
+        displacement_resp=mock_disp,
+        plateforce_resp=mock_pf,
+    )
+    row_q = comp_df.loc[comp_df["비교 항목"] == "최대 지반 접지압 (q_max)"].iloc[0]
+    row_ct = comp_df.loc[comp_df["비교 항목"] == "최소 유효 접지율 (비가동 포함)"].iloc[0]
+    row_m = comp_df.loc[comp_df["비교 항목"] == "기초판 단위폭 최대 휨모멘트 (Mu/m)"].iloc[0]
+    assert row_q["Phase 2 (MIDAS Plate+Spring)"] == pytest.approx(180.0, rel=1e-3)
+    assert row_ct["Phase 2 (MIDAS Plate+Spring)"] == pytest.approx(50.0, rel=1e-3)
+    assert row_m["Phase 2 (MIDAS Plate+Spring)"] == pytest.approx(420.5, rel=1e-3)
+
+    # 7. 8-direction load mode generates 8 angles (0..315 deg) for every service & ultimate combo
+    cfg_8dir = SpreadMidasConfig(
+        kv_kN_per_m3=kv_def,
+        kh_ratio_of_kv=0.25,
+        spring_type="COMP",
+        mesh_size_m=0.80,
+        load_angle_mode="8dir",
+    )
+    bundle_8 = adapter.build_spread_model_bundle(default_input, ev_poly, unit_sys=us, spread_config=cfg_8dir)
+    assert len(bundle_8.service_lc_names) == 16  # 2 service states × 8 directions
+    assert len(bundle_8.ultimate_lc_names) == 24  # 3 KDS ultimate combos × 8 directions
+    assert "SVC_OUT_225" in bundle_8.service_lc_names
+    assert "ULT1_315" in bundle_8.ultimate_lc_names
+
+    # 8. PLATEFORCEUL 2nd-stage FEM ADD rebar design (Wood-Armer + central zone detection)
+    center_eid = min(
+        bundle.elem_centers_xy_m.keys(),
+        key=lambda e: bundle.elem_centers_xy_m[e][0] ** 2 + bundle.elem_centers_xy_m[e][1] ** 2,
+    )
+    mock_pf_high = {
+        "Spread_Footing_Plate_Force_UL": {
+            "FORCE": "KN",
+            "DIST": "M",
+            "HEAD": ["Elem", "Load", "Mxx", "Myy", "Mxy"],
+            "DATA": [
+                # High local bottom Mxx (+2500 kN·m/m + |200| Mxy = 2700) -> exceeds base D22@200, triggers ADD rebar!
+                [str(center_eid), "ULT2_45(ST)", "2500.0", "400.0", "200.0"],
+                # Mild top tension (-200 kN·m/m)
+                [str(center_eid), "ULT3_45(ST)", "-200.0", "-100.0", "0.0"],
+            ],
+        }
+    }
+    add_df, add_sum = evaluate_spread_fem_add_rebar(
+        design_input=inp_16,
+        evaluation=ev,
+        plateforce_resp=mock_pf_high,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        unit_sys=us,
+        use_wood_armer=True,
+    )
+    assert add_sum["has_results"] is True
+    assert add_sum["any_add_needed"] is True
+    row_bx = add_df.loc[add_df["검토 면 (방향)"] == "하부 X방향 (Mxx+)"].iloc[0]
+    row_by = add_df.loc[add_df["검토 면 (방향)"] == "하부 Y방향 (Myy+)"].iloc[0]
+    assert row_bx["FEM Mu* (kN·m/m)"] == pytest.approx(2700.0, rel=1e-3)
+    assert "중앙 주열대" in str(row_bx["지배 요소 / 영역"])
+    assert row_bx["판정"] == "ADD 보강"
+    assert "+D" in str(row_bx["2차 FEM 보강근 (ADD)"])
+    assert row_by["판정"] == "OK"

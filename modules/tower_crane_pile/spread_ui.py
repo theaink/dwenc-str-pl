@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from html import escape
+import json
 import math
 from typing import Any, Dict, List
 
@@ -17,6 +18,13 @@ from core.auth import (
     verify_admin_security_code,
 )
 from core.theme import render_html_preview, render_section_header
+from modules.tower_crane_pile.adapters.midas_gen_nx import (
+    MidasGenNxAdapter,
+    SpreadMidasConfig,
+    build_spread_phase1_vs_midas_comparison,
+    default_spread_kv_kN_per_m3,
+    evaluate_spread_fem_add_rebar,
+)
 from modules.tower_crane_pile.engine.analyzer import format_combo_label_ko
 from modules.tower_crane_pile.engine.constants import DesignConstants
 from modules.tower_crane_pile.engine.spread_footing import (
@@ -532,10 +540,10 @@ def render_spread_expert_workspace(
     ng_statuses_for_helper: list[str],
 ) -> None:
     """TAB 2 (전문가 모드 — 지내력기초): 직사각형 및 비정형 다각형(CAD 스케치패드) 수동 검증 + Phase 2 안내."""
-    sub_manual, sub_excel, sub_phase2 = st.tabs([
+    sub_manual, sub_midas, sub_excel = st.tabs([
         "📐 지내력기초 수동 치수 · 비정형 다각형 검증",
+        "🏗️ MIDAS GEN NX 연동",
         "📥 KDS 수식 계산서 (.xlsx)",
-        "🏗️ MIDAS 면스프링 연동 (Phase 2 예정)",
     ])
 
     with sub_manual:
@@ -939,13 +947,302 @@ def render_spread_expert_workspace(
                 "휨 `As,req·As,min·φMn` 및 `OK/NG` 판정)으로 구성되어 있어 셀 클릭 시 계산식을 직접 검증할 수 있습니다."
             )
 
-    with sub_phase2:
-        st.info(
-            "📌 **Phase 2 확장 예정 안내**\n\n"
-            "- **지내력기초 MIDAS GEN NX 연동**: Plate 요소 + 지반 면스프링(`/db/SSPR`, `Compression-Only` 무인장 스프링) 자동 생성\n\n"
-            "현재 **`1. 자동 최적 설계 · 판정`**, **`📐 수동 치수 · 비정형 다각형 검증`**, **`📥 KDS 수식 계산서 (.xlsx)`**, "
-            "**`4. 구조검토의견서(갑지 + 별첨 1·2 A4 HTML/PDF)`** 기능을 모두 이용하실 수 있습니다."
-        )
+    with sub_midas:
+        midas_cands = list(spread_candidates)
+        man_res_m = st.session_state.get("tc_sp_manual_result")
+        if man_res_m is not None:
+            m_ev = man_res_m["eval"]
+            m_g = m_ev.geometry
+            m_lbl_tag = "비정형 수동" if m_g.is_irregular_cap else "수동"
+            midas_cands.insert(
+                0,
+                (
+                    f"[지내력 {m_lbl_tag}] {m_g.cap_width_x_m:.2f}×{m_g.cap_width_y_m:.2f}×{m_g.cap_thickness_m:.2f}m",
+                    m_ev,
+                    man_res_m["input"],
+                    man_res_m["unit"],
+                ),
+            )
+        if not midas_cands:
+            st.info(
+                "📌 먼저 `1. 자동 최적 설계 · 판정` 탭에서 **[🧮 지내력기초 설계 계산 실행]** "
+                "(또는 `📐 수동 치수 · 비정형 다각형 검증`)을 실행해 주세요."
+            )
+        else:
+            render_section_header(
+                "연동 대상 지내력기초 설계안 · 지반스프링(kv) 및 Plate 메쉬 설정",
+                right_badge="압축전담 무인장(COMP, Dz-) · 비정형 다각형 자동 메쉬 지원",
+                step_label="STEP 1",
+            )
+            with st.container(border=True, key="dw_step_box_tc_sp_midas_1"):
+                mc_sel1, mc_sel2 = st.columns([2.2, 1.3], gap="small")
+                with mc_sel1:
+                    sel_m_idx = st.selectbox(
+                        "MIDAS GEN NX로 전송할 지내력기초 검토안 선택",
+                        options=list(range(len(midas_cands))),
+                        format_func=lambda i: midas_cands[i][0],
+                        key="tc_sp_midas_cand_sel",
+                    )
+                _, m_eval, m_input, m_unit = midas_cands[sel_m_idx]
+                m_geom = m_eval.geometry
+                m_soil = m_eval.soil
+                def_kv = default_spread_kv_kN_per_m3(m_soil.allowable_bearing_kPa)
+
+                # 대상 지반 qa가 바뀌면 기본 kv 추천값 갱신
+                if st.session_state.get("tc_sp_midas_last_qa") != round(m_soil.allowable_bearing_kPa, 2):
+                    st.session_state["tc_sp_midas_last_qa"] = round(m_soil.allowable_bearing_kPa, 2)
+                    st.session_state["tc_sp_midas_kv_in"] = float(def_kv)
+
+                with mc_sel2:
+                    sp_type_choice = st.radio(
+                        "연직 지반스프링 거동 타입",
+                        options=["COMP", "LINEAR"],
+                        index=0,
+                        format_func=lambda v: "압축전담 무인장 (COMP, 권장)" if v == "COMP" else "선형 탄성 (LINEAR)",
+                        horizontal=True,
+                        key="tc_sp_midas_sp_type",
+                        help="COMP: 들뜸 발생 시 인장력을 0으로 해제(Dz-)하며, 비선형 정합을 위해 자중+크레인 동시 재하 정적 케이스를 자동 생성합니다.",
+                    )
+
+                ms1, ms2, ms3, ms4 = st.columns([1.15, 0.95, 0.95, 1.35], gap="small")
+                with ms1:
+                    kv_val = st.number_input(
+                        "연직 지반반력계수 kv (kN/m³)",
+                        min_value=1000.0,
+                        max_value=500000.0,
+                        value=float(st.session_state.get("tc_sp_midas_kv_in", def_kv)),
+                        step=1000.0,
+                        format="%.0f",
+                        key="tc_sp_midas_kv_in",
+                        help=f"Bowles(1996) 근사 추천값: 120 × qa({m_soil.allowable_bearing_kPa:,.0f}) = {def_kv:,.0f} kN/m³. 지반조사보고서 값이 있으면 직접 입력하세요.",
+                    )
+                with ms2:
+                    kh_ratio = st.number_input(
+                        "수평 스프링 비율 (kh / kv)",
+                        min_value=0.05,
+                        max_value=1.00,
+                        value=0.25,
+                        step=0.05,
+                        format="%.2f",
+                        key="tc_sp_midas_kh_ratio",
+                        help="수평력(H)·비틀림(Mt) 작용 시 기초판 강체 이동·회전 특이점(Singularity) 방지용 수평 전단 스프링 비율입니다.",
+                    )
+                with ms3:
+                    mesh_sz = st.number_input(
+                        "Plate 메쉬 목표 간격 (m)",
+                        min_value=0.30,
+                        max_value=1.20,
+                        value=0.50,
+                        step=0.10,
+                        format="%.2f",
+                        key="tc_sp_midas_mesh_sz",
+                        help="간격이 작을수록 접지압·판모멘트 정밀도가 높아지나 절점/요소 수가 증가합니다. (권장 0.50 m)",
+                    )
+                with ms4:
+                    needs_8dir = bool(m_geom.is_irregular_cap or m_geom.extra_column_loads)
+                    cand_dir_sig = f"{sel_m_idx}|{m_geom.is_irregular_cap}|{len(m_geom.extra_column_loads)}"
+                    if st.session_state.get("tc_sp_midas_dir_sig") != cand_dir_sig:
+                        st.session_state["tc_sp_midas_dir_sig"] = cand_dir_sig
+                        st.session_state["tc_sp_midas_ang_mode"] = "8dir" if needs_8dir else "2dir"
+                    ang_mode_choice = st.radio(
+                        "재하 방향 케이스",
+                        options=["2dir", "8dir"],
+                        format_func=lambda v: "2방위 (0°·45°)" if v == "2dir" else "8방위 (0°~315° 전방위)",
+                        horizontal=True,
+                        key="tc_sp_midas_ang_mode",
+                        help="대칭 직사각형은 2방위(0°·45°)로 충분하며, 비정형 다각형(L자 등)·인접 기둥 편심 하중 시 8방위(45° 간격 전방위)를 권장합니다.",
+                    )
+
+                dir_note = (
+                    "8방위(0°/45°/90°/135°/180°/225°/270°/315°) 비대칭 전방위 동시 재하"
+                    if ang_mode_choice == "8dir"
+                    else "2방위(0°/45°) 대칭 표준 동시 재하"
+                )
+                st.caption(
+                    f"📌 **Bowles 추천 kv = {def_kv:,.0f} kN/m³** (`120 × qa`) · **{dir_note}** · "
+                    f"각 절점의 실제 지배면적 $A_i = \\sum A_e / 4$에 $k_v$를 곱해 `/db/NSPR` 스프링 강성을 자동 산정하며, "
+                    f"비선형 압축전담(`COMP`) 정합을 위해 **자중(`/db/BODF`) + 크레인 하중(`/db/CNLD`) 동시 재하 정적 케이스(`/db/STLD`)**를 자동 생성합니다."
+                )
+
+            spread_m_cfg = SpreadMidasConfig(
+                kv_kN_per_m3=float(kv_val),
+                kh_ratio_of_kv=float(kh_ratio),
+                spring_type=sp_type_choice,
+                mesh_size_m=float(mesh_sz),
+                load_angle_mode=ang_mode_choice,
+            )
+
+            render_section_header(
+                "MIDAS GEN NX API 연결 및 모델 전송 / Dry-Run",
+                right_badge=".env 자동 로드 및 화면 직접 키 입력 지원",
+                step_label="STEP 2",
+            )
+            with st.container(border=False, key="dw_step_box_tc_sp_midas_2"):
+                env_adapter = MidasGenNxAdapter(constants=consts)
+                default_url = env_adapter.base_url or "https://moa-engineers.midasit.com:443/gen"
+                default_key = env_adapter.api_key if env_adapter.is_live_configured else ""
+
+                col_api1, col_api2 = st.columns([1.2, 1.8], gap="small")
+                with col_api1:
+                    ui_base_url = st.text_input(
+                        "MIDAS Base URL",
+                        value=st.session_state.get("tc_midas_ui_base_url", default_url),
+                        key="tc_sp_midas_base_url_in",
+                    )
+                    st.session_state["tc_midas_ui_base_url"] = ui_base_url.strip()
+                with col_api2:
+                    ui_api_key = st.text_input(
+                        "MAPI-Key (MIDAS GEN NX → Apps → API Settings에서 복사)",
+                        value=st.session_state.get("tc_midas_ui_api_key", default_key),
+                        type="password",
+                        placeholder="여기에 영문/숫자 MAPI-Key를 붙여넣으세요",
+                        key="tc_sp_midas_api_key_in",
+                    )
+                    st.session_state["tc_midas_ui_api_key"] = ui_api_key.strip()
+
+                adapter = MidasGenNxAdapter(
+                    base_url=st.session_state["tc_midas_ui_base_url"],
+                    api_key=st.session_state["tc_midas_ui_api_key"],
+                    constants=consts,
+                )
+                bundle = adapter.build_spread_model_bundle(
+                    design_input=m_input,
+                    evaluation=m_eval,
+                    unit_sys=m_unit,
+                    spread_config=spread_m_cfg,
+                )
+
+                mk1, mk2, mk3, mk4 = st.columns(4, gap="small")
+                with mk1:
+                    _render_kpi_card("MIDAS 단위계 (/db/UNIT)", f"{m_unit.force} / {m_unit.dist}", "자동 단위 매핑")
+                with mk2:
+                    _render_kpi_card(
+                        "생성 메쉬 (절점 / Plate)",
+                        f"{len(bundle.footing_node_ids)} / {len(bundle.cap_plate_elem_ids)}",
+                        f"유효면적 {bundle.total_area_m2:.1f} m² · H={m_geom.cap_thickness_m:.2f}m",
+                        foot_color="var(--color-brand-primary)",
+                    )
+                with mk3:
+                    _render_kpi_card(
+                        "지반스프링 (/db/NSPR)",
+                        f"{spread_m_cfg.spring_type} (Dz-)" if spread_m_cfg.spring_type == "COMP" else "LINEAR",
+                        f"kv={spread_m_cfg.kv_kN_per_m3:,.0f} kN/m³ · kh/kv={spread_m_cfg.kh_ratio_of_kv:.2f}",
+                    )
+                with mk4:
+                    _render_kpi_card(
+                        "API 스텝 / 동시 하중케이스",
+                        f"{len(bundle.steps)} 스텝",
+                        f"사용 {len(bundle.service_lc_names)} + 계수 {len(bundle.ultimate_lc_names)}건",
+                    )
+
+                col_test, col_live, col_dl = st.columns(3, gap="small")
+                with col_test:
+                    if st.button(
+                        "🔌 GEN NX 연결 테스트",
+                        width="stretch",
+                        disabled=not adapter.is_live_configured,
+                        key="tc_sp_midas_ping_btn",
+                    ):
+                        ok_ping, msg_ping = adapter.test_connection()
+                        if ok_ping:
+                            st.success(msg_ping)
+                        else:
+                            st.error(msg_ping)
+
+                live_tables_key = f"tc_sp_midas_live_tables_{sel_m_idx}"
+                with col_live:
+                    if st.button(
+                        "🚀 MIDAS 모델 생성 및 해석 실행",
+                        type="primary",
+                        width="stretch",
+                        disabled=not adapter.is_live_configured,
+                        key="tc_sp_midas_live_btn",
+                    ):
+                        try:
+                            with st.spinner("MIDAS GEN NX REST API 지내력기초 모델 생성(.mgbx 저장) 및 해석 실행 중..."):
+                                live_out = adapter.execute_live_workflow(bundle)
+                            st.session_state[live_tables_key] = live_out["table_responses"]
+                            st.success(f"MIDAS GEN NX 지내력기초 해석 완료 ({len(live_out['step_logs'])}개 API 호출 성공)")
+                        except Exception as exc:
+                            st.error(f"MIDAS GEN NX API 통신 오류: {exc}")
+
+                with col_dl:
+                    dry_run_json = bundle.to_dry_run_json(indent=2)
+                    st.download_button(
+                        label="📦 JSON Dry-Run 다운로드",
+                        data=dry_run_json.encode("utf-8"),
+                        file_name=f"MIDAS_GEN_NX_Spread_{m_geom.cap_width_x_m:.1f}x{m_geom.cap_width_y_m:.1f}_{m_unit.force}_{m_unit.dist}.json",
+                        mime="application/json",
+                        width="stretch",
+                        key="tc_sp_midas_dryrun_dl",
+                    )
+
+                with st.expander("📋 생성된 REST API 단계별 요청 페이로드 미리보기 (Dry-Run)", expanded=False):
+                    step_df = pd.DataFrame([
+                        {"순서": s.step_no, "Method": s.method, "Endpoint": s.endpoint, "설명": s.description}
+                        for s in bundle.steps
+                    ])
+                    st.dataframe(step_df, width="stretch", hide_index=True)
+
+            render_section_header(
+                "Phase 1 (강체 2D 무인장 평형 해) vs Phase 2 (MIDAS Plate+Spring FEM) 비교",
+                right_badge="/post/TABLE (DISPLACEMENTG → q=kv·δz 역산 · PLATEFORCEUL 휨모멘트)",
+                step_label="STEP 3",
+            )
+            with st.container(border=False, key="dw_step_box_tc_sp_midas_3"):
+                live_tables = st.session_state.get(live_tables_key, {})
+                disp_resp = live_tables.get("DISPLACEMENTG")
+                pf_resp = live_tables.get("PLATEFORCEUL")
+
+                with st.expander("🔍 오프라인 /post/TABLE 응답 JSON 업로드로 비교 테이블 검증 (선택)", expanded=False):
+                    up_c1, up_c2 = st.columns(2, gap="small")
+                    with up_c1:
+                        up_disp = st.file_uploader("DISPLACEMENTG 응답 JSON", type=["json"], key="tc_sp_up_disp")
+                        if up_disp is not None:
+                            try:
+                                disp_resp = json.loads(up_disp.getvalue().decode("utf-8"))
+                            except Exception as exc:
+                                st.error(f"DISPLACEMENTG JSON 파싱 오류: {exc}")
+                    with up_c2:
+                        up_pf = st.file_uploader("PLATEFORCEUL 응답 JSON", type=["json"], key="tc_sp_up_pf")
+                        if up_pf is not None:
+                            try:
+                                pf_resp = json.loads(up_pf.getvalue().decode("utf-8"))
+                            except Exception as exc:
+                                st.error(f"PLATEFORCEUL JSON 파싱 오류: {exc}")
+
+                comp_df = build_spread_phase1_vs_midas_comparison(
+                    evaluation=m_eval,
+                    kv_kN_per_m3=spread_m_cfg.kv_kN_per_m3,
+                    node_tributary_areas_m2=bundle.node_tributary_areas_m2,
+                    unit_sys=m_unit,
+                    displacement_resp=disp_resp,
+                    plateforce_resp=pf_resp,
+                )
+                st.dataframe(comp_df, width="stretch", hide_index=True)
+
+                st.markdown("##### ② 2차 FEM 판요소(`PLATEFORCEUL`) 기반 KDS 휨철근 · 중앙부 보강근(ADD) 자동 산정")
+                use_wa = st.checkbox(
+                    "Wood-Armer 비틀림 모멘트(|Mxy|) 합산 적용 (권장: Mu* = M ± |Mxy|)",
+                    value=True,
+                    key="tc_sp_midas_wood_armer",
+                )
+                fem_rebar_df, fem_rebar_sum = evaluate_spread_fem_add_rebar(
+                    design_input=m_input,
+                    evaluation=m_eval,
+                    plateforce_resp=pf_resp,
+                    elem_centers_xy_m=bundle.elem_centers_xy_m,
+                    unit_sys=m_unit,
+                    constants=consts,
+                    use_wood_armer=use_wa,
+                )
+                if fem_rebar_sum["has_results"]:
+                    if fem_rebar_sum["any_add_needed"]:
+                        rec_lines = "  \n".join(f"- {r}" for r in fem_rebar_sum["add_recommendations"])
+                        st.warning(f"⚠️ **2차 FEM 국부 모멘트 집중 — 보강근(ADD) 추가 권장:**  \n{rec_lines}")
+                    else:
+                        st.success("✅ **2차 FEM 판요소(`PLATEFORCEUL`) 검토 결과:** 전 영역(중앙 주열대 포함)에서 Phase 1 기본 배근으로 충분합니다 (ADD 보강 불필요).")
+                st.dataframe(fem_rebar_df, width="stretch", hide_index=True)
 
 
 def render_spread_opinion_report_tab(
