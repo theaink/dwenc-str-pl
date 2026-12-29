@@ -347,5 +347,60 @@ def test_irregular_polygon_spread_footing_analysis_and_report() -> None:
     assert "비정형 다각형" in rep and "45° 사보강근" in rep and "인접 건물 기둥" in rep
 
 
+def test_live_formula_excel_reports_for_pile_and_spread() -> None:
+    """PHC 말뚝기초 및 지내력기초 엑셀(.xlsx) 계산서에 실제 `=` KDS 수식이 정상 삽입되는지 검증."""
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from modules.tower_crane_pile.engine.optimizer import run_auto_optimization
+    from modules.tower_crane_pile.reports.excel_exporter import (
+        generate_excel_report,
+        generate_spread_excel_report,
+    )
+
+    consts = load_design_constants()
+    inp = _load_sample_input()
+    us = UnitSystem(force="KN", dist="M")
+
+    # 1) PHC 말뚝기초 엑셀 수식 검증 (기존 4개 시트명 100% 유지)
+    opt_p = run_auto_optimization(inp, constants=consts)
+    xlsx_p = generate_excel_report(inp, opt_p.top_designs[0], opt_p, consts, us)
+    wb_p = load_workbook(BytesIO(xlsx_p), data_only=False)
+    assert wb_p.sheetnames == ["1_입력요약", "2_Top3_비교", "3_선택안_하중조합", "4_구조검토결과"]
+    p_formulas = [
+        str(val)
+        for ws in wb_p.worksheets
+        for row in ws.iter_rows(values_only=True)
+        for val in row
+        if isinstance(val, str) and val.startswith("=")
+    ]
+    assert len(p_formulas) >= 40
+    assert any("COS(RADIANS(" in f for f in p_formulas)
+    assert any("POWER(300/" in f for f in p_formulas)  # KDS 14 20 22 ks 수식
+    assert any("SQRT(" in f for f in p_formulas)
+
+    # 2) 지내력기초 엑셀 수식 검증
+    soil = SpreadSoilConfig(soil_label="풍화암 (500 kN/m²)", allowable_bearing_kPa=500.0, friction_coeff_mu=0.55)
+    opt_s = run_spread_auto_optimization(inp, soil, constants=consts)
+    xlsx_s = generate_spread_excel_report(inp, opt_s.top_designs[0], opt_s, consts, us)
+    wb_s = load_workbook(BytesIO(xlsx_s), data_only=False)
+    assert wb_s.sheetnames == ["1_입력요약", "2_안정성_전도활동", "3_KDS_기초판수식"]
+    s_formulas = [
+        str(val)
+        for ws in wb_s.worksheets
+        for row in ws.iter_rows(values_only=True)
+        for val in row
+        if isinstance(val, str) and val.startswith("=")
+    ]
+    assert len(s_formulas) >= 50
+    assert any("/6," in f and "/2," in f for f in s_formulas)  # 주축 이론 접지압 수식
+    assert any("POWER(300/" in f for f in s_formulas)  # KDS 14 20 22 ks 수식
+    for ws in wb_s.worksheets:
+        for row in ws.iter_rows(values_only=True):
+            for val in row:
+                if isinstance(val, str):
+                    assert "파일캡" not in val
+
+
+
 
 

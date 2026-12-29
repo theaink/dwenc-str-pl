@@ -27,6 +27,7 @@ from modules.tower_crane_pile.engine.spread_footing import (
 )
 from modules.tower_crane_pile.engine.units import UnitSystem
 from modules.tower_crane_pile.models.schemas import AutoDesignInput, ExtraColumnLoad, polygon_area_and_centroid
+from modules.tower_crane_pile.reports.excel_exporter import generate_spread_excel_report
 from modules.tower_crane_pile.reports.spread_opinion_report import (
     build_spread_opinion_report,
     default_spread_opinion_notes_text,
@@ -507,9 +508,10 @@ def render_spread_expert_workspace(
     ng_statuses_for_helper: list[str],
 ) -> None:
     """TAB 2 (전문가 모드 — 지내력기초): 직사각형 및 비정형 다각형(CAD 스케치패드) 수동 검증 + Phase 2 안내."""
-    sub_manual, sub_phase2 = st.tabs([
+    sub_manual, sub_excel, sub_phase2 = st.tabs([
         "📐 지내력기초 수동 치수 · 비정형 다각형 검증",
-        "🏗️ MIDAS 면스프링 · 엑셀 리포트 (Phase 2 예정)",
+        "📥 KDS 수식 계산서 (.xlsx)",
+        "🏗️ MIDAS 면스프링 연동 (Phase 2 예정)",
     ])
 
     with sub_manual:
@@ -875,12 +877,50 @@ def render_spread_expert_workspace(
             else:
                 st.info("기초판 형상·치수를 확인한 뒤 **[🧮 지내력기초 수동 검증 실행]** 버튼을 눌러주세요.")
 
+    with sub_excel:
+        render_section_header(
+            "지내력기초 KDS 실시간 수식 구조계산서 (.xlsx) 다운로드",
+            right_badge="KDS 11 50 05 편심·전도·활동 + KDS 14 20 1·2방향 전단·상하부 휨 `=` 수식 포함",
+        )
+        if not spread_candidates:
+            st.info("📌 먼저 `1. 자동 최적 설계 · 판정` 탭에서 **[🧮 지내력기초 설계 계산 실행]** (또는 `📐 수동 치수 검증`)을 실행해 주세요.")
+        else:
+            ex_idx = st.selectbox(
+                "엑셀(.xlsx) 수식 계산서로 내보낼 지내력기초 설계안 선택",
+                options=list(range(len(spread_candidates))),
+                format_func=lambda i: spread_candidates[i][0],
+                key="tc_sp_expert_excel_sel",
+            )
+            _, ex_eval, ex_input, ex_unit = spread_candidates[ex_idx]
+            ex_g = ex_eval.geometry
+            sp_snap = st.session_state.get("tc_sp_auto_snapshot")
+            ex_opt = sp_snap["opt_result"] if (sp_snap and ex_eval.rank is not None) else None
+            xlsx_bytes = generate_spread_excel_report(
+                design_input=ex_input,
+                evaluation=ex_eval,
+                opt_result=ex_opt,
+                constants=consts,
+                unit_sys=ex_unit,
+            )
+            st.download_button(
+                label=f"📥 지내력기초 KDS 수식 계산서 다운로드 (.xlsx | {ex_unit.force}/{ex_unit.dist})",
+                data=xlsx_bytes,
+                file_name=f"TC_Spread_Footing_KDS_{ex_g.cap_width_x_m:.1f}x{ex_g.cap_thickness_m:.1f}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="tc_sp_expert_excel_dl",
+                type="primary",
+            )
+            st.caption(
+                "💡 파란색 셀은 엑셀 `=` 수식(자중, 유효깊이, 편심, 전도/활동 안전율, 주축 접지압, 1·2방향 전단 `ks·kbo·vc`, "
+                "휨 `As,req·As,min·φMn` 및 `OK/NG` 판정)으로 구성되어 있어 셀 클릭 시 계산식을 직접 검증할 수 있습니다."
+            )
+
     with sub_phase2:
         st.info(
             "📌 **Phase 2 확장 예정 안내**\n\n"
-            "- **지내력기초 MIDAS GEN NX 연동**: Plate 요소 + 지반 면스프링(`/db/SSPR`, `Compression-Only` 무인장 스프링) 자동 생성\n"
-            "- **지내력기초 원본 엑셀(.xlsx) 리포트**: 360° 접지압·전도·활동 및 단면 검토 시트 내보내기\n\n"
-            "현재 Phase 1에서는 **`1. 자동 최적 설계 · 판정`**, **`📐 수동 치수 검증`**, **`4. 구조검토의견서(갑지 + 별첨 1·2 A4 HTML/PDF)`** 기능을 모두 이용하실 수 있습니다."
+            "- **지내력기초 MIDAS GEN NX 연동**: Plate 요소 + 지반 면스프링(`/db/SSPR`, `Compression-Only` 무인장 스프링) 자동 생성\n\n"
+            "현재 **`1. 자동 최적 설계 · 판정`**, **`📐 수동 치수 · 비정형 다각형 검증`**, **`📥 KDS 수식 계산서 (.xlsx)`**, "
+            "**`4. 구조검토의견서(갑지 + 별첨 1·2 A4 HTML/PDF)`** 기능을 모두 이용하실 수 있습니다."
         )
 
 
