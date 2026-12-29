@@ -2177,11 +2177,239 @@ def _filter_plateforce_center_rows(df_pf: pd.DataFrame) -> tuple[pd.DataFrame, s
     return df_pf, f"원본 유지 (Node={','.join(sample_vals)} · {len(df_pf)}행)"
 
 
+def _reconstruct_grid_cell_widths(
+    elem_centers_xy_m: dict[int, tuple[float, float]],
+) -> tuple[dict[float, float], dict[float, float]]:
+    """직교 Plate 메쉬의 요소 중심 좌표 목록에서 각 중심선(xc, yc)별 셀 폭(dx, dy)을 복원."""
+    xs = sorted({round(float(pt[0]), 4) for pt in elem_centers_xy_m.values()})
+    ys = sorted({round(float(pt[1]), 4) for pt in elem_centers_xy_m.values()})
+
+    def _axis_widths(coords: list[float]) -> dict[float, float]:
+        n_c = len(coords)
+        if n_c == 0:
+            return {}
+        if n_c == 1:
+            return {coords[0]: 1.0}
+        edges: list[float] = [coords[0] - 0.5 * (coords[1] - coords[0])]
+        for idx in range(n_c - 1):
+            edges.append(0.5 * (coords[idx] + coords[idx + 1]))
+        edges.append(coords[-1] + 0.5 * (coords[-1] - coords[-2]))
+        return {coords[idx]: max(0.05, edges[idx + 1] - edges[idx]) for idx in range(n_c)}
+
+    return _axis_widths(xs), _axis_widths(ys)
+
+
+def _kds142070_effective_band_mu_per_m(evaluation: SpreadFootingEvaluation) -> float:
+    """KDS 14 20 70 (4.2.2.1 (3)·(4) 식 4.2-1) 기초판 유효폭(단변길이) 기준 단위폭 설계휨모멘트 산정.
+
+    - 정사각형 기초판(β=1): 전폭에 균등 배치 → Mu / B
+    - 직사각형 기초판(β=L/B>1): 장변방향은 전폭(B_short) 균등, 단변방향은 중앙 유효폭(B_short)에 γs = 2/(β+1) 배분
+    """
+    geom = evaluation.geometry
+    cap = evaluation.cap_result
+    bx = max(float(geom.cap_width_x_m), 1e-6)
+    by = max(float(geom.cap_width_y_m), 1e-6)
+    b_short = min(bx, by)
+    b_long = max(bx, by)
+    gamma_s = 2.0 / ((b_long / b_short) + 1.0)
+    if bx <= by:
+        mu_x_pm = (gamma_s * float(cap.Mu_bot_x_kNm)) / b_short
+        mu_y_pm = float(cap.Mu_bot_y_kNm) / bx
+    else:
+        mu_x_pm = float(cap.Mu_bot_x_kNm) / by
+        mu_y_pm = (gamma_s * float(cap.Mu_bot_y_kNm)) / b_short
+    return max(mu_x_pm, mu_y_pm)
+
+
+def _compute_kds_strip_peaks(
+    df_pf: pd.DataFrame,
+    u_pf: UnitSystem,
+    elem_centers_xy_m: dict[int, tuple[float, float]] | None,
+    cap_width_x_m: float,
+    cap_width_y_m: float,
+    cap_thickness_m: float,
+    mast_wx_m: float = 2.0,
+    mast_wy_m: float = 2.0,
+    mast_offset_x_m: float = 0.0,
+    mast_offset_y_m: float = 0.0,
+    col_strip_half_m: float = 0.0,
+    use_wood_armer: bool = True,
+) -> tuple[dict[str, dict[str, Any]], bool]:
+    """KDS 14 20 70 (4.2.2.1) 유효 설계대(Design Strip) 단면 폭 적분 평균 기준 면별 최대 설계모멘트 추출.
+
+    - 다중 요소 2D 메쉬에서는 두께(H)보다 좁은 단일 유한요소 1개의 점 피크 대신,
+      각 수직 절단면(x=const 또는 y=const)에서 KDS 기초판 유효폭(단변길이 B_short, 대형 매트 시 c+4.5H 상한)에 걸친
+      폭 가중 평균 Wood-Armer 설계모멘트를 산정하여 과보수 국부 피크 왜곡을 방지함.
+    - 단일 요소 약식 테이블(테스트 mock 등)에서는 해당 단일 요소 값을 그대로 반환함.
+    """
+    peaks: dict[str, dict[str, Any]] = {}
+    if df_pf.empty:
+        return peaks, False
+
+    c_elem = _find_col(df_pf, ["Elem", "ELEM", "Element"])
+    c_load = _find_col(df_pf, ["Load", "LOAD", "LC"])
+    c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
+    c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
+    c_mxy = _find_col(df_pf, ["Mxy", "MXY"])
+    has_mxy = c_mxy is not None
+
+    n_rows = len(df_pf)
+    mxx_s = pd.to_numeric(df_pf[c_mxx], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_mxx else np.zeros(n_rows)
+    myy_s = pd.to_numeric(df_pf[c_myy], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_myy else np.zeros(n_rows)
+    mxy_s = pd.to_numeric(df_pf[c_mxy], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_mxy else np.zeros(n_rows)
+
+    mxx_kNm = np.array([u_pf.force_to_kN(v) for v in mxx_s], dtype=float)
+    myy_kNm = np.array([u_pf.force_to_kN(v) for v in myy_s], dtype=float)
+    mxy_abs = np.array([abs(u_pf.force_to_kN(v)) for v in mxy_s], dtype=float) if use_wood_armer else np.zeros(n_rows)
+
+    face_arrays = {
+        "bot_x": np.maximum(0.0, mxx_kNm + mxy_abs),
+        "bot_y": np.maximum(0.0, myy_kNm + mxy_abs),
+        "top_x": np.maximum(0.0, -mxx_kNm + mxy_abs),
+        "top_y": np.maximum(0.0, -myy_kNm + mxy_abs),
+    }
+
+    eids: list[int] = []
+    if c_elem:
+        for raw_el in df_pf[c_elem]:
+            try:
+                eids.append(int(float(raw_el)))
+            except (TypeError, ValueError):
+                eids.append(-1)
+    else:
+        eids = [-1] * n_rows
+
+    loads: list[str] = [str(v) for v in df_pf[c_load]] if c_load else ["ALL"] * n_rows
+    mapped_eids = {eid for eid in eids if elem_centers_xy_m and eid in elem_centers_xy_m}
+
+    # 단일 요소 약식 테이블 또는 요소 좌표 미제공 시 기존 단일 행 피크 폴백
+    if not elem_centers_xy_m or len(mapped_eids) <= 1:
+        cs_half = col_strip_half_m if col_strip_half_m > 0 else 0.25 * min(cap_width_x_m, cap_width_y_m)
+        for f_key, arr in face_arrays.items():
+            if arr.size == 0:
+                continue
+            idx_max = int(np.argmax(arr))
+            mu_val = float(arr[idx_max])
+            elem_txt = "-"
+            zone_txt = "-"
+            if c_elem:
+                eid = eids[idx_max]
+                if eid > 0:
+                    elem_txt = f"Elem #{eid}"
+                    if elem_centers_xy_m and eid in elem_centers_xy_m:
+                        ex, ey = elem_centers_xy_m[eid]
+                        zone_txt = (
+                            "중앙 주열대"
+                            if (
+                                abs(ex - mast_offset_x_m) <= cs_half + 1e-6
+                                and abs(ey - mast_offset_y_m) <= cs_half + 1e-6
+                            )
+                            else "외곽부"
+                        )
+                else:
+                    elem_txt = str(df_pf.iloc[idx_max][c_elem])
+            peaks[f_key] = {
+                "mu_kNm_per_m": mu_val,
+                "local_peak_kNm_per_m": mu_val,
+                "elem_txt": elem_txt,
+                "zone_txt": zone_txt,
+                "load_txt": loads[idx_max],
+            }
+        return peaks, has_mxy
+
+    # 다중 요소 2D 메쉬: KDS 14 20 70 (4.2.2.1) 유효폭(Design Strip) 단면 적분 평균 산정
+    dx_by_xc, dy_by_yc = _reconstruct_grid_cell_widths(elem_centers_xy_m)
+    b_short = min(cap_width_x_m, cap_width_y_m)
+    band_w_y = min(cap_width_y_m, b_short, max(2.0 * cap_thickness_m, mast_wy_m + 4.5 * cap_thickness_m))
+    band_w_x = min(cap_width_x_m, b_short, max(2.0 * cap_thickness_m, mast_wx_m + 4.5 * cap_thickness_m))
+    half_wy = 0.5 * band_w_y
+    half_wx = 0.5 * band_w_x
+
+    # (Load, 절단선 좌표)별 인덱스 그룹 구성
+    by_lc_xc: dict[tuple[str, float], list[int]] = {}
+    by_lc_yc: dict[tuple[str, float], list[int]] = {}
+    for r_idx, eid in enumerate(eids):
+        if eid not in elem_centers_xy_m:
+            continue
+        xc_r = round(float(elem_centers_xy_m[eid][0]), 4)
+        yc_r = round(float(elem_centers_xy_m[eid][1]), 4)
+        lc_r = loads[r_idx]
+        by_lc_xc.setdefault((lc_r, xc_r), []).append(r_idx)
+        by_lc_yc.setdefault((lc_r, yc_r), []).append(r_idx)
+
+    def _eval_direction(
+        f_key: str,
+        grouped: dict[tuple[str, float], list[int]],
+        is_x_bending: bool,
+    ) -> None:
+        arr = face_arrays[f_key]
+        best_mu = -1.0
+        best_info: dict[str, Any] | None = None
+        band_w = band_w_y if is_x_bending else band_w_x
+        half_w = half_wy if is_x_bending else half_wx
+        offset_perp = mast_offset_y_m if is_x_bending else mast_offset_x_m
+
+        for (lc_r, cut_coord), idxs in grouped.items():
+            bands: dict[str, list[tuple[int, float]]] = {"central": [], "pos": [], "neg": []}
+            for i_row in idxs:
+                eid_i = eids[i_row]
+                ex_i, ey_i = elem_centers_xy_m[eid_i]
+                perp_c = round(float(ey_i if is_x_bending else ex_i), 4)
+                cell_w = dy_by_yc.get(perp_c, 0.5) if is_x_bending else dx_by_xc.get(perp_c, 0.5)
+                rel = perp_c - offset_perp
+                if abs(rel) <= half_w + 1e-6:
+                    bands["central"].append((i_row, cell_w))
+                elif rel > half_w + 1e-6:
+                    bands["pos"].append((i_row, cell_w))
+                else:
+                    bands["neg"].append((i_row, cell_w))
+
+            for b_tag, items_b in bands.items():
+                if not items_b:
+                    continue
+                tot_w = sum(w for _, w in items_b)
+                if tot_w <= 1e-6:
+                    continue
+                mu_avg = sum(float(arr[ir]) * w for ir, w in items_b) / tot_w
+                if mu_avg > best_mu:
+                    best_mu = mu_avg
+                    loc_ir, _ = max(items_b, key=lambda pair: float(arr[pair[0]]))
+                    loc_eid = eids[loc_ir]
+                    loc_peak = float(arr[loc_ir])
+                    axis_lbl = "x" if is_x_bending else "y"
+                    zone_lbl = (
+                        f"중앙 주열대·유효폭 {tot_w:.2f}m 평균"
+                        if b_tag == "central"
+                        else f"외곽대({tot_w:.2f}m 평균)"
+                    )
+                    best_info = {
+                        "mu_kNm_per_m": mu_avg,
+                        "local_peak_kNm_per_m": loc_peak,
+                        "elem_txt": f"{axis_lbl}={cut_coord:+.2f}m 단면 (국부최대 Elem #{loc_eid})",
+                        "zone_txt": zone_lbl,
+                        "load_txt": lc_r,
+                    }
+
+        if best_info is not None:
+            peaks[f_key] = best_info
+
+    _eval_direction("bot_x", by_lc_xc, is_x_bending=True)
+    _eval_direction("top_x", by_lc_xc, is_x_bending=True)
+    _eval_direction("bot_y", by_lc_yc, is_x_bending=False)
+    _eval_direction("top_y", by_lc_yc, is_x_bending=False)
+    return peaks, has_mxy
+
+
 def extract_spread_midas_metrics(
     kv_kN_per_m3: float,
     node_tributary_areas_m2: dict[int, float] | None = None,
     displacement_resp: dict[str, Any] | None = None,
     plateforce_resp: dict[str, Any] | None = None,
+    *,
+    evaluation: SpreadFootingEvaluation | None = None,
+    elem_centers_xy_m: dict[int, tuple[float, float]] | None = None,
+    mast_dims_xy_m: tuple[float, float] | None = None,
+    use_wood_armer: bool = False,
 ) -> dict[str, float | None]:
     """지내력기초 MIDAS GEN NX /post/TABLE 응답에서 침하·접지압·접지율·Plate 최대모멘트 추출 (SI 단위)."""
     metrics: dict[str, float | None] = {
@@ -2238,17 +2466,39 @@ def extract_spread_midas_metrics(
         df_pf_raw, u_pf = parse_post_table_response(plateforce_resp)
         df_pf, _ = _filter_plateforce_center_rows(df_pf_raw)
         if not df_pf.empty:
-            c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
-            c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
-            m_vals_kNm_m: list[float] = []
-            # PLATEFORCEUL 단위 모멘트는 [Force·Dist / Dist] = [Force] (예: kN·m/m = kN)
-            for col_m in (c_mxx, c_myy):
-                if col_m:
-                    arr = _col_to_float_array(df_pf, col_m)
-                    if arr.size > 0:
-                        m_vals_kNm_m.append(u_pf.force_to_kN(float(np.max(np.abs(arr)))))
-            if m_vals_kNm_m:
-                metrics["max_plate_moment_kNm_per_m"] = max(m_vals_kNm_m)
+            if elem_centers_xy_m and evaluation is not None:
+                geom = evaluation.geometry
+                mx_w, my_w = mast_dims_xy_m if mast_dims_xy_m else (2.0, 2.0)
+                strip_peaks, _ = _compute_kds_strip_peaks(
+                    df_pf=df_pf,
+                    u_pf=u_pf,
+                    elem_centers_xy_m=elem_centers_xy_m,
+                    cap_width_x_m=geom.cap_width_x_m,
+                    cap_width_y_m=geom.cap_width_y_m,
+                    cap_thickness_m=geom.cap_thickness_m,
+                    mast_wx_m=mx_w,
+                    mast_wy_m=my_w,
+                    mast_offset_x_m=geom.mast_offset_x_m,
+                    mast_offset_y_m=geom.mast_offset_y_m,
+                    col_strip_half_m=0.5 * evaluation.cap_result.col_strip_width_m,
+                    use_wood_armer=use_wood_armer,
+                )
+                if strip_peaks:
+                    metrics["max_plate_moment_kNm_per_m"] = max(
+                        p["mu_kNm_per_m"] for p in strip_peaks.values()
+                    )
+            if metrics["max_plate_moment_kNm_per_m"] is None:
+                c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
+                c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
+                m_vals_kNm_m: list[float] = []
+                # PLATEFORCEUL 단위 모멘트는 [Force·Dist / Dist] = [Force] (예: kN·m/m = kN)
+                for col_m in (c_mxx, c_myy):
+                    if col_m:
+                        arr = _col_to_float_array(df_pf, col_m)
+                        if arr.size > 0:
+                            m_vals_kNm_m.append(u_pf.force_to_kN(float(np.max(np.abs(arr)))))
+                if m_vals_kNm_m:
+                    metrics["max_plate_moment_kNm_per_m"] = max(m_vals_kNm_m)
 
     return metrics
 
@@ -2260,36 +2510,32 @@ def build_spread_phase1_vs_midas_comparison(
     unit_sys: UnitSystem | None = None,
     displacement_resp: dict[str, Any] | None = None,
     plateforce_resp: dict[str, Any] | None = None,
+    *,
+    elem_centers_xy_m: dict[int, tuple[float, float]] | None = None,
+    mast_dims_xy_m: tuple[float, float] | None = None,
+    use_wood_armer: bool = False,
 ) -> pd.DataFrame:
     """지내력기초 Phase 1 (Python 2D 무인장 평형 해) vs Phase 2 (MIDAS GEN NX Plate+Spring) 비교표."""
     us = unit_sys or UnitSystem(force="KN", dist="M")
     s_lbl = us.bearing_label
     m_lbl = us.moment_label
-    geom = evaluation.geometry
-    cap = evaluation.cap_result
 
     midas_si = extract_spread_midas_metrics(
         kv_kN_per_m3=kv_kN_per_m3,
         node_tributary_areas_m2=node_tributary_areas_m2,
         displacement_resp=displacement_resp,
         plateforce_resp=plateforce_resp,
+        evaluation=evaluation,
+        elem_centers_xy_m=elem_centers_xy_m,
+        mast_dims_xy_m=mast_dims_xy_m,
+        use_wood_armer=use_wood_armer,
     )
 
     p1_q_kPa = evaluation.governing_q_max_kPa if math.isfinite(evaluation.governing_q_max_kPa) else 0.0
     p1_settle_mm = (p1_q_kPa / max(kv_kN_per_m3, 1e-6)) * 1000.0
     p1_contact_pct = evaluation.governing_out_service_contact_ratio * 100.0
-    # 2D 판요소 중심(Center) 최대 단위폭 모멘트와 물리량을 일치시키기 위해
-    # Phase 1 역시 KDS 14 20 70 (4.1.3.4) 중앙 주열대(75% 집중) 단위폭 최대 모멘트를 기준으로 비교
-    p1_avg_mu_per_m_kNm = max(
-        cap.Mu_bot_x_kNm / max(geom.cap_width_y_m, 1e-6),
-        cap.Mu_bot_y_kNm / max(geom.cap_width_x_m, 1e-6),
-    )
-    p1_mu_per_m_kNm = max(
-        p1_avg_mu_per_m_kNm,
-        (0.75 * cap.Mu_bot_x_kNm) / max(0.5 * geom.cap_width_y_m, 1e-6),
-        (0.75 * cap.Mu_bot_y_kNm) / max(0.5 * geom.cap_width_x_m, 1e-6),
-        float(cap.col_strip_Mu_per_m_kNm),
-    )
+    # KDS 14 20 70 (4.2.2.1 (3)·(4) 식 4.2-1) 기초판 유효폭(단변길이) 기준 단위폭 설계휨모멘트
+    p1_mu_per_m_kNm = _kds142070_effective_band_mu_per_m(evaluation)
 
     items = [
         (
@@ -2430,7 +2676,7 @@ def evaluate_spread_fem_add_rebar(
         ("top_y", "상부 Y방향 (Myy-)", True, cap.d_top_m, cap.rebar_spec_top_y),
     ]
 
-    # PLATEFORCEUL에서 면별 최대 모멘트 및 지배 요소/하중 추출 (요소 Center 기준)
+    # PLATEFORCEUL에서 면별 KDS 14 20 70 유효 설계대(Design Strip) 단면 평균 최대 모멘트 및 지배 영역 추출
     fem_peaks: dict[str, dict[str, Any]] = {}
     has_mxy = False
     pf_filter_mode = "대기"
@@ -2438,59 +2684,21 @@ def evaluate_spread_fem_add_rebar(
         df_pf_raw, u_pf = parse_post_table_response(plateforce_resp)
         df_pf, pf_filter_mode = _filter_plateforce_center_rows(df_pf_raw)
         if not df_pf.empty:
-            c_elem = _find_col(df_pf, ["Elem", "ELEM", "Element"])
-            c_load = _find_col(df_pf, ["Load", "LOAD", "LC"])
-            c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
-            c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
-            c_mxy = _find_col(df_pf, ["Mxy", "MXY"])
-            has_mxy = c_mxy is not None
-
-            mxx_s = pd.to_numeric(df_pf[c_mxx], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_mxx else np.zeros(len(df_pf))
-            myy_s = pd.to_numeric(df_pf[c_myy], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_myy else np.zeros(len(df_pf))
-            mxy_s = pd.to_numeric(df_pf[c_mxy], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_mxy else np.zeros(len(df_pf))
-
-            # Force·Dist/Dist = Force → kN·m/m 환산
-            mxx_kNm = np.array([u_pf.force_to_kN(v) for v in mxx_s])
-            myy_kNm = np.array([u_pf.force_to_kN(v) for v in myy_s])
-            mxy_abs = np.array([abs(u_pf.force_to_kN(v)) for v in mxy_s]) if use_wood_armer else np.zeros(len(df_pf))
-
-            face_arrays = {
-                "bot_x": np.maximum(0.0, mxx_kNm + mxy_abs),
-                "bot_y": np.maximum(0.0, myy_kNm + mxy_abs),
-                "top_x": np.maximum(0.0, -mxx_kNm + mxy_abs),
-                "top_y": np.maximum(0.0, -myy_kNm + mxy_abs),
-            }
-            for f_key, arr in face_arrays.items():
-                if arr.size == 0:
-                    continue
-                idx_max = int(np.argmax(arr))
-                mu_val = float(arr[idx_max])
-                elem_txt = "-"
-                zone_txt = "-"
-                if c_elem:
-                    raw_el = df_pf.iloc[idx_max][c_elem]
-                    try:
-                        eid = int(float(raw_el))
-                        elem_txt = f"Elem #{eid}"
-                        if elem_centers_xy_m and eid in elem_centers_xy_m:
-                            ex, ey = elem_centers_xy_m[eid]
-                            zone_txt = (
-                                "중앙 주열대"
-                                if (
-                                    abs(ex - float(geom.mast_offset_x_m)) <= col_strip_half + 1e-6
-                                    and abs(ey - float(geom.mast_offset_y_m)) <= col_strip_half + 1e-6
-                                )
-                                else "외곽부"
-                            )
-                    except (TypeError, ValueError):
-                        elem_txt = str(raw_el)
-                lc_txt = str(df_pf.iloc[idx_max][c_load]) if c_load else "-"
-                fem_peaks[f_key] = {
-                    "mu_kNm_per_m": mu_val,
-                    "elem_txt": elem_txt,
-                    "zone_txt": zone_txt,
-                    "load_txt": lc_txt,
-                }
+            mx_w, my_w = design_input.crane_loads.effective_mast_dims_m()
+            fem_peaks, has_mxy = _compute_kds_strip_peaks(
+                df_pf=df_pf,
+                u_pf=u_pf,
+                elem_centers_xy_m=elem_centers_xy_m,
+                cap_width_x_m=geom.cap_width_x_m,
+                cap_width_y_m=geom.cap_width_y_m,
+                cap_thickness_m=geom.cap_thickness_m,
+                mast_wx_m=mx_w,
+                mast_wy_m=my_w,
+                mast_offset_x_m=geom.mast_offset_x_m,
+                mast_offset_y_m=geom.mast_offset_y_m,
+                col_strip_half_m=col_strip_half,
+                use_wood_armer=use_wood_armer,
+            )
 
     rows: list[dict[str, Any]] = []
     any_add_needed = False

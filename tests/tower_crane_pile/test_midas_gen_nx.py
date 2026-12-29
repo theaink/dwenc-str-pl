@@ -473,7 +473,11 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
     )
     row_m_sp = comp_spike_df.loc[comp_spike_df["비교 항목"] == "기초판 단위폭 최대 휨모멘트 (Mu/m)"].iloc[0]
     assert row_m_sp["Phase 2 (MIDAS Plate+Spring)"] == pytest.approx(745.0, rel=1e-3)
-    assert row_m_sp["Phase 1 (강체 2D 무인장)"] == pytest.approx(ev.cap_result.col_strip_Mu_per_m_kNm, abs=1e-2)
+    expected_kds_band_mu = max(
+        ev.cap_result.Mu_bot_x_kNm / ev.geometry.cap_width_y_m,
+        ev.cap_result.Mu_bot_y_kNm / ev.geometry.cap_width_x_m,
+    )
+    assert row_m_sp["Phase 1 (강체 2D 무인장)"] == pytest.approx(expected_kds_band_mu, abs=1e-2)
 
     add_spike_df, _ = evaluate_spread_fem_add_rebar(
         design_input=inp_16,
@@ -577,3 +581,34 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
     # Average of [1400, 600, 600, 600] = 800 + |200| Mxy = 1000.0 kN·m/m
     assert add_avg_df.loc[add_avg_df["검토 면 (방향)"] == "하부 X방향 (Mxx+)"].iloc[0]["FEM Mu* (kN·m/m)"] == pytest.approx(1000.0, rel=1e-3)
     assert "평균" in add_avg_sum["pf_filter_mode"]
+
+    # 15. Multi-element 2D mesh Design-Strip averaging (KDS 14 20 70 4.2.2.1):
+    # A narrow single-element top spike (445 kN·m/m on 1 element, 150 kN·m/m on remaining elements in same x-cut)
+    # averages across the KDS effective band (< D13@300 capacity ~304 kN·m/m) -> no false ADD rebar triggered!
+    first_xc = next(iter(bundle.elem_centers_xy_m.values()))[0]
+    same_cut_eids = [eid for eid, (xc, _) in bundle.elem_centers_xy_m.items() if abs(xc - first_xc) < 1e-4]
+    assert len(same_cut_eids) >= 6
+    strip_rows = []
+    for idx_e, eid_s in enumerate(same_cut_eids):
+        mxx_v = "-445.0" if idx_e == len(same_cut_eids) // 2 else "-150.0"
+        strip_rows.append([str(idx_e + 1), str(eid_s), "ULT3_45(ST)", "Center", mxx_v, "0.0", "0.0"])
+    pf_multi_strip = {
+        "Spread_Footing_Plate_Force_UL": {
+            "FORCE": "KN",
+            "DIST": "M",
+            "HEAD": ["Index", "Elem", "Load", "Node", "Mxx", "Myy", "Mxy"],
+            "DATA": strip_rows,
+        }
+    }
+    add_strip_df, add_strip_sum = evaluate_spread_fem_add_rebar(
+        design_input=default_input,
+        evaluation=ev,
+        plateforce_resp=pf_multi_strip,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        unit_sys=us,
+        use_wood_armer=True,
+    )
+    row_tx = add_strip_df.loc[add_strip_df["검토 면 (방향)"] == "상부 X방향 (Mxx-)"].iloc[0]
+    assert float(row_tx["FEM Mu* (kN·m/m)"]) < 260.0
+    assert row_tx["판정"] == "OK"
+    assert add_strip_sum["any_add_needed"] is False

@@ -1280,6 +1280,11 @@ def render_spread_expert_workspace(
                             except Exception as exc:
                                 st.error(f"PLATEFORCEUL JSON 파싱 오류: {exc}")
 
+                use_wa = st.checkbox(
+                    "Wood-Armer 비틀림 모멘트(|Mxy|) 합산 적용 (권장: Mu* = M ± |Mxy|)",
+                    value=True,
+                    key="tc_sp_midas_wood_armer",
+                )
                 comp_df = build_spread_phase1_vs_midas_comparison(
                     evaluation=m_eval,
                     kv_kN_per_m3=spread_m_cfg.kv_kN_per_m3,
@@ -1287,19 +1292,17 @@ def render_spread_expert_workspace(
                     unit_sys=m_unit,
                     displacement_resp=disp_resp,
                     plateforce_resp=pf_resp,
+                    elem_centers_xy_m=bundle.elem_centers_xy_m,
+                    mast_dims_xy_m=m_input.crane_loads.effective_mast_dims_m(),
+                    use_wood_armer=use_wa,
                 )
                 st.dataframe(comp_df, width="stretch", hide_index=True)
                 st.caption(
-                    "💡 단위폭 최대 휨모멘트(`Mu/m`)는 **Phase 1: KDS 14 20 70 중앙 주열대(75% 집중) 단위폭 설계모멘트** vs "
-                    "**Phase 2: 마스트 4모서리 픽싱앵글 정착폭 패치(R≈0.55m) 분산 모델의 Plate 요소 중심(`Center`) 최대 모멘트** 기준으로 대등 비교됩니다."
+                    "💡 단위폭 최대 휨모멘트(`Mu/m`)는 **KDS 14 20 70 (4.2.2.1) 기초판 유효폭(단변길이) 설계대 단면 평균** 기준으로 "
+                    "Phase 1(강체 평형 해)과 Phase 2(MIDAS Plate+Spring `PLATEFORCEUL` 설계대 적분 평균)가 동일 물리량으로 비교됩니다."
                 )
 
-                st.markdown("##### ② 2차 FEM 판요소(`PLATEFORCEUL`) 기반 KDS 휨철근 · 중앙부 보강근(ADD) 자동 산정")
-                use_wa = st.checkbox(
-                    "Wood-Armer 비틀림 모멘트(|Mxy|) 합산 적용 (권장: Mu* = M ± |Mxy|)",
-                    value=True,
-                    key="tc_sp_midas_wood_armer",
-                )
+                st.markdown("##### ② 2차 FEM 판요소(`PLATEFORCEUL`) 기반 KDS 유효 설계대 휨철근 · 보강근(ADD) 자동 산정")
                 fem_rebar_df, fem_rebar_sum = evaluate_spread_fem_add_rebar(
                     design_input=m_input,
                     evaluation=m_eval,
