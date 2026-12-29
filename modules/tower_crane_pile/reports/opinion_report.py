@@ -18,7 +18,11 @@ from typing import Any, Dict, List, Optional
 
 import matplotlib.pyplot as plt
 
-from modules.tower_crane_pile.engine.analyzer import _resolve_fy_for_spec, _resolve_fy_small_MPa
+from modules.tower_crane_pile.engine.analyzer import (
+    _resolve_fy_for_spec,
+    _resolve_fy_small_MPa,
+    format_combo_label_ko,
+)
 from modules.tower_crane_pile.engine.constants import DesignConstants, load_design_constants
 from modules.tower_crane_pile.engine.units import UnitSystem
 from modules.tower_crane_pile.models.schemas import AutoDesignInput, SingleDesignEvaluation
@@ -354,7 +358,7 @@ def build_tower_crane_opinion_report(
             f"<td>{escape(u_str)}</td>"
             f"<td class='td-ro'>{ck.dc_ratio:.3f}</td>"
             f"<td class='{st_cls}'>{st_txt}</td>"
-            f"<td class='td-l'>{escape(ck.governing_combo)}</td>"
+            f"<td class='td-l'>{escape(format_combo_label_ko(ck.governing_combo))}</td>"
             f"</tr>"
         )
 
@@ -567,6 +571,11 @@ def build_tower_crane_opinion_report(
     # 지배 가동/비가동 요약(갑지 1줄 참고용)
     gov_in = max(cl.active_in_service_cases(), key=lambda c: abs(c.M_overturning_kNm))
     gov_out = max(cl.active_out_of_service_cases(), key=lambda c: abs(c.M_overturning_kNm))
+    combo_header_note = (
+        ' · <span style="color:#b45309; font-weight:800;">(비교용 1.2D+1.6TC 포함)</span>'
+        if dc.include_conservative_16_combo
+        else ""
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -586,7 +595,7 @@ def build_tower_crane_opinion_report(
   <div class="doc-header">
     <div>
       <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
-      <div style="font-size:9.8px; color:#64748b; font-weight:600; margin-top:2px;">{escape(consts.design_code)} 기준 적용 · 단위계: {escape(us.force)} / {escape(us.dist)}</div>
+      <div style="font-size:9.8px; color:#64748b; font-weight:600; margin-top:2px;">{escape(consts.design_code)} 기준 적용 · 단위계: {escape(us.force)} / {escape(us.dist)}{combo_header_note}</div>
     </div>
     <div class="doc-title">구 조 검 토 의 견 서</div>
   </div>

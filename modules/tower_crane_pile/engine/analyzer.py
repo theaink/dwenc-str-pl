@@ -1089,6 +1089,30 @@ def evaluate_pile_cap_kds(
     )
 
 
+_COMBO_KO_LABELS: tuple[tuple[str, str], ...] = (
+    ("conservative_12D_16TC_out", "1.2D+1.6TC (비가동)"),
+    ("conservative_12D_16TC_in", "1.2D+1.6TC (가동)"),
+    ("out_of_service_wind_gravity", "1.2D+1.3W (비가동)"),
+    ("out_of_service_wind_dominant", "0.9D+1.3W (비가동)"),
+    ("in_service_gravity_dominant", "1.2D+1.4L (가동)"),
+    ("out_of_service_compression", "사용하중 (비가동)"),
+    ("out_of_service_uplift_check", "사용하중 0.9D (인발)"),
+    ("out_of_service", "사용하중 (비가동)"),
+    ("in_service", "사용하중 (가동)"),
+)
+
+
+def format_combo_label_ko(raw_combo: str) -> str:
+    """엔진 내부 영문 하중조합 키를 UI·보고서용 한국어 수식 표기로 변환."""
+    text = str(raw_combo or "").strip()
+    if not text:
+        return "-"
+    for token, ko_label in _COMBO_KO_LABELS:
+        if token in text:
+            text = text.replace(token, ko_label)
+    return text
+
+
 def _resolved_ultimate_load_factors(
     design_input: AutoDesignInput,
     constants: DesignConstants,

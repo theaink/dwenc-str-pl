@@ -32,7 +32,7 @@ from modules.tower_crane_pile.adapters.midas_gen_nx import (
     build_phase1_vs_midas_comparison,
     compute_phc_vertical_spring_kv,
 )
-from modules.tower_crane_pile.engine.analyzer import evaluate_single_design
+from modules.tower_crane_pile.engine.analyzer import evaluate_single_design, format_combo_label_ko
 from modules.tower_crane_pile.engine.constants import DesignConstants, TipBearingPreset, load_design_constants
 from modules.tower_crane_pile.engine.crane_db import (
     CRANE_TYPE_LABELS,
@@ -389,7 +389,7 @@ def _convert_check_row(ck, us: UnitSystem) -> dict[str, object]:
         "단위": unit,
         "D/C 비": ck.dc_ratio,
         "판정": "OK" if ck.is_ok else "NG",
-        "지배 조합": ck.governing_combo,
+        "지배 조합": format_combo_label_ko(ck.governing_combo),
         "비고": ck.note,
     }
 
@@ -492,11 +492,21 @@ def _render_design_detail(
             foot_color="var(--color-text-secondary)",
         )
 
+    combo_badge_html = (
+        '<span style="display:inline-block; margin-left:8px; padding:1px 8px; border-radius:999px; '
+        'background:#FEF3C7; color:#92400E; border:1px solid #F59E0B; font-size:0.72rem; font-weight:800;">'
+        '⚡ 1.2D+1.6TC 비교조합 포함</span>'
+        if design_input.design_constraints.include_conservative_16_combo
+        else '<span style="display:inline-block; margin-left:8px; padding:1px 8px; border-radius:999px; '
+        'background:var(--color-bg-subtle); color:var(--color-text-muted); border:1px solid var(--color-border-default); '
+        'font-size:0.72rem; font-weight:700;">KDS 기본 조합 (1.2D+1.3W)</span>'
+    )
+
     if design.is_all_ok:
         st.markdown(
             f'<div class="dw-conclusion-ok">'
             f"<div>"
-            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-brand-primary); letter-spacing:0.02em;">검토결과 요약</div>'
+            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-brand-primary); letter-spacing:0.02em;">검토결과 요약{combo_badge_html}</div>'
             f'<div style="font-size:0.94rem; font-weight:800; color:var(--color-text-primary); margin-top:4px;">'
             f"{escape(design.pile.name)} {geom.n_piles}본 ({escape(geom.pattern_name)}) 및 기초판 "
             f"{geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m 구성으로 "
@@ -511,7 +521,7 @@ def _render_design_detail(
         st.markdown(
             f'<div class="dw-conclusion-ng">'
             f"<div>"
-            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text); letter-spacing:0.02em;">부적합(NG) 항목 감지</div>'
+            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text); letter-spacing:0.02em;">부적합(NG) 항목 감지{combo_badge_html}</div>'
             f'<div style="font-size:0.94rem; font-weight:800; color:var(--color-danger-text); margin-top:4px;">'
             f"{reasons_txt} (최대 D/C = {design.max_dc_ratio:.3f})"
             f"</div></div>"
@@ -551,7 +561,7 @@ def _render_design_detail(
             p_badge = '<span class="badge-pass">OK (적합)</span>' if pile_all_ok else '<span class="badge-ng">NG (초과)</span>'
             p_items = "".join(
                 f"<li><b>{escape(ck.name)}:</b> D/C = <b>{ck.dc_ratio:.3f}</b> "
-                f"({'OK' if ck.is_ok else 'NG'} · {escape(ck.governing_combo)})</li>"
+                f"({'OK' if ck.is_ok else 'NG'} · {escape(format_combo_label_ko(ck.governing_combo))})</li>"
                 for ck in pile_checks
             )
             st.markdown(
@@ -563,7 +573,7 @@ def _render_design_detail(
             c_badge = '<span class="badge-pass">OK (적합)</span>' if cap_all_ok else '<span class="badge-ng">NG (부족)</span>'
             c_items = "".join(
                 f"<li><b>{escape(ck.name)}:</b> D/C = <b>{ck.dc_ratio:.3f}</b> "
-                f"({'OK' if ck.is_ok else 'NG'} · {escape(ck.governing_combo)})</li>"
+                f"({'OK' if ck.is_ok else 'NG'} · {escape(format_combo_label_ko(ck.governing_combo))})</li>"
                 for ck in cap_checks
             )
             st.markdown(
@@ -2486,6 +2496,16 @@ def render() -> None:
                     ok_col = "var(--color-success-text)" if opt_result.passed_count > 0 else "var(--color-danger-text)"
                     ok_bg = "var(--color-success-bg)" if opt_result.passed_count > 0 else "var(--color-danger-soft)"
                     cand_names = escape(" / ".join(p.name for p in snap_input.candidate_piles))
+                    combo_pill_html = (
+                        '<span style="background:#FEF3C7; color:#92400E; border:1px solid #F59E0B; font-weight:800; '
+                        'padding:2px 9px; border-radius:var(--radius-pill); font-size:0.75rem; white-space:nowrap;">'
+                        '⚡ 1.2D+1.6TC 비교조합 포함</span>'
+                        if snap_input.design_constraints.include_conservative_16_combo
+                        else '<span style="background:var(--color-bg-subtle); color:var(--color-text-muted); '
+                        'border:1px solid var(--color-border-default); font-weight:700; padding:2px 9px; '
+                        'border-radius:var(--radius-pill); font-size:0.75rem; white-space:nowrap;">'
+                        'KDS 기본 조합 (1.2D+1.3W)</span>'
+                    )
                     st.markdown(
                         f"""
                         <div style="
@@ -2501,10 +2521,13 @@ def render() -> None:
                             <span style="color:var(--color-border-strong);">|</span>
                             <span>기초판 폭 제약 제외 <b style="color:var(--color-text-primary);">{opt_result.geometry_filtered_count:,}개</b> <span style="color:var(--color-text-muted);">(최대 {snap_input.design_constraints.max_cap_width_m:.1f}m)</span></span>
                           </div>
-                          <span style="
-                              background:{ok_bg}; color:{ok_col}; font-weight:800;
-                              padding:2px 10px; border-radius:var(--radius-pill); font-size:0.77rem; white-space:nowrap;
-                          ">전 항목 통과(OK) {opt_result.passed_count:,}개</span>
+                          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                            {combo_pill_html}
+                            <span style="
+                                background:{ok_bg}; color:{ok_col}; font-weight:800;
+                                padding:2px 10px; border-radius:var(--radius-pill); font-size:0.77rem; white-space:nowrap;
+                            ">전 항목 통과(OK) {opt_result.passed_count:,}개</span>
+                          </div>
                         </div>
                         """,
                         unsafe_allow_html=True,
