@@ -19,6 +19,9 @@ from modules.tower_crane_pile.engine.analyzer import (
     _extract_provided_as_per_m,
     _kds_flexural_capacity_per_m_kNm,
     _kds_two_way_vc_MPa,
+    _resolve_fy_for_spec,
+    _resolve_fy_small_MPa,
+    _resolved_ultimate_load_factors,
     _solve_flexural_reinforcement,
     generate_slewing_angles_deg,
 )
@@ -29,6 +32,10 @@ from modules.tower_crane_pile.models.schemas import (
     CraneLoadCase,
     ExtraColumnLoad,
     PileCapDesignResult,
+    point_in_polygon,
+    polygon_area_and_centroid,
+    polygon_slice_width_at_x,
+    polygon_slice_width_at_y,
 )
 
 
@@ -43,16 +50,48 @@ class SpreadSoilConfig(BaseModel):
 
 
 class SpreadFootingGeometry(BaseModel):
-    """지내력기초(직접기초) 기초판 기하 제원."""
+    """지내력기초(직접기초) 기초판 기하 제원 (직사각형 및 비정형 다각형 지원)."""
 
     cap_width_x_m: float = Field(..., gt=0.5)
     cap_width_y_m: float = Field(..., gt=0.5)
     cap_thickness_m: float = Field(..., gt=0.3)
+    cap_polygon_xy_m: list[tuple[float, float]] | None = None
     extra_column_loads: list[ExtraColumnLoad] = Field(default_factory=list)
 
     @property
+    def is_irregular_cap(self) -> bool:
+        return self.cap_polygon_xy_m is not None and len(self.cap_polygon_xy_m) >= 3
+
+    @property
+    def resolved_cap_polygon_xy_m(self) -> list[tuple[float, float]]:
+        if self.is_irregular_cap and self.cap_polygon_xy_m is not None:
+            return [(float(p[0]), float(p[1])) for p in self.cap_polygon_xy_m]
+        hx = 0.5 * self.cap_width_x_m
+        hy = 0.5 * self.cap_width_y_m
+        return [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+
+    @property
+    def cap_bbox_xy_m(self) -> tuple[float, float, float, float]:
+        poly = self.resolved_cap_polygon_xy_m
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        return min(xs), max(xs), min(ys), max(ys)
+
+    @property
     def cap_area_m2(self) -> float:
+        if self.is_irregular_cap and self.cap_polygon_xy_m is not None:
+            area, _, _ = polygon_area_and_centroid(self.cap_polygon_xy_m)
+            if area > 1e-6:
+                return area
         return self.cap_width_x_m * self.cap_width_y_m
+
+    @property
+    def cap_centroid_xy_m(self) -> tuple[float, float]:
+        if self.is_irregular_cap and self.cap_polygon_xy_m is not None:
+            area, cx, cy = polygon_area_and_centroid(self.cap_polygon_xy_m)
+            if area > 1e-6:
+                return cx, cy
+        return 0.0, 0.0
 
     @property
     def concrete_volume_m3(self) -> float:
@@ -173,6 +212,243 @@ def _build_rect_grid(Bx: float, By: float, n_div: int) -> tuple[np.ndarray, np.n
     ys_1d = -0.5 * By + (np.arange(n_div, dtype=float) + 0.5) * dy
     XX, YY = np.meshgrid(xs_1d, ys_1d, indexing="xy")  # shape (n_div, n_div): row=y, col=x
     return XX.ravel(), YY.ravel(), dx * dy, xs_1d, ys_1d
+
+
+def _build_footing_grid(
+    geometry: SpreadFootingGeometry,
+    n_div: int,
+) -> tuple[np.ndarray, np.ndarray, float, np.ndarray, list[tuple[float, float]]]:
+    """직사각형 또는 비정형 다각형 기초판의 내부 활성 셀 격자 (X_in, Y_in, dA, in_mask_2d, poly_verts) 반환."""
+    poly = geometry.resolved_cap_polygon_xy_m
+    xmin, xmax, ymin, ymax = geometry.cap_bbox_xy_m
+    span_x = max(xmax - xmin, 0.5)
+    span_y = max(ymax - ymin, 0.5)
+    dx = span_x / n_div
+    dy = span_y / n_div
+    xs_1d = xmin + (np.arange(n_div, dtype=float) + 0.5) * dx
+    ys_1d = ymin + (np.arange(n_div, dtype=float) + 0.5) * dy
+    XX, YY = np.meshgrid(xs_1d, ys_1d, indexing="xy")
+
+    if not geometry.is_irregular_cap:
+        in_mask = np.ones((n_div, n_div), dtype=bool)
+        return XX.ravel(), YY.ravel(), dx * dy, in_mask, poly
+
+    in_mask = np.zeros((n_div, n_div), dtype=bool)
+    for r in range(n_div):
+        yv = float(ys_1d[r])
+        for c in range(n_div):
+            if point_in_polygon(float(xs_1d[c]), yv, poly):
+                in_mask[r, c] = True
+    n_in = int(np.count_nonzero(in_mask))
+    if n_in < 3:
+        in_mask[:, :] = True
+        n_in = in_mask.size
+    # 내부 활성 셀 총면적이 정확한 다각형 면적과 일치하도록 셀 면적 보정
+    dA_eff = geometry.cap_area_m2 / float(n_in)
+    return XX[in_mask].ravel(), YY[in_mask].ravel(), dA_eff, in_mask, poly
+
+
+def solve_polygon_no_tension_bearing(
+    X_in: np.ndarray,
+    Y_in: np.ndarray,
+    dA: float,
+    poly_verts: list[tuple[float, float]],
+    P_kN: float,
+    Mx_kNm: float,
+    My_kNm: float,
+    n_div: int = 24,
+    in_mask: np.ndarray | None = None,
+    return_2d_grid: bool = False,
+) -> NoTensionGridResult:
+    """임의 다각형(비정형/직사각형 공용) 강체 기초판의 2D 무인장 접지압 평형 해 산정.
+
+    평형 방정식 (원점 = 마스트 중심 기준):
+        Σ q_k · dA = P_kN
+        Σ q_k · x_k · dA = Mx_kNm
+        Σ q_k · y_k · dA = My_kNm
+    """
+    A_tot = float(X_in.size) * dA
+    if P_kN <= 1e-6 or A_tot <= 1e-6 or X_in.size < 3:
+        empty_grid = [[-1.0] * n_div for _ in range(n_div)] if return_2d_grid else []
+        return NoTensionGridResult(
+            q_max_kPa=float("inf"),
+            q_min_kPa=0.0,
+            contact_ratio=0.0,
+            plane_a=0.0,
+            plane_bx=0.0,
+            plane_by=0.0,
+            is_full_contact=False,
+            is_unstable=True,
+            residual_rel=1.0,
+            q_grid_kPa=empty_grid,
+        )
+
+    xc = float(np.mean(X_in))
+    yc = float(np.mean(Y_in))
+    dx_c = X_in - xc
+    dy_c = Y_in - yc
+
+    # 도심 기준 모멘트 환산
+    Mx_c = Mx_kNm - P_kN * xc
+    My_c = My_kNm - P_kN * yc
+
+    # 1) 선형 탄성 전면접촉 해 (일반 비대칭 단면 2×2 관성모멘트 행렬 Ixx, Ixy, Iyy)
+    I_xx = float(np.sum(dx_c * dx_c)) * dA
+    I_xy = float(np.sum(dx_c * dy_c)) * dA
+    I_yy = float(np.sum(dy_c * dy_c)) * dA
+    det_I = I_xx * I_yy - I_xy * I_xy
+    if det_I <= 1e-12:
+        bx_lin = 0.0
+        by_lin = 0.0
+    else:
+        bx_lin = (I_yy * Mx_c - I_xy * My_c) / det_I
+        by_lin = (-I_xy * Mx_c + I_xx * My_c) / det_I
+    a_c_lin = P_kN / A_tot
+    a_orig_lin = a_c_lin - bx_lin * xc - by_lin * yc
+
+    q_verts_lin = [a_orig_lin + bx_lin * vx + by_lin * vy for vx, vy in poly_verts]
+    q_min_lin = min(q_verts_lin)
+    q_max_lin = max(q_verts_lin)
+
+    def _pack_grid(q_flat: np.ndarray) -> list[list[float]]:
+        if not return_2d_grid:
+            return []
+        if in_mask is not None and in_mask.shape == (n_div, n_div):
+            grid_2d = np.full((n_div, n_div), -1.0, dtype=float)
+            grid_2d[in_mask] = np.round(q_flat, 3)
+            return grid_2d.tolist()
+        if q_flat.size == n_div * n_div:
+            return np.round(q_flat.reshape((n_div, n_div)), 3).tolist()
+        return []
+
+    if q_min_lin >= -1e-9:
+        q_flat = np.maximum(0.0, a_orig_lin + bx_lin * X_in + by_lin * Y_in)
+        return NoTensionGridResult(
+            q_max_kPa=max(0.0, float(q_max_lin)),
+            q_min_kPa=max(0.0, float(q_min_lin)),
+            contact_ratio=1.0,
+            plane_a=float(a_orig_lin),
+            plane_bx=float(bx_lin),
+            plane_by=float(by_lin),
+            is_full_contact=True,
+            is_unstable=False,
+            residual_rel=0.0,
+            q_grid_kPa=_pack_grid(q_flat),
+        )
+
+    # 2) 무인장 쌍대 볼록 최적화 (정규화 도심좌표 U, V)
+    rx = max(float(np.max(np.abs(dx_c))), 0.25)
+    ry = max(float(np.max(np.abs(dy_c))), 0.25)
+    U = dx_c / rx
+    V = dy_c / ry
+    target = np.array([P_kN, Mx_c / rx, My_c / ry], dtype=float)
+    scale_ref = max(P_kN, abs(target[1]), abs(target[2]), 1.0)
+
+    # 합력 작용점이 내부 셀 외접 경계 밖이면 즉시 전도 불안정
+    u_r = (Mx_c / P_kN) / rx
+    v_r = (My_c / P_kN) / ry
+    if u_r > float(np.max(U)) * 0.998 or u_r < float(np.min(U)) * 0.998 or v_r > float(np.max(V)) * 0.998 or v_r < float(np.min(V)) * 0.998:
+        return NoTensionGridResult(
+            q_max_kPa=float("inf"),
+            q_min_kPa=0.0,
+            contact_ratio=0.0,
+            plane_a=0.0,
+            plane_bx=0.0,
+            plane_by=0.0,
+            is_full_contact=False,
+            is_unstable=True,
+            residual_rel=1.0,
+            q_grid_kPa=[[-1.0] * n_div for _ in range(n_div)] if return_2d_grid else [],
+        )
+
+    theta = np.array([a_c_lin, bx_lin * rx, by_lin * ry], dtype=float)
+    q_cur = np.maximum(0.0, theta[0] + theta[1] * U + theta[2] * V)
+    if int(np.count_nonzero(q_cur > 0.0)) < 6:
+        theta = np.array([2.0 * a_c_lin, 2.0 * a_c_lin * u_r, 2.0 * a_c_lin * v_r], dtype=float)
+
+    def _eval_obj_grad(th: np.ndarray) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
+        q_raw = th[0] + th[1] * U + th[2] * V
+        act = q_raw > 0.0
+        q_pos = np.where(act, q_raw, 0.0)
+        phi_val = 0.5 * float(np.sum(q_pos * q_pos)) * dA - float(np.dot(th, target))
+        g0 = float(np.sum(q_pos)) * dA - target[0]
+        g1 = float(np.sum(q_pos * U)) * dA - target[1]
+        g2 = float(np.sum(q_pos * V)) * dA - target[2]
+        return phi_val, np.array([g0, g1, g2], dtype=float), act, q_pos
+
+    phi_val, grad, act, q_pos = _eval_obj_grad(theta)
+    rel_err = float(np.linalg.norm(grad)) / scale_ref
+
+    for _ in range(45):
+        if rel_err < 1e-7:
+            break
+        n_act = int(np.count_nonzero(act))
+        if n_act < 3:
+            theta[0] += max(abs(a_c_lin), 1.0)
+            phi_val, grad, act, q_pos = _eval_obj_grad(theta)
+            rel_err = float(np.linalg.norm(grad)) / scale_ref
+            continue
+
+        ua = U[act]
+        va = V[act]
+        s0 = float(n_act) * dA
+        su = float(np.sum(ua)) * dA
+        sv = float(np.sum(va)) * dA
+        suu = float(np.sum(ua * ua)) * dA
+        suv = float(np.sum(ua * va)) * dA
+        svv = float(np.sum(va * va)) * dA
+        H = np.array([[s0, su, sv], [su, suu, suv], [sv, suv, svv]], dtype=float)
+        reg = 1e-10 * max(s0, 1.0)
+        H[0, 0] += reg
+        H[1, 1] += reg
+        H[2, 2] += reg
+
+        try:
+            step = -np.linalg.solve(H, grad)
+        except np.linalg.LinAlgError:
+            step = -grad / max(s0, 1.0)
+
+        dir_deriv = float(np.dot(grad, step))
+        if dir_deriv >= 0.0:
+            step = -grad / max(s0, 1.0)
+            dir_deriv = float(np.dot(grad, step))
+
+        alpha = 1.0
+        accepted = False
+        for _ls in range(18):
+            th_try = theta + alpha * step
+            phi_try, grad_try, act_try, q_try = _eval_obj_grad(th_try)
+            if phi_try <= phi_val + 1e-4 * alpha * dir_deriv:
+                theta, phi_val, grad, act, q_pos = th_try, phi_try, grad_try, act_try, q_try
+                rel_err = float(np.linalg.norm(grad)) / scale_ref
+                accepted = True
+                break
+            alpha *= 0.5
+        if not accepted:
+            break
+
+    bx_sol = float(theta[1] / rx)
+    by_sol = float(theta[2] / ry)
+    a_orig = float(theta[0] - bx_sol * xc - by_sol * yc)
+
+    q_verts = [a_orig + bx_sol * vx + by_sol * vy for vx, vy in poly_verts]
+    q_max_val = max(0.0, max(q_verts))
+    q_min_val = max(0.0, min(q_verts))
+    contact_ratio = float(np.count_nonzero(q_pos > 1e-6)) / float(q_pos.size)
+    unstable = (rel_err > 2e-2) or (contact_ratio <= 1e-4) or (not math.isfinite(q_max_val))
+
+    return NoTensionGridResult(
+        q_max_kPa=float("inf") if unstable else float(q_max_val),
+        q_min_kPa=float(q_min_val),
+        contact_ratio=0.0 if unstable else float(contact_ratio),
+        plane_a=a_orig,
+        plane_bx=bx_sol,
+        plane_by=by_sol,
+        is_full_contact=bool(contact_ratio >= 1.0 - 1e-6),
+        is_unstable=unstable,
+        residual_rel=float(rel_err),
+        q_grid_kPa=_pack_grid(q_pos),
+    )
 
 
 def solve_no_tension_bearing_grid(
@@ -436,6 +712,7 @@ def _compute_spread_combo_summary(
     precomputed_grid: tuple[np.ndarray, np.ndarray, float],
     n_div: int,
     store_angle_states: bool = True,
+    poly_verts: list[tuple[float, float]] | None = None,
 ) -> tuple[SpreadComboSummary, np.ndarray]:
     """단일 하중조합의 360° 접지압 · 편심 · 전도/활동 안전율 계산 및 (각도별 q_grid 행렬) 반환."""
     W_cap, U_buoy = compute_spread_cap_weight_and_buoyancy(geometry, soil, constants)
@@ -444,6 +721,12 @@ def _compute_spread_combo_summary(
     P_crane_f = f_P * crane_case.P_vertical_kN
     W_cap_f = factors.dead_cap * W_cap
     U_buoy_f = factors.buoyancy * U_buoy
+
+    # 비정형 다각형 기초판 자중(부력 차감)은 실제 다각형 도심 (xc_cap, yc_cap)에 작용
+    xc_cap, yc_cap = geometry.cap_centroid_xy_m
+    W_net_f = W_cap_f - U_buoy_f
+    Mx_cap_f = W_net_f * xc_cap
+    My_cap_f = W_net_f * yc_cap
 
     include_extra_cols = (factors.dead_cap >= 1.0 - 1e-6) and bool(geometry.extra_column_loads)
     col_factor = factors.dead_cap if is_ultimate else 1.0
@@ -457,7 +740,7 @@ def _compute_spread_combo_summary(
             Mx_extra_f += p_c * float(ec.x_m)
             My_extra_f += p_c * float(ec.y_m)
 
-    P_total = P_crane_f + W_cap_f - U_buoy_f + P_extra_f
+    P_total = P_crane_f + W_net_f + P_extra_f
     H_f = f_H * abs(crane_case.H_horizontal_kN)
     M_crane_f = f_M * abs(crane_case.M_overturning_kNm)
     include_h_moment = constants.analysis_options.include_H_times_Hcap_moment
@@ -466,7 +749,10 @@ def _compute_spread_combo_summary(
     Bx = geometry.cap_width_x_m
     By = geometry.cap_width_y_m
     B_min = min(Bx, By)
-    X, Y, _ = precomputed_grid
+    xmin_c, xmax_c, ymin_c, ymax_c = geometry.cap_bbox_xy_m
+    is_poly = geometry.is_irregular_cap
+    verts = poly_verts if poly_verts is not None else geometry.resolved_cap_polygon_xy_m
+    X, Y, dA = precomputed_grid
     n_angles = len(angles_deg)
     q_mat = np.zeros((n_angles, X.size), dtype=float)
 
@@ -486,19 +772,32 @@ def _compute_spread_combo_summary(
 
     for idx, ang in enumerate(angles_deg):
         rad = math.radians(ang)
-        Mx = M_total * math.cos(rad) + Mx_extra_f
-        My = M_total * math.sin(rad) + My_extra_f
+        Mx = M_total * math.cos(rad) + Mx_cap_f + Mx_extra_f
+        My = M_total * math.sin(rad) + My_cap_f + My_extra_f
 
-        res = solve_no_tension_bearing_grid(
-            Bx=Bx,
-            By=By,
-            P_kN=P_total,
-            Mx_kNm=Mx,
-            My_kNm=My,
-            n_div=n_div,
-            precomputed_grid=precomputed_grid,
-            return_2d_grid=False,
-        )
+        if is_poly:
+            res = solve_polygon_no_tension_bearing(
+                X_in=X,
+                Y_in=Y,
+                dA=dA,
+                poly_verts=verts,
+                P_kN=P_total,
+                Mx_kNm=Mx,
+                My_kNm=My,
+                n_div=n_div,
+                return_2d_grid=False,
+            )
+        else:
+            res = solve_no_tension_bearing_grid(
+                Bx=Bx,
+                By=By,
+                P_kN=P_total,
+                Mx_kNm=Mx,
+                My_kNm=My,
+                n_div=n_div,
+                precomputed_grid=precomputed_grid,
+                return_2d_grid=False,
+            )
         if not res.is_unstable:
             q_mat[idx, :] = np.maximum(0.0, res.plane_a + res.plane_bx * X + res.plane_by * Y)
         else:
@@ -508,12 +807,17 @@ def _compute_spread_combo_summary(
             all_full = False
 
         if P_total > 1e-6:
-            ex = Mx / P_total
-            ey = My / P_total
+            # 기초 도심 기준 편심 (직사각형은 xc_cap=yc_cap=0)
+            ex = Mx / P_total - xc_cap
+            ey = My / P_total - yc_cap
             e_mag = math.hypot(ex, ey)
-            # 정사각형 기초판에서 e/B = e_mag/B (주축 0°/90°에서 e=B/4 → FS_ot=2.0, e=B/3 → FS_ot=1.5)
-            # 직사각형 기초판에서는 단변 기준 e_mag/B_min과 축별 |ex|/Bx, |ey|/By 중 보수적 최대치 사용
-            e_ratio = max(e_mag / B_min, abs(ex) / Bx, abs(ey) / By)
+            if is_poly:
+                arm_x = max(0.25, (xmax_c - xc_cap) if ex >= 0.0 else (xc_cap - xmin_c))
+                arm_y = max(0.25, (ymax_c - yc_cap) if ey >= 0.0 else (yc_cap - ymin_c))
+                B_eff_min = 2.0 * min(arm_x, arm_y)
+                e_ratio = max(e_mag / max(B_eff_min, 0.5), abs(ex) / (2.0 * arm_x), abs(ey) / (2.0 * arm_y))
+            else:
+                e_ratio = max(e_mag / B_min, abs(ex) / Bx, abs(ey) / By)
             fs_ot = (0.5 / e_ratio) if e_ratio > 1e-9 else 999.0
         else:
             ex = ey = e_mag = float("inf")
@@ -599,6 +903,7 @@ def evaluate_spread_cap_kds(
     phi_b = constants.strength_reduction_factors.flexure_tension_controlled
     fck = design_input.design_constraints.fck_MPa
     fy = design_input.design_constraints.fy_MPa
+    fy_small = _resolve_fy_small_MPa(fy, design_input.design_constraints.fy_small_MPa, constants)
     mx_m, my_m = design_input.crane_loads.effective_mast_dims_m()
     W_m = max(mx_m, my_m)
     Bx = geometry.cap_width_x_m
@@ -635,7 +940,7 @@ def evaluate_spread_cap_kds(
     J_cy = (d_bot * (c2**3)) / 6.0 + (c2 * (d_bot**3)) / 6.0 + (c1 * d_bot * (c2**2)) / 2.0
     inside_punch = (np.abs(X) <= 0.5 * c1) & (np.abs(Y) <= 0.5 * c2)
 
-    # 2) 1방향 전단 위험단면 (마스트 면에서 d 거리)
+    # 2) 1방향 전단 위험단면 (마스트 면에서 d 거리 — 비정형 다각형 시 실제 단면 절단폭 보수 적용)
     x_crit = 0.5 * mx_m + d_bot
     y_crit = 0.5 * my_m + d_bot
     m_1w_px = (X >= x_crit).astype(float) * dA
@@ -643,14 +948,30 @@ def evaluate_spread_cap_kds(
     m_1w_py = (Y >= y_crit).astype(float) * dA
     m_1w_ny = (Y <= -y_crit).astype(float) * dA
 
-    lam = constants.material_constants.concrete_lambda
-    vc_1way_MPa = pcd.one_way_shear_coeff * lam * math.sqrt(fck) * lambda_s
-    phi_Vc_1way_x = phi_v * vc_1way_MPa * By * d_bot * 1000.0
-    phi_Vc_1way_y = phi_v * vc_1way_MPa * Bx * d_bot * 1000.0
-
-    # 3) 휨모멘트 위험단면 (마스트 외곽면: KDS 14 20 70 4.2.2.1)
     x_face = 0.5 * mx_m
     y_face = 0.5 * my_m
+    if geometry.is_irregular_cap:
+        cap_poly = geometry.resolved_cap_polygon_xy_m
+        pos_sx = [w for w in (polygon_slice_width_at_x(cap_poly, x_crit), polygon_slice_width_at_x(cap_poly, -x_crit)) if w > 1e-3]
+        pos_sy = [w for w in (polygon_slice_width_at_y(cap_poly, y_crit), polygon_slice_width_at_y(cap_poly, -y_crit)) if w > 1e-3]
+        pos_fx = [w for w in (polygon_slice_width_at_x(cap_poly, x_face), polygon_slice_width_at_x(cap_poly, -x_face)) if w > 1e-3]
+        pos_fy = [w for w in (polygon_slice_width_at_y(cap_poly, y_face), polygon_slice_width_at_y(cap_poly, -y_face)) if w > 1e-3]
+        eff_By_1way = min(By, min(pos_sx)) if pos_sx else By
+        eff_Bx_1way = min(Bx, min(pos_sy)) if pos_sy else Bx
+        eff_By_flex = min(By, max(my_m, min(pos_fx))) if pos_fx else By
+        eff_Bx_flex = min(Bx, max(mx_m, min(pos_fy))) if pos_fy else Bx
+    else:
+        eff_By_1way = By
+        eff_Bx_1way = Bx
+        eff_By_flex = By
+        eff_Bx_flex = Bx
+
+    lam = constants.material_constants.concrete_lambda
+    vc_1way_MPa = pcd.one_way_shear_coeff * lam * math.sqrt(fck) * lambda_s
+    phi_Vc_1way_x = phi_v * vc_1way_MPa * eff_By_1way * d_bot * 1000.0
+    phi_Vc_1way_y = phi_v * vc_1way_MPa * eff_Bx_1way * d_bot * 1000.0
+
+    # 3) 휨모멘트 위험단면 (마스트 외곽면: KDS 14 20 70 4.2.2.1)
     arm_px = np.maximum(0.0, X - x_face) * dA
     arm_nx = np.maximum(0.0, -X - x_face) * dA
     arm_py = np.maximum(0.0, Y - y_face) * dA
@@ -738,31 +1059,33 @@ def evaluate_spread_cap_kds(
     else:
         one_way_gov_Vu, one_way_gov_phi_Vc = max_Vu_1way_y, phi_Vc_1way_y
 
-    # 4) 상·하부 주철근 산정 (기존 KDS 14 20 20 / 50 로직 100% 재사용)
+    # 4) 상·하부 주철근 산정 (D10·D13 -> SD500, D16 이상 -> SD600 규격별 자동 구분)
     phi_Mn_bot_x, As_req_bot_x, As_min_x, As_des_bot_x, spec_bot_x, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_bot_x,
-        width_m=By,
+        width_m=eff_By_flex,
         d_m=d_bot,
         cap_thickness_m=H_cap,
         fck_MPa=fck,
         fy_MPa=fy,
         constants=constants,
         is_top_face=False,
+        fy_small_MPa=fy_small,
     )
     phi_Mn_bot_y, As_req_bot_y, As_min_y, As_des_bot_y, spec_bot_y, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_bot_y,
-        width_m=Bx,
+        width_m=eff_Bx_flex,
         d_m=d_bot,
         cap_thickness_m=H_cap,
         fck_MPa=fck,
         fy_MPa=fy,
         constants=constants,
         is_top_face=False,
+        fy_small_MPa=fy_small,
     )
     top_mode = design_input.design_constraints.top_rebar_mode
     phi_Mn_top_x, As_req_top_x, As_min_top_x, As_des_top_x, spec_top_x, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_top_x,
-        width_m=By,
+        width_m=eff_By_flex,
         d_m=d_top,
         cap_thickness_m=H_cap,
         fck_MPa=fck,
@@ -770,10 +1093,11 @@ def evaluate_spread_cap_kds(
         constants=constants,
         is_top_face=True,
         top_rebar_mode=top_mode,
+        fy_small_MPa=fy_small,
     )
     phi_Mn_top_y, As_req_top_y, As_min_top_y, As_des_top_y, spec_top_y, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_top_y,
-        width_m=Bx,
+        width_m=eff_Bx_flex,
         d_m=d_top,
         cap_thickness_m=H_cap,
         fck_MPa=fck,
@@ -781,12 +1105,13 @@ def evaluate_spread_cap_kds(
         constants=constants,
         is_top_face=True,
         top_rebar_mode=top_mode,
+        fy_small_MPa=fy_small,
     )
 
-    as_prov_bot_x = _extract_provided_as_per_m(spec_bot_x, As_des_bot_x / max(By, 1e-6))
-    as_prov_bot_y = _extract_provided_as_per_m(spec_bot_y, As_des_bot_y / max(Bx, 1e-6))
-    as_prov_top_x = _extract_provided_as_per_m(spec_top_x, As_des_top_x / max(By, 1e-6))
-    as_prov_top_y = _extract_provided_as_per_m(spec_top_y, As_des_top_y / max(Bx, 1e-6))
+    as_prov_bot_x = _extract_provided_as_per_m(spec_bot_x, As_des_bot_x / max(eff_By_flex, 1e-6))
+    as_prov_bot_y = _extract_provided_as_per_m(spec_bot_y, As_des_bot_y / max(eff_Bx_flex, 1e-6))
+    as_prov_top_x = _extract_provided_as_per_m(spec_top_x, As_des_top_x / max(eff_By_flex, 1e-6))
+    as_prov_top_y = _extract_provided_as_per_m(spec_top_y, As_des_top_y / max(eff_Bx_flex, 1e-6))
 
     # KDS 14 20 22 (4.11.2(2)) 실제 배근 평균 인장철근비 ρ 반영 2방향 뚫림전단 강도
     rho_bot_avg = 0.5 * (as_prov_bot_x + as_prov_bot_y) / max(1000.0 * d_bot * 1000.0, 1e-6)
@@ -813,10 +1138,14 @@ def evaluate_spread_cap_kds(
             unbal_combo = c_name
     unbal_Muf_kNm = gamma_f * max_Mu_unbal
 
-    phi_Mn_bot_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_x, d_bot, fck, fy, phi_b)
-    phi_Mn_bot_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_y, d_bot, fck, fy, phi_b)
-    phi_Mn_top_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_x, d_top, fck, fy, phi_b)
-    phi_Mn_top_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_y, d_top, fck, fy, phi_b)
+    fy_bot_x = _resolve_fy_for_spec(spec_bot_x, fy, fy_small, constants)
+    fy_bot_y = _resolve_fy_for_spec(spec_bot_y, fy, fy_small, constants)
+    fy_top_x = _resolve_fy_for_spec(spec_top_x, fy, fy_small, constants)
+    fy_top_y = _resolve_fy_for_spec(spec_top_y, fy, fy_small, constants)
+    phi_Mn_bot_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_x, d_bot, fck, fy_bot_x, phi_b)
+    phi_Mn_bot_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_y, d_bot, fck, fy_bot_y, phi_b)
+    phi_Mn_top_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_x, d_top, fck, fy_top_x, phi_b)
+    phi_Mn_top_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_y, d_top, fck, fy_top_y, phi_b)
 
     phi_Mn_eff_x = (phi_Mn_bot_x_per_m + phi_Mn_top_x_per_m) * b_eff_x
     phi_Mn_eff_y = (phi_Mn_bot_y_per_m + phi_Mn_top_y_per_m) * b_eff_y
@@ -931,7 +1260,7 @@ def evaluate_spread_footing(
         mandatory_angles_deg=consts.optimization_rules.mandatory_angles_deg,
     )
 
-    X, Y, dA, _, _ = _build_rect_grid(geometry.cap_width_x_m, geometry.cap_width_y_m, n_div)
+    X, Y, dA, in_mask_2d, poly_verts = _build_footing_grid(geometry, n_div)
     grid_tuple = (X, Y, dA)
 
     cl = design_input.crane_loads
@@ -968,14 +1297,16 @@ def evaluate_spread_footing(
                 precomputed_grid=grid_tuple,
                 n_div=n_div,
                 store_angle_states=not fast_mode,
+                poly_verts=poly_verts,
             )
             service_combos[c_name] = sm
             service_q_mats[c_name] = qm
 
-    # 2) 계수하중 기초판 RC 단면 조합 (KDS 41 12 00 / 14 20)
+    # 2) 계수하중 기초판 RC 단면 조합 (KDS 41 12 00 / 14 20 + 선택 시 1.2D+1.6TC 추가)
     ultimate_combos: dict[str, SpreadComboSummary] = {}
     ultimate_q_mats: dict[str, np.ndarray] = {}
-    for base_name, lfs in consts.ultimate_load_factors.items():
+    ult_factor_map = _resolved_ultimate_load_factors(design_input, consts)
+    for base_name, lfs in ult_factor_map.items():
         state_key = lfs.resolved_load_state(base_name)
         cases = in_cases if state_key == "in_service" else out_cases
         for idx, c_case in enumerate(cases):
@@ -994,6 +1325,7 @@ def evaluate_spread_footing(
                 precomputed_grid=grid_tuple,
                 n_div=n_div,
                 store_angle_states=False,
+                poly_verts=poly_verts,
             )
             ultimate_combos[c_name] = sm
             ultimate_q_mats[c_name] = qm
@@ -1016,12 +1348,17 @@ def evaluate_spread_footing(
 
     gov_sl_sum = min(service_combos.values(), key=lambda s: s.min_fs_sliding)
 
-    # 지배 접지압 각도의 2D 격자 행렬 추출 (시각화용)
+    # 지배 접지압 각도의 2D 격자 행렬 추출 (시각화용: 다각형 외부 셀은 -1.0 마스킹)
     gov_q_grid_2d: list[list[float]] = []
     if not fast_mode:
         gov_qm = service_q_mats[gov_q_sum.combo_name]
         ang_idx = angles_deg.index(gov_q_ang) if gov_q_ang in angles_deg else int(np.argmax(np.max(gov_qm, axis=1)))
-        gov_q_grid_2d = np.round(gov_qm[ang_idx].reshape((n_div, n_div)), 2).tolist()
+        if geometry.is_irregular_cap:
+            g2d = np.full((n_div, n_div), -1.0, dtype=float)
+            g2d[in_mask_2d] = np.round(gov_qm[ang_idx], 2)
+            gov_q_grid_2d = g2d.tolist()
+        else:
+            gov_q_grid_2d = np.round(gov_qm[ang_idx].reshape((n_div, n_div)), 2).tolist()
 
     # 4) KDS 14 20 기초판 단면 검토
     cap_res = evaluate_spread_cap_kds(

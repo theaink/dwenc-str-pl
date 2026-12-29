@@ -15,6 +15,7 @@ from html import escape
 import math
 from typing import Any, Dict, List, Optional
 
+from modules.tower_crane_pile.engine.analyzer import _resolve_fy_for_spec, _resolve_fy_small_MPa
 from modules.tower_crane_pile.engine.constants import DesignConstants, load_design_constants
 from modules.tower_crane_pile.engine.spread_footing import SpreadFootingEvaluation
 from modules.tower_crane_pile.engine.units import UnitSystem
@@ -92,9 +93,23 @@ def default_spread_opinion_notes_text(
         f"원지반 지내력 현장 검증(평판재하시험): 기초 저면 굴착 완료 후 설계 허용지내력({qa_disp:,.1f} {s_lbl}, 할증 미적용) 이상이 원지반에 균일하게 확보되는지 지반조사보고서 대조 및 평판재하시험(PBT)으로 반드시 확인할 것.",
         f"기초 저면 정지·버림콘크리트 및 활동 마찰 확보: 이완토·연약부·지하수 유입부를 완전 제거하고 잡석다짐 및 버림콘크리트(t≥50~100mm)를 수평 타설하여 저면 마찰계수(μ={soil.friction_coeff_mu:.2f})와 균일 접지를 확보할 것.",
         f"기초판 배근 및 피복두께 준수: 기초판 치수({geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m, fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa)와 설계 피복두께(하부 {bot_cov_mm:.0f} mm / 상부 {top_cov_mm:.0f} mm) 및 상·하부 주철근 정착길이를 준수할 것.",
+    ]
+    if geom.is_irregular_cap:
+        items.append(
+            "비정형 일체기초 보강 및 타설: 타워 기초와 인접 기초 일체화 시 1회 동시 타설(수직 이어치기 금지)하고, 두께 단차 구간은 상·하부 주철근을 정착길이(ld) 이상 관통 정착하며, 오목 모서리(꺾임부)에는 45° 사보강근을 추가 배근할 것."
+        )
+    if geom.extra_column_loads:
+        col_desc = ", ".join(
+            f"{ec.label}({ec.x_m:+.2f},{ec.y_m:+.2f}m: {ec.P_service_kN:,.0f}kN)"
+            for ec in geom.extra_column_loads
+        )
+        items.append(
+            f"인접 건물 기둥 추가 축하중 반영: 일체화 영역 내 기둥 축하중 [{col_desc}]에 대해 지반 접지압·기초판 단면은 동시 작용, 들뜸(0.9D)은 시공 초기 미작용 조건으로 포락 검토하였으므로 시공 단계별 하중 조건을 준수할 것."
+        )
+    items.extend([
         "기초판 1회 동시 타설 및 앵커 상세: 기초판은 수직 이어치기 없이 1회 동시 타설을 원칙으로 하며, 타워크레인 마스트 고정용 픽싱앵글·앵커볼트 상세는 제조사 도면 및 시방서에 따라 별도 검측할 것.",
         "최종 날인 및 승인: 본 검토서는 사전 설계·검토용이며, 최종 시공 전 관계전문기술자(구조·토질 및 기초기술사)의 확인 및 날인이 필수입니다.",
-    ]
+    ])
     return "\n".join(items)
 
 
@@ -198,6 +213,9 @@ def build_spread_opinion_report(
         )
 
     # 3. 배근 및 의견
+    fy_sm = _resolve_fy_small_MPa(dc.fy_MPa, dc.fy_small_MPa, consts)
+    fy_bot_disp = _resolve_fy_for_spec(cap.rebar_spec_bot_x, dc.fy_MPa, fy_sm, consts)
+    fy_top_disp = _resolve_fy_for_spec(cap.rebar_spec_top_x, dc.fy_MPa, fy_sm, consts)
     bot_main, bot_area_txt = _split_rebar_spec(cap.rebar_spec_bot_x)
     bot_y_main, _ = _split_rebar_spec(cap.rebar_spec_bot_y)
     top_main, top_area_txt = _split_rebar_spec(cap.rebar_spec_top_x)
@@ -463,9 +481,9 @@ def build_spread_opinion_report(
 
   <div class="spec-hero-grid">
     <div class="spec-hero-card accent">
-      <div class="spec-hero-lbl">확정 기초판 규격 (Bx×By×H)</div>
-      <div class="spec-hero-val">{geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</div>
-      <div class="spec-hero-sub">콘크리트 {evaluation.concrete_volume_m3:.1f} m³ (fck={dc.fck_MPa:.0f} MPa)</div>
+      <div class="spec-hero-lbl">{'확정 기초판 규격 (비정형 다각형)' if geom.is_irregular_cap else '확정 기초판 규격 (Bx×By×H)'}</div>
+      <div class="spec-hero-val">{'외접 ' if geom.is_irregular_cap else ''}{geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</div>
+      <div class="spec-hero-sub">{f'면적 {geom.cap_area_m2:.1f} m² · ' if geom.is_irregular_cap else ''}콘크리트 {evaluation.concrete_volume_m3:.1f} m³ (fck={dc.fck_MPa:.0f} MPa)</div>
     </div>
     <div class="spec-hero-card accent">
       <div class="spec-hero-lbl">최대 접지압 / 허용 지내력</div>
@@ -475,12 +493,12 @@ def build_spread_opinion_report(
     <div class="spec-hero-card">
       <div class="spec-hero-lbl">기초판 하부 주철근 (X·Y 동일)</div>
       <div class="spec-hero-val">{escape(bot_main)}</div>
-      <div class="spec-hero-sub">{escape(bot_area_txt + ' · ' if bot_area_txt else '')}fy={dc.fy_MPa:.0f} MPa</div>
+      <div class="spec-hero-sub">{escape(bot_area_txt + ' · ' if bot_area_txt else '')}fy={fy_bot_disp:.0f} MPa</div>
     </div>
     <div class="spec-hero-card">
       <div class="spec-hero-lbl">기초판 상부 주철근 (X·Y 동일)</div>
       <div class="spec-hero-val">{escape(top_main)}</div>
-      <div class="spec-hero-sub">{escape(top_area_txt + ' · ' if top_area_txt else '')}fy={dc.fy_MPa:.0f} MPa</div>
+      <div class="spec-hero-sub">{escape(top_area_txt + ' · ' if top_area_txt else '')}fy={fy_top_disp:.0f} MPa</div>
     </div>
   </div>
 
@@ -504,13 +522,13 @@ def build_spread_opinion_report(
       <tbody>
         <tr>
           <th class="td-ro g-end">기초판 치수 (m)</th>
-          <td class="td-emph g-end">가로 {geom.cap_width_x_m:.2f} × 세로 {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m</td>
+          <td class="td-emph g-end">{f'비정형 다각형 (면적 {geom.cap_area_m2:.1f} m²)<br>외접 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m' if geom.is_irregular_cap else f'가로 {geom.cap_width_x_m:.2f} × 세로 {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m'}</td>
           <th class="td-ro g-end">기초 형식 / 지반</th>
           <td class="td-emph">지내력기초 (직접기초)<br>{escape(soil.soil_label)}</td>
         </tr>
         <tr>
           <th class="td-ro g-end">재료 강도</th>
-          <td class="td-l g-end">콘크리트 fck = {dc.fck_MPa:.0f} MPa / 철근 fy = {dc.fy_MPa:.0f} MPa</td>
+          <td class="td-l g-end">fck = {dc.fck_MPa:.0f} MPa / fy = {dc.fy_MPa:.0f} (D16↑), {fy_sm:.0f} MPa (D13↓)</td>
           <th class="td-ro g-end">허용지내력 / 마찰</th>
           <td class="td-l">qa = {qa_disp:,.1f} {escape(s_lbl)} (할증 1.0배) / μ = {soil.friction_coeff_mu:.2f}</td>
         </tr>
@@ -533,9 +551,9 @@ def build_spread_opinion_report(
       <thead>
         <tr>
           <th class="g-end">배근 구분</th>
-          <th class="g-end">X방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
+          <th class="g-end">X방향 배근 (D16↑ {dc.fy_MPa:.0f} / D13↓ {fy_sm:.0f} MPa)</th>
           <th class="g-end">배근 구분</th>
-          <th>Y방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
+          <th>Y방향 배근 (D16↑ {dc.fy_MPa:.0f} / D13↓ {fy_sm:.0f} MPa)</th>
         </tr>
       </thead>
       <tbody>

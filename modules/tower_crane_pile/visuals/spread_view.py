@@ -79,6 +79,11 @@ def build_spread_cad_plan_svg(
     By = float(geom.cap_width_y_m)
     H_cap = float(geom.cap_thickness_m)
     Wmx, Wmy = design_input.crane_loads.effective_mast_dims_m()
+    xmin_c, xmax_c, ymin_c, ymax_c = geom.cap_bbox_xy_m
+    span_bx = max(xmax_c - xmin_c, Bx, 1.0)
+    span_by = max(ymax_c - ymin_c, By, 1.0)
+    mid_x = 0.5 * (xmin_c + xmax_c)
+    mid_y = 0.5 * (ymin_c + ymax_c)
     qa_kPa = max(evaluation.soil.allowable_bearing_kPa, 1e-6)
     q_max_kPa = evaluation.governing_q_max_kPa
     gov_ang = evaluation.governing_q_angle_deg
@@ -91,23 +96,27 @@ def build_spread_cad_plan_svg(
     pad_b = 86.0
     draw_w = W - pad_l - pad_r
     draw_h = H - pad_t - pad_b
-    scale = min(draw_w / max(Bx, 1.0), draw_h / max(By, 1.0))
+    scale = min(draw_w / span_bx, draw_h / span_by)
 
-    cx = pad_l + draw_w * 0.5
-    cy = pad_t + draw_h * 0.5
+    cx_box = pad_l + draw_w * 0.5
+    cy_box = pad_t + draw_h * 0.5
 
     def tx(x_m: float) -> float:
-        return cx + x_m * scale
+        return cx_box + (x_m - mid_x) * scale
 
     def ty(y_m: float) -> float:
-        return cy - y_m * scale
+        return cy_box - (y_m - mid_y) * scale
 
-    x_left = tx(-0.5 * Bx)
-    x_right = tx(0.5 * Bx)
-    y_top = ty(0.5 * By)
-    y_bot = ty(-0.5 * By)
+    cx = tx(0.0)
+    cy = ty(0.0)
+    x_left = tx(xmin_c)
+    x_right = tx(xmax_c)
+    y_top = ty(ymax_c)
+    y_bot = ty(ymin_c)
     cap_w_px = x_right - x_left
     cap_h_px = y_bot - y_top
+    poly_pts = geom.resolved_cap_polygon_xy_m
+    poly_svg_str = " ".join(f"{tx(px):.2f},{ty(py):.2f}" for px, py in poly_pts)
 
     parts: List[str] = []
     parts.append(
@@ -133,6 +142,7 @@ def build_spread_cad_plan_svg(
         f'<marker id="{uid}_arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
         f'<path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c"/>'
         f"</marker>"
+        f'<clipPath id="{uid}_cap_clip"><polygon points="{poly_svg_str}"/></clipPath>'
         f"</defs>"
     )
     parts.append(f'<rect x="0" y="0" width="{W:.0f}" height="{H:.0f}" fill="#ffffff" rx="10"/>')
@@ -147,34 +157,35 @@ def build_spread_cad_plan_svg(
         f'UNIT: mm / {escape(s_lbl)}</text>'
     )
 
-    # 2D Bearing Pressure Grid Cells (row 0 = -By/2 bottom, row n-1 = +By/2 top)
+    # 2D Bearing Pressure Grid Cells (clipped cleanly to exact footing polygon; -1.0 = outside)
     q_grid = evaluation.governing_q_grid_kPa
+    parts.append(f'<g clip-path="url(#{uid}_cap_clip)">')
     if q_grid and len(q_grid) > 0:
         n_rows = len(q_grid)
         n_cols = len(q_grid[0])
         cell_w = cap_w_px / n_cols
         cell_h = cap_h_px / n_rows
         for r_idx in range(n_rows):
-            # r_idx=0 corresponds to y=-By/2 (bottom in SVG -> y_bot - cell_h)
             py = y_bot - (r_idx + 1) * cell_h
             row_vals = q_grid[r_idx]
             for c_idx in range(n_cols):
                 qv = float(row_vals[c_idx])
+                if qv < -0.5:
+                    continue
                 px = x_left + c_idx * cell_w
                 if qv <= 1e-4:
                     fill_attr = f"url(#{uid}_uplift)"
                 else:
                     fill_attr = _bearing_heat_color(qv / qa_kPa)
                 parts.append(
-                    f'<rect x="{px:.2f}" y="{py:.2f}" width="{cell_w + 0.4:.2f}" height="{cell_h + 0.4:.2f}" '
+                    f'<rect x="{px:.2f}" y="{py:.2f}" width="{cell_w + 0.6:.2f}" height="{cell_h + 0.6:.2f}" '
                     f'fill="{fill_attr}" stroke="none"/>'
                 )
     else:
-        parts.append(
-            f'<rect x="{x_left:.2f}" y="{y_top:.2f}" width="{cap_w_px:.2f}" height="{cap_h_px:.2f}" fill="#e6f4f1"/>'
-        )
+        parts.append(f'<polygon points="{poly_svg_str}" fill="#e6f4f1"/>')
+    parts.append("</g>")
 
-    # Centerlines
+    # Centerlines (through Mast origin 0,0)
     parts.append(
         f'<line x1="{x_left - 14:.1f}" y1="{cy:.1f}" x2="{x_right + 14:.1f}" y2="{cy:.1f}" '
         f'stroke="#475569" stroke-width="0.9" stroke-dasharray="10,4,2,4" stroke-opacity="0.65"/>'
@@ -182,11 +193,19 @@ def build_spread_cad_plan_svg(
         f'stroke="#475569" stroke-width="0.9" stroke-dasharray="10,4,2,4" stroke-opacity="0.65"/>'
     )
 
-    # Footing outer frame
+    # Footing outer polygon frame
     parts.append(
-        f'<rect x="{x_left:.2f}" y="{y_top:.2f}" width="{cap_w_px:.2f}" height="{cap_h_px:.2f}" '
-        f'fill="none" stroke="#0f172a" stroke-width="2.2"/>'
+        f'<polygon points="{poly_svg_str}" fill="none" stroke="#0f172a" stroke-width="2.2"/>'
     )
+
+    # Extra building column loads marker if present
+    for ec in geom.extra_column_loads:
+        ex_px, ey_px = tx(ec.x_m), ty(ec.y_m)
+        parts.append(
+            f'<rect x="{ex_px - 6:.1f}" y="{ey_px - 6:.1f}" width="12" height="12" '
+            f'fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/>'
+            f'<text x="{ex_px:.1f}" y="{ey_px - 9:.1f}" text-anchor="middle" font-size="8.6" font-weight="800" fill="#92400e">{escape(ec.label)}</text>'
+        )
 
     # Mast base outline
     mw_px = Wmx * scale
@@ -219,8 +238,8 @@ def build_spread_cad_plan_svg(
         f'<line x1="{x_left:.1f}" y1="{dim_y:.1f}" x2="{x_right:.1f}" y2="{dim_y:.1f}" stroke="#0f172a" stroke-width="1.1"/>'
         f'<line x1="{x_left - 4:.1f}" y1="{dim_y + 4:.1f}" x2="{x_left + 4:.1f}" y2="{dim_y - 4:.1f}" stroke="#0f172a" stroke-width="1.4"/>'
         f'<line x1="{x_right - 4:.1f}" y1="{dim_y + 4:.1f}" x2="{x_right + 4:.1f}" y2="{dim_y - 4:.1f}" stroke="#0f172a" stroke-width="1.4"/>'
-        f'<text x="{cx:.1f}" y="{dim_y - 6:.1f}" text-anchor="middle" font-size="11.0" font-weight="800" fill="#0f172a">'
-        f'Bx = {_fmt_mm(Bx)}</text>'
+        f'<text x="{cx_box:.1f}" y="{dim_y - 6:.1f}" text-anchor="middle" font-size="11.0" font-weight="800" fill="#0f172a">'
+        f'{"외접 " if geom.is_irregular_cap else ""}Bx = {_fmt_mm(span_bx)}</text>'
     )
 
     # Left CAD Dimension (By)
@@ -231,8 +250,8 @@ def build_spread_cad_plan_svg(
         f'<line x1="{dim_x:.1f}" y1="{y_top:.1f}" x2="{dim_x:.1f}" y2="{y_bot:.1f}" stroke="#0f172a" stroke-width="1.1"/>'
         f'<line x1="{dim_x - 4:.1f}" y1="{y_top + 4:.1f}" x2="{dim_x + 4:.1f}" y2="{y_top - 4:.1f}" stroke="#0f172a" stroke-width="1.4"/>'
         f'<line x1="{dim_x - 4:.1f}" y1="{y_bot + 4:.1f}" x2="{dim_x + 4:.1f}" y2="{y_bot - 4:.1f}" stroke="#0f172a" stroke-width="1.4"/>'
-        f'<text x="{dim_x - 9:.1f}" y="{cy:.1f}" text-anchor="middle" font-size="11.0" font-weight="800" fill="#0f172a" '
-        f'transform="rotate(-90 {dim_x - 9:.1f} {cy:.1f})">By = {_fmt_mm(By)}</text>'
+        f'<text x="{dim_x - 9:.1f}" y="{cy_box:.1f}" text-anchor="middle" font-size="11.0" font-weight="800" fill="#0f172a" '
+        f'transform="rotate(-90 {dim_x - 9:.1f} {cy_box:.1f})">{"외접 " if geom.is_irregular_cap else ""}By = {_fmt_mm(span_by)}</text>'
     )
 
     # Bottom Colorbar + Summary Box
@@ -418,12 +437,16 @@ def build_spread_combined_plan_and_3d_html(
             for st in sm.angle_states
         ]
 
+    xmin_b, xmax_b, ymin_b, ymax_b = geom.cap_bbox_xy_m
     payload = {
         "Bx": float(geom.cap_width_x_m),
         "By": float(geom.cap_width_y_m),
         "H": float(geom.cap_thickness_m),
         "Wmx": float(Wmx),
         "Wmy": float(Wmy),
+        "poly": [[round(px, 4), round(py, 4)] for px, py in geom.resolved_cap_polygon_xy_m],
+        "bbox": [round(xmin_b, 4), round(xmax_b, 4), round(ymin_b, 4), round(ymax_b, 4)],
+        "isPoly": bool(geom.is_irregular_cap),
         "qa": round(qa_disp, 2),
         "s_lbl": s_lbl,
         "gov_ang": float(evaluation.governing_q_angle_deg),
@@ -634,6 +657,43 @@ function buildBoxFaces(x0, x1, y0, y1, z0, z1, colors, W, H, scale) {{
   }});
 }}
 
+function pointInPoly2D(px, py, poly) {{
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {{
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) {{
+      inside = !inside;
+    }}
+  }}
+  return inside;
+}}
+
+function buildPolyPrismFaces(poly, z0, z1, colors, W, H, scale) {{
+  const n = poly.length;
+  const botP = poly.map(p => project3D(p[0], p[1], z0, W, H, scale));
+  const topP = poly.map(p => project3D(p[0], p[1], z1, W, H, scale));
+  const faces = [];
+  const dBot = botP.reduce((a, p) => a + p.depth, 0) / n;
+  const dTop = topP.reduce((a, p) => a + p.depth, 0) / n;
+  faces.push({{ pts: botP, fill: colors.bot, stroke: colors.stroke, lw: colors.lw, alpha: colors.alpha, depth: dBot }});
+  for (let i = 0; i < n; i++) {{
+    const ni = (i + 1) % n;
+    const pts = [botP[i], botP[ni], topP[ni], topP[i]];
+    const dS = (pts[0].depth + pts[1].depth + pts[2].depth + pts[3].depth) / 4;
+    faces.push({{
+      pts,
+      fill: (i % 2 === 0) ? colors.side1 : colors.side2,
+      stroke: colors.stroke,
+      lw: colors.lw,
+      alpha: colors.alpha,
+      depth: dS
+    }});
+  }}
+  faces.push({{ pts: topP, fill: colors.top, stroke: colors.stroke, lw: colors.lw + 0.2, alpha: colors.alpha, depth: dTop }});
+  return faces;
+}}
+
 function draw3D(st) {{
   const dpr = window.devicePixelRatio || 1;
   const rect = wrap3d.getBoundingClientRect();
@@ -646,8 +706,10 @@ function draw3D(st) {{
   ctx3.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx3.clearRect(0, 0, W, H);
 
-  const hx = D.Bx * 0.5, hy = D.By * 0.5, hc = D.H;
-  const maxDim = Math.max(D.Bx, D.By, 6.0);
+  const [xminB, xmaxB, yminB, ymaxB] = D.bbox || [-D.Bx*0.5, D.Bx*0.5, -D.By*0.5, D.By*0.5];
+  const spanX = Math.max(xmaxB - xminB, 1.0), spanY = Math.max(ymaxB - yminB, 1.0);
+  const hx = spanX * 0.5, hy = spanY * 0.5, hc = D.H;
+  const maxDim = Math.max(spanX, spanY, 6.0);
   const scale = (Math.min(W, H) * 0.46 / maxDim) * camZoom;
 
   // 1. Base ground reference axes (+X / +Y)
@@ -665,15 +727,17 @@ function draw3D(st) {{
   ctx3.fillText("90° (+Y)", pY.sx + 4, pY.sy + 3);
   ctx3.restore();
 
-  // 2. Depth-sorted bearing pressure grid cells on soil base (z = -hc)
-  const N = 12;
-  const dx = D.Bx / N, dy = D.By / N;
+  // 2. Depth-sorted bearing pressure grid cells on soil base (z = -hc, clipped to polygon)
+  const N = D.isPoly ? 16 : 12;
+  const dx = spanX / N, dy = spanY / N;
   const soilCells = [];
+  const poly = D.poly || [[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]];
   for (let iy = 0; iy < N; iy++) {{
     for (let ix = 0; ix < N; ix++) {{
-      const x0 = -hx + ix * dx, x1 = x0 + dx;
-      const y0 = -hy + iy * dy, y1 = y0 + dy;
+      const x0 = xminB + ix * dx, x1 = x0 + dx;
+      const y0 = yminB + iy * dy, y1 = y0 + dy;
       const xm = 0.5 * (x0 + x1), ym = 0.5 * (y0 + y1);
+      if (D.isPoly && !pointInPoly2D(xm, ym, poly)) continue;
       const qv = st ? Math.max(0, st.a + st.bx * xm + st.by * ym) : 0;
       const pts = [
         project3D(x0, y0, -hc, W, H, scale),
@@ -688,8 +752,8 @@ function draw3D(st) {{
   soilCells.sort((a, b) => b.depth - a.depth);
   soilCells.forEach(c => drawPoly3(c.pts, c.fill, "rgba(15,23,42,0.09)", 0.5, 0.94));
 
-  // 3. Translucent concrete footing cap prism (depth-sorted faces)
-  const capFaces = buildBoxFaces(-hx, hx, -hy, hy, -hc, 0, {{
+  // 3. Translucent concrete footing cap prism (supports arbitrary polygon extrusion!)
+  const capFaces = buildPolyPrismFaces(poly, -hc, 0, {{
     top: "rgba(226,232,240,0.44)",
     bot: "rgba(148,163,184,0.08)",
     side1: "rgba(148,163,184,0.28)",

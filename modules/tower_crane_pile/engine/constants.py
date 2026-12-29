@@ -99,6 +99,8 @@ class PileCapDesignConstants(BaseModel):
     top_cover_to_rebar_center_m: float
     default_bottom_cover_mm: float = 150.0
     default_top_cover_mm: float = 50.0
+    small_rebar_max_dia_mm: int = 13
+    default_fy_small_MPa: float = 500.0
     min_shrinkage_temp_rho_total_fy400: float
     min_shrinkage_temp_rho_total_floor: float
     max_shrinkage_temp_as_total_mm2_per_m: float = 1800.0

@@ -123,6 +123,8 @@ pile_cap_design:
   top_cover_to_rebar_center_m: 0.05               # 기초판 상부 기본 피복두께 (m, 50mm)
   default_bottom_cover_mm: 150.0                  # 말뚝기초 하부 피복두께 기본값 (mm)
   default_top_cover_mm: 50.0                      # 기초판 상부 피복두께 기본값 (mm)
+  small_rebar_max_dia_mm: 13                      # 소구경 철근(SD500) 구분 기준 직경 (D10, D13 이하)
+  default_fy_small_MPa: 500.0                     # D13 이하(D10, D13) 철근 기본 항복강도 (MPa, SD500)
   min_shrinkage_temp_rho_total_fy400: 0.0020      # KDS 14 20 50 (4.6.2) 총 수축·온도철근비 (fy<=400MPa)
   min_shrinkage_temp_rho_total_floor: 0.0014      # 고강도 철근 적용 시 총 수축·온도철근비 하한
   max_shrinkage_temp_as_total_mm2_per_m: 1800.0   # KDS 14 20 50 (4.6.2-(2)) 단위폭당 수축·온도철근 상한 (1,800 mm²/m)

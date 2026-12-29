@@ -109,6 +109,11 @@ class DesignConstraints(BaseModel):
     cap_thickness_step_m: float = Field(0.1, gt=0.0)
     fck_MPa: float = Field(..., gt=0.0)
     fy_MPa: float = Field(..., gt=0.0)
+    fy_small_MPa: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="D13 이하(D10, D13) 철근 항복강도 (MPa, 미지정 시 500 MPa 적용)",
+    )
     min_pile_spacing_ratio_D: float = Field(..., ge=1.0)
     max_pile_spacing_m: float = Field(..., gt=0.0)
     min_edge_distance_ratio_D: float = Field(..., gt=0.0)
@@ -141,6 +146,10 @@ class DesignConstraints(BaseModel):
         ge=20.0,
         le=300.0,
         description="기초판 상부 피복두께 (mm, 미지정 시 50mm 자동 적용)",
+    )
+    include_conservative_16_combo: bool = Field(
+        default=False,
+        description="외부 검토서 비교용 1.2D + 1.6TC 계수하중조합(가동·비가동) 추가 포함 여부",
     )
 
     @model_validator(mode="before")

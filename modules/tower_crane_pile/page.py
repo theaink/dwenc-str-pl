@@ -123,6 +123,8 @@ def _init_tc_state_si(consts: DesignConstants) -> Dict[str, Any]:
             else float(consts.pile_cap_design.default_bottom_cover_mm),
         )
         s_exist.setdefault("top_cover_mm", float(consts.pile_cap_design.default_top_cover_mm))
+        s_exist.setdefault("fy_small", float(consts.pile_cap_design.default_fy_small_MPa))
+        s_exist.setdefault("include_16_combo", False)
         return s_exist
 
     default_raw = _load_default_raw_dict()
@@ -182,6 +184,8 @@ def _init_tc_state_si(consts: DesignConstants) -> Dict[str, Any]:
         "max_cap_h": float(dc_def["max_cap_thickness_m"]),
         "fck": float(dc_def["fck_MPa"]),
         "fy": float(dc_def["fy_MPa"]),
+        "fy_small": float(consts.pile_cap_design.default_fy_small_MPa),
+        "include_16_combo": False,
         "max_sp": float(dc_def["max_pile_spacing_m"]),
         "use_custom_disp": False,
         "allow_disp": 15.0,
@@ -252,6 +256,8 @@ def _push_si_to_unit_widgets(state_si: Dict[str, Any], us: UnitSystem, force_ove
         "tc_max_cap_h": float(state_si["max_cap_h"]),
         "tc_fck": float(state_si["fck"]),
         "tc_fy": float(state_si["fy"]),
+        "tc_fy_small": float(state_si.get("fy_small", 500.0)),
+        "tc_inc_16_combo": bool(state_si.get("include_16_combo", False)),
         "tc_max_sp": float(state_si["max_sp"]),
         "tc_use_custom_disp": bool(state_si["use_custom_disp"]),
         "tc_allow_disp": float(state_si["allow_disp"]),
@@ -456,11 +462,15 @@ def _render_design_detail(
             if bot_x_s == bot_y_s
             else f'<span style="font-size:1.0rem;">X {escape(bot_x_s)} / Y {escape(bot_y_s)}</span>'
         )
-        bot_gov = "휨지배" if bot_req_pm >= bot_min_pm - 1e-6 else "수축·온도 100%"
+        bot_foot_txt = (
+            f"휨지배 {bot_req_pm:,.0f} mm²/m"
+            if bot_req_pm >= bot_min_pm - 1e-6
+            else f"최소 {bot_min_pm:,.0f} mm²/m (수축·온도)"
+        )
         _render_kpi_card(
             "기초판 하부 배근 (X/Y)",
             bot_val_html,
-            f"필요 {bot_req_pm:,.0f} · 최소 {bot_min_pm:,.0f} mm²/m ({bot_gov})",
+            bot_foot_txt,
             foot_color="var(--color-brand-primary)",
         )
     with c5:
@@ -471,7 +481,7 @@ def _render_design_detail(
             else f'<span style="font-size:1.0rem;">X {escape(top_x_s)} / Y {escape(top_y_s)}</span>'
         )
         top_foot_txt = (
-            f"상부 휨필요 {top_req_pm:,.0f} mm²/m (실소요 최소배근)"
+            f"상부 필요 {top_req_pm:,.0f} mm²/m"
             if top_req_pm > 1e-6
             else "상부 인장 미발생"
         )
@@ -2025,7 +2035,14 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                 with s1:
                     fck = st.number_input("콘크리트 fck (MPa)", min_value=18.0, step=3.0, key="tc_fck")
                 with s2:
-                    fy = st.number_input("철근 fy (MPa)", min_value=300.0, step=50.0, key="tc_fy")
+                    fy = st.number_input("철근 fy (D16↑, MPa)", min_value=300.0, step=50.0, key="tc_fy")
+                    fy_small = st.number_input(
+                        "철근 fy (D10·D13, MPa)",
+                        min_value=300.0,
+                        step=50.0,
+                        help="D10·D13 이하 철근 항복강도 (기본 500 MPa / D16 이상은 상단 fy=600 MPa 적용)",
+                        key="tc_fy_small",
+                    )
                 if foundation_mode == "pile":
                     with s3:
                         sel_soil_label = st.selectbox("상부 지반 상태 (간편 모드)", options=preset_labels, key="tc_soil_preset")
@@ -2051,6 +2068,11 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                             key="tc_apply_lambda_s",
                             help="체크 시 KDS 14 20 22 크기효과계수(λs)를 보수적으로 반영합니다.",
                         )
+                        include_16_combo = st.checkbox(
+                            "비교용 1.2D + 1.6TC 조합 추가",
+                            key="tc_inc_16_combo",
+                            help="외부 검토서에서 1.6 계수(1.2D+1.6TC)를 적용한 경우와 비교할 때 체크하세요. 기초판 RC 단면 포락에 가동·비가동 1.2D+1.6TC 조합을 추가합니다.",
+                        )
                         use_custom_disp = st.checkbox("허용 수평변위 직접 입력", key="tc_use_custom_disp")
                         allow_disp_val: float | None = None
                         if use_custom_disp:
@@ -2070,6 +2092,11 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                             "후판 전단 크기효과(λs) 적용",
                             key="tc_apply_lambda_s",
                             help="체크 시 KDS 14 20 22 크기효과계수(λs)를 보수적으로 반영합니다.",
+                        )
+                        include_16_combo = st.checkbox(
+                            "비교용 1.2D + 1.6TC 조합 추가",
+                            key="tc_inc_16_combo",
+                            help="외부 검토서에서 1.6 계수(1.2D+1.6TC)를 적용한 경우와 비교할 때 체크하세요. 기초판 RC 단면 포락에 가동·비가동 1.2D+1.6TC 조합을 추가합니다.",
                         )
                     with s4:
                         st.markdown('<div style="height:22px;"></div>', unsafe_allow_html=True)
@@ -2106,9 +2133,11 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                 state_si["max_cap_h"] = float(max_cap_h)
                 state_si["fck"] = float(fck)
                 state_si["fy"] = float(fy)
+                state_si["fy_small"] = float(fy_small)
                 state_si["max_sp"] = float(max_sp)
                 state_si["use_custom_disp"] = bool(use_custom_disp)
                 state_si["apply_lambda_s"] = bool(apply_lambda_s)
+                state_si["include_16_combo"] = bool(include_16_combo)
                 state_si["top_rebar_mode"] = top_rebar_mode_code
                 state_si["bottom_cover_mm"] = float(bot_cover_mm)
                 state_si["top_cover_mm"] = float(top_cover_mm)
@@ -2181,6 +2210,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                     "cap_thickness_step_m": float(dc_def["cap_thickness_step_m"]),
                     "fck_MPa": fck,
                     "fy_MPa": fy,
+                    "fy_small_MPa": fy_small,
                     "min_pile_spacing_ratio_D": float(dc_def["min_pile_spacing_ratio_D"]),
                     "max_pile_spacing_m": max_sp,
                     "min_edge_distance_ratio_D": float(dc_def["min_edge_distance_ratio_D"]),
@@ -2190,6 +2220,7 @@ def _render_step_inputs_top_down(consts: DesignConstants, state_si: Dict[str, An
                     "top_rebar_mode": top_rebar_mode_code,
                     "bottom_cover_mm": float(bot_cover_mm),
                     "top_cover_mm": float(top_cover_mm),
+                    "include_conservative_16_combo": bool(include_16_combo),
                 },
                 "candidate_piles": [p.model_dump() for p in selected_piles],
                 "soil_profile": {"layers": soil_layers_payload},

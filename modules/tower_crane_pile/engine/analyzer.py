@@ -454,6 +454,58 @@ def _extract_provided_as_per_m(spec: str, fallback_mm2_per_m: float) -> float:
     return max(0.0, fallback_mm2_per_m)
 
 
+def _extract_bar_dia_mm(spec: str) -> int | None:
+    """배근 문자열(예: 'D13@300 (422 mm²/m)', '2단 D25@150 (...)')에서 철근 직경(mm)을 추출."""
+    txt = str(spec or "").upper()
+    idx = txt.find("D")
+    while idx != -1:
+        j = idx + 1
+        digits = []
+        while j < len(txt) and txt[j].isdigit():
+            digits.append(txt[j])
+            j += 1
+        if digits and j < len(txt) and txt[j] == "@":
+            return int("".join(digits))
+        idx = txt.find("D", idx + 1)
+    return None
+
+
+def _resolve_fy_small_MPa(
+    fy_main_MPa: float,
+    fy_small_override: float | None,
+    constants: DesignConstants,
+) -> float:
+    """D13 이하(D10, D13) 철근 항복강도 반환 (기본 500 MPa, 주근 fy 이하로 상한 제한)."""
+    if fy_small_override is not None:
+        return float(fy_small_override)
+    return min(float(constants.pile_cap_design.default_fy_small_MPa), float(fy_main_MPa))
+
+
+def _resolve_fy_for_bar_dia(
+    dia_mm: int,
+    fy_main_MPa: float,
+    fy_small_MPa: float,
+    constants: DesignConstants,
+) -> float:
+    """철근 직경별 항복강도 반환 (D10·D13 -> fy_small_MPa=500 MPa, D16 이상 -> fy_main_MPa=600 MPa)."""
+    if int(dia_mm) <= int(constants.pile_cap_design.small_rebar_max_dia_mm):
+        return float(fy_small_MPa)
+    return float(fy_main_MPa)
+
+
+def _resolve_fy_for_spec(
+    spec: str,
+    fy_main_MPa: float,
+    fy_small_MPa: float,
+    constants: DesignConstants,
+) -> float:
+    """배근 문자열의 철근 직경에 따른 실제 항복강도(MPa) 반환."""
+    dia = _extract_bar_dia_mm(spec)
+    if dia is None:
+        return float(fy_main_MPa)
+    return _resolve_fy_for_bar_dia(dia, fy_main_MPa, fy_small_MPa, constants)
+
+
 def _solve_flexural_reinforcement(
     Mu_kNm: float,
     width_m: float,
@@ -465,9 +517,11 @@ def _solve_flexural_reinforcement(
     *,
     is_top_face: bool = False,
     top_rebar_mode: str = "slab_d13_300",
+    fy_small_MPa: float | None = None,
 ) -> tuple[float, float, float, float, str, bool]:
     """Return (phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, rebar_spec, rebar_ok).
 
+    - 규격별 항복강도 구분: D10·D13은 fy_small_MPa(기본 500 MPa), D16 이상은 fy_MPa(기본 600 MPa) 적용.
     - 하부 주철근(is_top_face=False): KDS 14 20 50 (4.6.2) 수축·온도철근 총량 100%(상한 1,800 mm²/m)와
       하부 휨 소요량 중 큰 값으로 배근 (표기: D22@200 등).
     - 상부 인장철근(is_top_face=True): 내수압슬래브 연동(기본 D13@300, 선택 D10@300) 또는
@@ -476,57 +530,69 @@ def _solve_flexural_reinforcement(
     phi_b = constants.strength_reduction_factors.flexure_tension_controlled
     mat = constants.material_constants
     pcd = constants.pile_cap_design
+    fy_sm = _resolve_fy_small_MPa(fy_MPa, fy_small_MPa, constants)
 
     eps_cu, eta, beta1 = _kds_stress_block_params(fck_MPa)
     f_c_eff = 0.85 * eta * fck_MPa
-    eps_y = fy_MPa / mat.es_rebar_MPa
-    # KDS 14 20 20 (4.1.2 (5)): 휨부재 최소 허용 순인장변형률 (fy<=400: 0.004, fy>400: 2*eps_y)
-    eps_t_min = max(mat.min_net_tensile_strain, 2.0 * eps_y)
-    c_max_m = (eps_cu / (eps_cu + eps_t_min)) * d_m
-    a_max_m = beta1 * c_max_m
-    phi_Mn_max_kNm = phi_b * f_c_eff * width_m * a_max_m * (d_m - 0.5 * a_max_m) * 1000.0
 
-    if is_top_face:
-        as_min_face_per_m = 0.0
-    else:
-        as_total_per_m = _kds_total_shrinkage_temp_as_per_m(cap_thickness_m, fy_MPa, constants)
-        as_min_face_per_m = as_total_per_m * pcd.face_share_of_total_min_rho
-    As_min_face_mm2 = as_min_face_per_m * width_m
+    def _calc_for_fy(fy_val: float) -> tuple[float, float, float, float, float]:
+        eps_y = fy_val / mat.es_rebar_MPa
+        # KDS 14 20 20 (4.1.2 (5)): 휨부재 최소 허용 순인장변형률 (fy<=400: 0.004, fy>400: 2*eps_y)
+        eps_t_min = max(mat.min_net_tensile_strain, 2.0 * eps_y)
+        c_max_m = (eps_cu / (eps_cu + eps_t_min)) * d_m
+        a_max_m = beta1 * c_max_m
+        phi_Mn_max = phi_b * f_c_eff * width_m * a_max_m * (d_m - 0.5 * a_max_m) * 1000.0
 
-    if Mu_kNm <= 1e-6:
-        As_req_mm2 = 0.0
-    else:
-        Rn_MPa = (Mu_kNm / 1000.0) / (phi_b * width_m * (d_m**2))
-        term = 1.0 - (2.0 * Rn_MPa) / f_c_eff
-        if term <= 0.0:
-            As_req_mm2 = (f_c_eff * (width_m * 1000.0) * (a_max_m * 1000.0) / fy_MPa) * 2.0
+        if is_top_face:
+            as_min_face_per_m = 0.0
         else:
-            As_req_mm2 = (
-                (f_c_eff * (width_m * 1000.0) * (d_m * 1000.0))
-                / fy_MPa
-                * (1.0 - math.sqrt(term))
-            )
+            as_total_per_m = _kds_total_shrinkage_temp_as_per_m(cap_thickness_m, fy_val, constants)
+            as_min_face_per_m = as_total_per_m * pcd.face_share_of_total_min_rho
+        as_min_face = as_min_face_per_m * width_m
 
-    As_design_mm2 = max(As_req_mm2, As_min_face_mm2)
-    As_per_m = As_design_mm2 / max(width_m, 1e-6)
+        if Mu_kNm <= 1e-6:
+            as_req = 0.0
+        else:
+            Rn_MPa = (Mu_kNm / 1000.0) / (phi_b * width_m * (d_m**2))
+            term = 1.0 - (2.0 * Rn_MPa) / f_c_eff
+            if term <= 0.0:
+                as_req = (f_c_eff * (width_m * 1000.0) * (a_max_m * 1000.0) / fy_val) * 2.0
+            else:
+                as_req = (
+                    (f_c_eff * (width_m * 1000.0) * (d_m * 1000.0))
+                    / fy_val
+                    * (1.0 - math.sqrt(term))
+                )
+        as_des = max(as_req, as_min_face)
+        return phi_Mn_max, as_req, as_min_face, as_des, as_des / max(width_m, 1e-6)
 
-    if is_top_face and top_rebar_mode == "auto_min" and As_per_m <= 1e-6:
-        return phi_Mn_max_kNm, 0.0, 0.0, 0.0, "배근 불필요 (인발 없음)", True
+    def _req_per_m_for_dia(dia_mm: int) -> float:
+        fy_bar = _resolve_fy_for_bar_dia(dia_mm, fy_MPa, fy_sm, constants)
+        return _calc_for_fy(fy_bar)[4]
+
+    phi_Mn_max_main, As_req_main, As_min_main, As_des_main, As_per_m_main = _calc_for_fy(fy_MPa)
+
+    if is_top_face and top_rebar_mode == "auto_min" and As_per_m_main <= 1e-6:
+        phi_Mn_sm = _calc_for_fy(fy_sm)[0]
+        return phi_Mn_sm, 0.0, 0.0, 0.0, "배근 불필요 (인발 없음)", True
 
     chosen_spec = ""
+    chosen_dia: int | None = None
     rebar_ok = True
     candidates = pcd.top_rebar_candidates_mm if is_top_face else pcd.rebar_candidates_mm
 
     if is_top_face:
-        # (1) 내수압슬래브 연동 기준 배근 (D13@300 또는 D10@300)으로 소요량 충족 시 고정 적용
+        # (1) 내수압슬래브 연동 기준 배근 (D13@300 또는 D10@300 — D13 이하 SD500 기준 검토)
         if top_rebar_mode == "slab_d13_300":
             base_prov = _rebar_nominal_area_mm2(13) * (1000.0 / 300.0)
-            if As_per_m <= base_prov + 1e-6:
+            if _req_per_m_for_dia(13) <= base_prov + 1e-6:
                 chosen_spec = f"D13@300 ({base_prov:,.0f} mm²/m)"
+                chosen_dia = 13
         elif top_rebar_mode == "slab_d10_300":
             base_prov = _rebar_nominal_area_mm2(10) * (1000.0 / 300.0)
-            if As_per_m <= base_prov + 1e-6:
+            if _req_per_m_for_dia(10) <= base_prov + 1e-6:
                 chosen_spec = f"D10@300 ({base_prov:,.0f} mm²/m)"
+                chosen_dia = 10
 
         # (2) 자동 최소 배근 또는 내수압슬래브 기본 배근 초과 시 현장 표준 간격(@300, @200) 우선 보강
         if not chosen_spec:
@@ -536,23 +602,27 @@ def _solve_flexural_reinforcement(
                 if dia < min_dia:
                     continue
                 bar_area = _rebar_nominal_area_mm2(dia)
+                req_pm = _req_per_m_for_dia(dia)
                 spacings = [300] if dia == 10 else [300, 200]
                 for sp in spacings:
                     provided_per_m = bar_area * (1000.0 / sp)
-                    if provided_per_m >= As_per_m - 1e-6:
+                    if provided_per_m >= req_pm - 1e-6:
                         top_options.append((provided_per_m, -sp, dia))
             if top_options:
                 best_prov, neg_sp, best_dia = min(top_options)
                 chosen_spec = f"D{best_dia}@{-neg_sp} ({best_prov:,.0f} mm²/m)"
+                chosen_dia = best_dia
         if not chosen_spec:
             for dia in candidates:
                 if dia < 13:
                     continue
                 bar_area = _rebar_nominal_area_mm2(dia)
+                req_pm = _req_per_m_for_dia(dia)
                 for sp in [150, 125]:
                     provided_per_m = bar_area * (1000.0 / sp)
-                    if provided_per_m >= As_per_m - 1e-6:
+                    if provided_per_m >= req_pm - 1e-6:
                         chosen_spec = f"D{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                        chosen_dia = dia
                         break
                 if chosen_spec:
                     break
@@ -561,10 +631,12 @@ def _solve_flexural_reinforcement(
         for spacing_tier in ([250, 200], [150, 125]):
             for dia in candidates:
                 bar_area = _rebar_nominal_area_mm2(dia)
+                req_pm = _req_per_m_for_dia(dia)
                 for sp in spacing_tier:
                     provided_per_m = bar_area * (1000.0 / sp)
-                    if provided_per_m >= As_per_m - 1e-6:
+                    if provided_per_m >= req_pm - 1e-6:
                         chosen_spec = f"D{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                        chosen_dia = dia
                         break
                 if chosen_spec:
                     break
@@ -575,10 +647,12 @@ def _solve_flexural_reinforcement(
     if not chosen_spec:
         for dia in candidates[-2:]:
             bar_area = _rebar_nominal_area_mm2(dia)
+            req_pm = _req_per_m_for_dia(dia)
             for sp in [100, 75]:
                 provided_per_m = bar_area * (1000.0 / sp)
-                if provided_per_m >= As_per_m - 1e-6:
+                if provided_per_m >= req_pm - 1e-6:
                     chosen_spec = f"D{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                    chosen_dia = dia
                     break
             if chosen_spec:
                 break
@@ -586,21 +660,31 @@ def _solve_flexural_reinforcement(
     if not chosen_spec:
         for dia in candidates[-3:]:
             bar_area = _rebar_nominal_area_mm2(dia)
+            req_pm = _req_per_m_for_dia(dia)
             for sp in [200, 150, 125, 100]:
                 provided_per_m = 2.0 * bar_area * (1000.0 / sp)
-                if provided_per_m >= As_per_m - 1e-6:
+                if provided_per_m >= req_pm - 1e-6:
                     chosen_spec = f"2단 D{dia}@{sp} ({provided_per_m:,.0f} mm²/m)"
+                    chosen_dia = dia
                     break
             if chosen_spec:
                 break
 
     if not chosen_spec:
         dia = candidates[-1]
+        chosen_dia = dia
         bar_area = _rebar_nominal_area_mm2(dia)
+        req_pm = _req_per_m_for_dia(dia)
         provided_per_m = 2.0 * bar_area * (1000.0 / 100.0)
-        rebar_ok = provided_per_m >= As_per_m - 1e-6
-        chosen_spec = f"2단 D{dia}@100 ({provided_per_m:,.0f} < 필요 {As_per_m:,.0f} mm²/m — 배근초과)"
+        rebar_ok = provided_per_m >= req_pm - 1e-6
+        chosen_spec = f"2단 D{dia}@100 ({provided_per_m:,.0f} < 필요 {req_pm:,.0f} mm²/m — 배근초과)"
 
+    final_fy = (
+        _resolve_fy_for_bar_dia(chosen_dia, fy_MPa, fy_sm, constants)
+        if chosen_dia is not None
+        else fy_MPa
+    )
+    phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, _ = _calc_for_fy(final_fy)
     return phi_Mn_max_kNm, As_req_mm2, As_min_face_mm2, As_design_mm2, chosen_spec, rebar_ok
 
 
@@ -618,6 +702,7 @@ def evaluate_pile_cap_kds(
     phi_v = constants.strength_reduction_factors.shear_and_punching
     fck = design_input.design_constraints.fck_MPa
     fy = design_input.design_constraints.fy_MPa
+    fy_small = _resolve_fy_small_MPa(fy, design_input.design_constraints.fy_small_MPa, constants)
     W_m = design_input.crane_loads.mast_base_width_m
     Bx = geometry.cap_width_x_m
     By = geometry.cap_width_y_m
@@ -835,20 +920,20 @@ def evaluate_pile_cap_kds(
 
     phi_Mn_bot_x, As_req_bot_x, As_min_x, As_des_bot_x, spec_bot_x, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_bot_x, width_m=eff_By_flex, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
-        constants=constants, is_top_face=False,
+        constants=constants, is_top_face=False, fy_small_MPa=fy_small,
     )
     phi_Mn_bot_y, As_req_bot_y, As_min_y, As_des_bot_y, spec_bot_y, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_bot_y, width_m=eff_Bx_flex, d_m=d_bot, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
-        constants=constants, is_top_face=False,
+        constants=constants, is_top_face=False, fy_small_MPa=fy_small,
     )
     top_mode = design_input.design_constraints.top_rebar_mode
     phi_Mn_top_x, As_req_top_x, As_min_top_x, As_des_top_x, spec_top_x, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_top_x, width_m=eff_By_flex, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
-        constants=constants, is_top_face=True, top_rebar_mode=top_mode,
+        constants=constants, is_top_face=True, top_rebar_mode=top_mode, fy_small_MPa=fy_small,
     )
     phi_Mn_top_y, As_req_top_y, As_min_top_y, As_des_top_y, spec_top_y, _ = _solve_flexural_reinforcement(
         Mu_kNm=Mu_top_y, width_m=eff_Bx_flex, d_m=d_top, cap_thickness_m=H_cap, fck_MPa=fck, fy_MPa=fy,
-        constants=constants, is_top_face=True, top_rebar_mode=top_mode,
+        constants=constants, is_top_face=True, top_rebar_mode=top_mode, fy_small_MPa=fy_small,
     )
 
     as_prov_bot_x = _extract_provided_as_per_m(spec_bot_x, As_des_bot_x / max(eff_By_flex, 1e-6))
@@ -904,10 +989,14 @@ def evaluate_pile_cap_kds(
 
     unbal_Muf_kNm = gamma_f * max_Mu_unbal
 
-    phi_Mn_bot_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_x, d_bot, fck, fy, phi_b)
-    phi_Mn_bot_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_y, d_bot, fck, fy, phi_b)
-    phi_Mn_top_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_x, d_top, fck, fy, phi_b)
-    phi_Mn_top_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_y, d_top, fck, fy, phi_b)
+    fy_bot_x = _resolve_fy_for_spec(spec_bot_x, fy, fy_small, constants)
+    fy_bot_y = _resolve_fy_for_spec(spec_bot_y, fy, fy_small, constants)
+    fy_top_x = _resolve_fy_for_spec(spec_top_x, fy, fy_small, constants)
+    fy_top_y = _resolve_fy_for_spec(spec_top_y, fy, fy_small, constants)
+    phi_Mn_bot_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_x, d_bot, fck, fy_bot_x, phi_b)
+    phi_Mn_bot_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_bot_y, d_bot, fck, fy_bot_y, phi_b)
+    phi_Mn_top_x_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_x, d_top, fck, fy_top_x, phi_b)
+    phi_Mn_top_y_per_m = _kds_flexural_capacity_per_m_kNm(as_prov_top_y, d_top, fck, fy_top_y, phi_b)
 
     phi_Mn_eff_x = (phi_Mn_bot_x_per_m + phi_Mn_top_x_per_m) * b_eff_x
     phi_Mn_eff_y = (phi_Mn_bot_y_per_m + phi_Mn_top_y_per_m) * b_eff_y
@@ -1000,6 +1089,34 @@ def evaluate_pile_cap_kds(
     )
 
 
+def _resolved_ultimate_load_factors(
+    design_input: AutoDesignInput,
+    constants: DesignConstants,
+) -> dict[str, LoadFactorSet]:
+    """계수하중조합 반환 (옵션 선택 시 외부 비교용 1.2D + 1.6TC 가동/비가동 조합 추가)."""
+    factors = dict(constants.ultimate_load_factors)
+    if design_input.design_constraints.include_conservative_16_combo:
+        factors["conservative_12D_16TC_in"] = LoadFactorSet(
+            load_state="in_service",
+            dead_cap=1.2,
+            buoyancy=1.0,
+            crane_P=1.6,
+            crane_H=1.6,
+            crane_M=1.6,
+            crane_T=1.6,
+        )
+        factors["conservative_12D_16TC_out"] = LoadFactorSet(
+            load_state="out_of_service",
+            dead_cap=1.2,
+            buoyancy=1.0,
+            crane_P=1.6,
+            crane_H=1.6,
+            crane_M=1.6,
+            crane_T=1.6,
+        )
+    return factors
+
+
 def evaluate_single_design(
     design_input: AutoDesignInput,
     pile: CandidatePile,
@@ -1048,7 +1165,8 @@ def evaluate_single_design(
 
     ultimate_combos: dict[str, ComboReactionSummary] = {}
     ultimate_N_mats: dict[str, np.ndarray] = {}
-    for c_name, f_set in consts.ultimate_load_factors.items():
+    ult_factor_map = _resolved_ultimate_load_factors(design_input, consts)
+    for c_name, f_set in ult_factor_map.items():
         l_state = f_set.resolved_load_state(c_name)
         cases = out_cases if l_state == "out_of_service" else in_cases
         for idx_c, c_case in enumerate(cases):

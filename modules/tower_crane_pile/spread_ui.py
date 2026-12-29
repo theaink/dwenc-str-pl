@@ -26,12 +26,13 @@ from modules.tower_crane_pile.engine.spread_footing import (
     evaluate_spread_footing,
 )
 from modules.tower_crane_pile.engine.units import UnitSystem
-from modules.tower_crane_pile.models.schemas import AutoDesignInput, ExtraColumnLoad
+from modules.tower_crane_pile.models.schemas import AutoDesignInput, ExtraColumnLoad, polygon_area_and_centroid
 from modules.tower_crane_pile.reports.spread_opinion_report import (
     build_spread_opinion_report,
     default_spread_opinion_notes_text,
     default_spread_opinion_summary_text,
 )
+from modules.tower_crane_pile.visuals.cad_sketchpad import render_cad_polygon_sketchpad
 from modules.tower_crane_pile.visuals.spread_view import build_spread_combined_plan_and_3d_html
 
 
@@ -118,10 +119,16 @@ def render_spread_design_detail(
             foot_color=q_col,
         )
     with c3:
+        cap_dim_lbl = "비정형 외접 치수 (m)" if geom.is_irregular_cap else "기초판 치수 (m)"
+        cap_vol_txt = (
+            f"면적 {geom.cap_area_m2:.1f} m² · 체적 {design.concrete_volume_m3:.1f} m³"
+            if geom.is_irregular_cap
+            else f"콘크리트 체적 {design.concrete_volume_m3:.1f} m³"
+        )
         _render_kpi_card(
-            "기초판 치수 (m)",
+            cap_dim_lbl,
             f'<span style="font-size:1.22rem;">{geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f}</span>',
-            f"콘크리트 체적 {design.concrete_volume_m3:.1f} m³",
+            cap_vol_txt,
         )
     with c4:
         bot_val_html = (
@@ -130,11 +137,15 @@ def render_spread_design_detail(
             if bot_x_s == bot_y_s
             else f'<span style="font-size:1.0rem;">X {escape(bot_x_s)} / Y {escape(bot_y_s)}</span>'
         )
-        bot_gov = "휨지배" if bot_req_pm >= bot_min_pm - 1e-6 else "수축·온도 100%"
+        bot_foot_txt = (
+            f"휨지배 {bot_req_pm:,.0f} mm²/m"
+            if bot_req_pm >= bot_min_pm - 1e-6
+            else f"최소 {bot_min_pm:,.0f} mm²/m (수축·온도)"
+        )
         _render_kpi_card(
             "기초판 하부 배근 (X/Y)",
             bot_val_html,
-            f"필요 {bot_req_pm:,.0f} · 최소 {bot_min_pm:,.0f} mm²/m ({bot_gov})",
+            bot_foot_txt,
             foot_color="var(--color-brand-primary)",
         )
     with c5:
@@ -145,7 +156,7 @@ def render_spread_design_detail(
             else f'<span style="font-size:1.0rem;">X {escape(top_x_s)} / Y {escape(top_y_s)}</span>'
         )
         top_foot_txt = (
-            f"들뜸 자중 휨필요 {top_req_pm:,.0f} mm²/m"
+            f"상부 필요 {top_req_pm:,.0f} mm²/m"
             if top_req_pm > 1e-6
             else "상부 인장 미발생"
         )
@@ -472,6 +483,19 @@ def render_spread_step2_results(
     return chosen_spread, candidates
 
 
+def _sp_rect_poly_df(bx_val: float, by_val: float) -> pd.DataFrame:
+    hx = round(0.5 * bx_val, 3)
+    hy = round(0.5 * by_val, 3)
+    return pd.DataFrame(
+        [
+            {"선택": False, "x_m": -hx, "y_m": -hy},
+            {"선택": False, "x_m": hx, "y_m": -hy},
+            {"선택": False, "x_m": hx, "y_m": hy},
+            {"선택": False, "x_m": -hx, "y_m": hy},
+        ]
+    )
+
+
 def render_spread_expert_workspace(
     design_input: AutoDesignInput | None,
     soil_cfg: SpreadSoilConfig,
@@ -482,9 +506,9 @@ def render_spread_expert_workspace(
     spread_candidates: list[tuple[str, SpreadFootingEvaluation, AutoDesignInput, UnitSystem]],
     ng_statuses_for_helper: list[str],
 ) -> None:
-    """TAB 2 (전문가 모드 — 지내력기초): 수동 치수·직사각형 자유 검증 + Phase 2 안내."""
+    """TAB 2 (전문가 모드 — 지내력기초): 직사각형 및 비정형 다각형(CAD 스케치패드) 수동 검증 + Phase 2 안내."""
     sub_manual, sub_phase2 = st.tabs([
-        "📐 지내력기초 수동 치수 검증 (Bx × By × H)",
+        "📐 지내력기초 수동 치수 · 비정형 다각형 검증",
         "🏗️ MIDAS 면스프링 · 엑셀 리포트 (Phase 2 예정)",
     ])
 
@@ -505,11 +529,24 @@ def render_spread_expert_workspace(
                     st.session_state["tc_sp_man_bx"] = float(chosen_spread.geometry.cap_width_x_m)
                     st.session_state["tc_sp_man_by"] = float(chosen_spread.geometry.cap_width_y_m)
                     st.session_state["tc_sp_man_hc"] = float(chosen_spread.geometry.cap_thickness_m)
+                    st.session_state["tc_sp_cap_shape"] = "직사각형 (Bx × By)"
+                    st.session_state["tc_sp_poly_df"] = _sp_rect_poly_df(
+                        chosen_spread.geometry.cap_width_x_m, chosen_spread.geometry.cap_width_y_m
+                    )
+                    st.session_state["tc_sp_poly_ver"] = st.session_state.get("tc_sp_poly_ver", 0) + 1
                     st.session_state["tc_sp_man_synced_sig"] = auto_sig
 
+            if "tc_sp_poly_df" not in st.session_state:
+                st.session_state["tc_sp_poly_df"] = _sp_rect_poly_df(
+                    float(state_si.get("spread_man_bx", 8.5)),
+                    float(state_si.get("spread_man_by", 8.5)),
+                )
+            if "tc_sp_poly_ver" not in st.session_state:
+                st.session_state["tc_sp_poly_ver"] = 0
+
             render_section_header(
-                "지내력기초 수동 기초판 치수 검증 (직사각형 Bx × By × H 자유 입력)",
-                right_badge="0.1m 단위 자유 입력 · 24×24 무인장 360° 정밀 검토",
+                "지내력기초 수동 기초판 형상 · 치수 검증 (직사각형 / 비정형 다각형 CAD)",
+                right_badge="0.1m 자유 치수 · CAD 점찍기 비정형 다각형 · 24×24 무인장 360° 정밀 검토",
                 step_label="STEP 1",
             )
             if chosen_spread is not None:
@@ -529,10 +566,21 @@ def render_spread_expert_workspace(
                         st.session_state["tc_sp_man_bx"] = float(g_c.cap_width_x_m)
                         st.session_state["tc_sp_man_by"] = float(g_c.cap_width_y_m)
                         st.session_state["tc_sp_man_hc"] = float(g_c.cap_thickness_m)
+                        st.session_state["tc_sp_cap_shape"] = "직사각형 (Bx × By)"
+                        st.session_state["tc_sp_poly_df"] = _sp_rect_poly_df(g_c.cap_width_x_m, g_c.cap_width_y_m)
+                        st.session_state["tc_sp_poly_ver"] += 1
                         st.rerun()
 
             with st.container(border=True, key="dw_step_box_tc_sp_man"):
                 s_lbl = unit_sys.bearing_label
+                sp_shape = st.radio(
+                    "기초판 형상 선택",
+                    options=["직사각형 (Bx × By)", "비정형 다각형 (CAD 그리기 · 좌표표)"],
+                    horizontal=True,
+                    key="tc_sp_cap_shape",
+                )
+                is_poly_mode = sp_shape != "직사각형 (Bx × By)"
+
                 m1, m2, m3, m4 = st.columns(4, gap="small")
                 with m1:
                     sp_bx = st.number_input(
@@ -541,6 +589,7 @@ def render_spread_expert_workspace(
                         max_value=25.0,
                         value=float(st.session_state.get("tc_sp_man_bx", state_si.get("spread_man_bx", 8.5))),
                         step=0.1,
+                        disabled=is_poly_mode,
                         key="tc_sp_man_bx",
                     )
                 with m2:
@@ -550,6 +599,7 @@ def render_spread_expert_workspace(
                         max_value=25.0,
                         value=float(st.session_state.get("tc_sp_man_by", state_si.get("spread_man_by", 8.5))),
                         step=0.1,
+                        disabled=is_poly_mode,
                         key="tc_sp_man_by",
                     )
                 with m3:
@@ -574,71 +624,245 @@ def render_spread_expert_workspace(
                     f"마찰계수 `μ = {soil_cfg.friction_coeff_mu:.2f}` · 부력={'반영' if soil_cfg.apply_buoyancy else '미반영'}"
                 )
 
-                # 인접 건물 기둥 추가 축하중 (선택)
+                edited_sp_poly_df: pd.DataFrame | None = None
+                if is_poly_mode:
+                    st.markdown("---")
+                    mx_sp, my_sp = design_input.crane_loads.effective_mast_dims_m()
+                    cur_poly_df = st.session_state["tc_sp_poly_df"].dropna(subset=["x_m", "y_m"])
+                    init_poly_pts = [(float(r["x_m"]), float(r["y_m"])) for _, r in cur_poly_df.iterrows()]
+                    if len(init_poly_pts) < 3:
+                        init_poly_pts = [
+                            (-0.5 * sp_bx, -0.5 * sp_by),
+                            (0.5 * sp_bx, -0.5 * sp_by),
+                            (0.5 * sp_bx, 0.5 * sp_by),
+                            (-0.5 * sp_bx, 0.5 * sp_by),
+                        ]
+
+                    st.markdown("**🎨 비정형 지내력기초 미니 CAD 스케치패드** (마스트 중심 = `0, 0`)")
+                    st.caption(
+                        "💡 격자 스냅·직교(ON) 상태로 클릭하여 꼭짓점을 찍고 시작점(초록 원)을 클릭하거나 "
+                        "**[✅ 기초판 형상 반영]**을 누르면 아래 꼭짓점 좌표표에 즉시 이관됩니다."
+                    )
+                    cad_res = render_cad_polygon_sketchpad(
+                        init_polygon=init_poly_pts,
+                        piles_payload=[],
+                        mast_wx_m=mx_sp,
+                        mast_wy_m=my_sp,
+                        bx_ref_m=float(sp_bx),
+                        by_ref_m=float(sp_by),
+                        h_cap_m=float(sp_hc),
+                        allow_piles=False,
+                        key="tc_sp_cad_sketch",
+                    )
+                    if cad_res is not None:
+                        new_poly_pts, _ = cad_res
+                        st.session_state["tc_sp_poly_df"] = pd.DataFrame(
+                            [{"선택": False, "x_m": p[0], "y_m": p[1]} for p in new_poly_pts]
+                        )
+                        st.session_state["tc_sp_poly_ver"] += 1
+                        st.toast(f"✅ CAD 스케치 기초판({len(new_poly_pts)}각형)이 좌표표에 반영되었습니다!", icon="📐")
+                        st.rerun()
+
+                    pb_h1, pb_b1, pb_b2, pb_b3 = st.columns([2.2, 0.9, 0.9, 1.0], gap="small", vertical_alignment="center")
+                    with pb_h1:
+                        st.markdown("**📐 기초판 외곽 꼭짓점 좌표표 (시계/반시계 순서 · m)**")
+                    with pb_b1:
+                        sp_add_v_btn = st.button("➕ 꼭짓점 추가", width="stretch", key="tc_sp_poly_add_btn")
+                    with pb_b2:
+                        sp_del_v_btn = st.button("🗑️ 선택 삭제", width="stretch", key="tc_sp_poly_del_btn")
+                    with pb_b3:
+                        sp_rst_v_btn = st.button("⬜ 직사각형 초기화", width="stretch", key="tc_sp_poly_rst_btn")
+
+                    edited_sp_poly_df = st.data_editor(
+                        st.session_state["tc_sp_poly_df"],
+                        num_rows="dynamic",
+                        width="stretch",
+                        column_config={
+                            "선택": st.column_config.CheckboxColumn("삭제선택", width="small"),
+                            "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.1, format="%.3f"),
+                            "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.1, format="%.3f"),
+                        },
+                        key=f"tc_sp_poly_editor_{st.session_state['tc_sp_poly_ver']}",
+                    )
+                    if sp_add_v_btn:
+                        cur_p = edited_sp_poly_df.copy()
+                        if "선택" not in cur_p.columns:
+                            cur_p.insert(0, "선택", False)
+                        cur_p["선택"] = cur_p["선택"].fillna(False).astype(bool)
+                        st.session_state["tc_sp_poly_df"] = pd.concat(
+                            [cur_p, pd.DataFrame([{"선택": False, "x_m": 0.0, "y_m": 0.0}])], ignore_index=True
+                        )
+                        st.session_state["tc_sp_poly_ver"] += 1
+                        st.rerun()
+                    if sp_del_v_btn:
+                        cur_p = edited_sp_poly_df.copy().reset_index(drop=True)
+                        sel_m = cur_p["선택"].fillna(False).astype(bool) if "선택" in cur_p.columns else pd.Series([False] * len(cur_p))
+                        kept_p = cur_p.loc[~sel_m].reset_index(drop=True) if sel_m.any() else cur_p.iloc[:-1].reset_index(drop=True)
+                        if len(kept_p) < 3:
+                            st.warning("다각형 기초판은 최소 3개 이상의 꼭짓점이 필요합니다.")
+                        else:
+                            kept_p["선택"] = False
+                            st.session_state["tc_sp_poly_df"] = kept_p
+                            st.session_state["tc_sp_poly_ver"] += 1
+                            st.rerun()
+                    if sp_rst_v_btn:
+                        st.session_state["tc_sp_poly_df"] = _sp_rect_poly_df(float(sp_bx), float(sp_by))
+                        st.session_state["tc_sp_poly_ver"] += 1
+                        st.rerun()
+
+                    preview_p = edited_sp_poly_df.dropna(subset=["x_m", "y_m"])
+                    if len(preview_p) >= 3:
+                        pts_prev = [(float(r["x_m"]), float(r["y_m"])) for _, r in preview_p.iterrows()]
+                        p_area, p_cx, p_cy = polygon_area_and_centroid(pts_prev)
+                        if p_area > 0.5:
+                            st.caption(
+                                f"📐 다각형 면적: **{p_area:.2f} m²** · 체적: **{p_area * sp_hc:.2f} m³** · "
+                                f"실제 도심: `({p_cx:+.3f}, {p_cy:+.3f}) m` (무인장 평형 해에 도심 편심 자동 반영)"
+                            )
+
+                # 인접 건물 기둥 추가 축하중 (일체화 기초 선택 입력)
                 if "tc_sp_extra_cols_df" not in st.session_state:
-                    st.session_state["tc_sp_extra_cols_df"] = pd.DataFrame(columns=["label", "x_m", "y_m", "P_user"])
+                    st.session_state["tc_sp_extra_cols_df"] = pd.DataFrame(columns=["선택", "label", "x_m", "y_m", "P_user"])
+                if "tc_sp_extra_cols_ver" not in st.session_state:
+                    st.session_state["tc_sp_extra_cols_ver"] = 0
+                if "선택" not in st.session_state["tc_sp_extra_cols_df"].columns:
+                    st.session_state["tc_sp_extra_cols_df"].insert(0, "선택", False)
+
+                has_sp_ec = len(st.session_state["tc_sp_extra_cols_df"]) > 0
                 with st.expander(
-                    f"🏢 인접 건물 기둥 추가 축하중 ({len(st.session_state['tc_sp_extra_cols_df'])}개소 · 선택 입력)",
-                    expanded=len(st.session_state["tc_sp_extra_cols_df"]) > 0,
+                    f"🏢 인접 건물 기둥 추가 축하중 ({len(st.session_state['tc_sp_extra_cols_df'])}개소 · 일체화 기초 검토 시 선택 입력)",
+                    expanded=has_sp_ec,
                 ):
                     f_lbl_man = unit_sys.force_label
+                    ec_h1, ec_b1, ec_b2 = st.columns([2.8, 1.0, 1.1], gap="small", vertical_alignment="center")
+                    with ec_h1:
+                        st.caption(
+                            f"💡 지반 접지압·단면은 기둥하중 동시작용, 들뜸(0.9D)은 시공 초기 미작용으로 자동 포락됩니다 (단위: `{f_lbl_man}`)."
+                        )
+                    with ec_b1:
+                        sp_add_col_btn = st.button("➕ 기둥 추가", width="stretch", key="tc_sp_add_col_btn")
+                    with ec_b2:
+                        sp_del_col_btn = st.button(
+                            "🗑️ 선택 삭제", width="stretch", disabled=not has_sp_ec, key="tc_sp_del_col_btn"
+                        )
                     edited_sp_cols = st.data_editor(
                         st.session_state["tc_sp_extra_cols_df"],
                         num_rows="dynamic",
                         width="stretch",
                         column_config={
+                            "선택": st.column_config.CheckboxColumn("삭제선택", width="small"),
                             "label": st.column_config.TextColumn("기둥명", width="small"),
-                            "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.1, format="%.2f"),
-                            "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.1, format="%.2f"),
+                            "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.1, format="%.3f"),
+                            "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.1, format="%.3f"),
                             "P_user": st.column_config.NumberColumn(f"사용 축하중 P ({f_lbl_man})", min_value=0.0, step=10.0, format="%.1f"),
                         },
-                        key="tc_sp_extra_cols_editor",
+                        key=f"tc_sp_extra_cols_editor_{st.session_state['tc_sp_extra_cols_ver']}",
                     )
+                    if sp_add_col_btn:
+                        cur_ec = edited_sp_cols.copy()
+                        if "선택" not in cur_ec.columns:
+                            cur_ec.insert(0, "선택", False)
+                        cur_ec["선택"] = cur_ec["선택"].fillna(False).astype(bool)
+                        new_ec = pd.DataFrame([{
+                            "선택": False,
+                            "label": f"C{len(cur_ec) + 1}",
+                            "x_m": -2.5,
+                            "y_m": -2.0,
+                            "P_user": round(unit_sys.kN_to_force(500.0), 1),
+                        }])
+                        st.session_state["tc_sp_extra_cols_df"] = pd.concat([cur_ec, new_ec], ignore_index=True)
+                        st.session_state["tc_sp_extra_cols_ver"] += 1
+                        st.rerun()
+                    if sp_del_col_btn:
+                        cur_ec = edited_sp_cols.copy().reset_index(drop=True)
+                        sel_ec = cur_ec["선택"].fillna(False).astype(bool) if "선택" in cur_ec.columns else pd.Series([False] * len(cur_ec))
+                        kept_ec = cur_ec.loc[~sel_ec].reset_index(drop=True) if sel_ec.any() else cur_ec.iloc[:-1].reset_index(drop=True)
+                        if "선택" in kept_ec.columns:
+                            kept_ec["선택"] = False
+                        st.session_state["tc_sp_extra_cols_df"] = kept_ec
+                        st.session_state["tc_sp_extra_cols_ver"] += 1
+                        st.rerun()
 
             if run_sp_man:
-                extra_cols: list[ExtraColumnLoad] = []
-                if edited_sp_cols is not None and not edited_sp_cols.empty:
-                    clean_ec = edited_sp_cols.dropna(subset=["x_m", "y_m", "P_user"])
-                    st.session_state["tc_sp_extra_cols_df"] = clean_ec.reset_index(drop=True)
-                    for idx_c, (_, rc) in enumerate(clean_ec.iterrows(), start=1):
-                        p_kN = unit_sys.force_to_kN(max(0.0, float(rc["P_user"])))
-                        if p_kN > 1e-6:
-                            extra_cols.append(
-                                ExtraColumnLoad(
-                                    label=str(rc.get("label") or f"C{idx_c}").strip(),
-                                    x_m=float(rc["x_m"]),
-                                    y_m=float(rc["y_m"]),
-                                    P_service_kN=p_kN,
+                poly_pts_arg: list[tuple[float, float]] | None = None
+                eff_bx_man = float(sp_bx)
+                eff_by_man = float(sp_by)
+                poly_valid = True
+                if is_poly_mode and edited_sp_poly_df is not None:
+                    clean_poly = edited_sp_poly_df.dropna(subset=["x_m", "y_m"])
+                    if len(clean_poly) < 3:
+                        st.error("비정형 다각형 기초판은 최소 3개 이상의 꼭짓점 좌표가 필요합니다.")
+                        poly_valid = False
+                    else:
+                        poly_pts_arg = [(float(r["x_m"]), float(r["y_m"])) for _, r in clean_poly.iterrows()]
+                        p_area_chk, _, _ = polygon_area_and_centroid(poly_pts_arg)
+                        if p_area_chk <= 0.5:
+                            st.error("입력된 다각형 기초판의 면적이 너무 작거나 꼭짓점 순서가 올바르지 않습니다.")
+                            poly_valid = False
+                        else:
+                            eff_bx_man = round(max(p[0] for p in poly_pts_arg) - min(p[0] for p in poly_pts_arg), 4)
+                            eff_by_man = round(max(p[1] for p in poly_pts_arg) - min(p[1] for p in poly_pts_arg), 4)
+                            preserved_p = clean_poly.copy().reset_index(drop=True)
+                            preserved_p["선택"] = False
+                            st.session_state["tc_sp_poly_df"] = preserved_p
+
+                if poly_valid:
+                    extra_cols: list[ExtraColumnLoad] = []
+                    if edited_sp_cols is not None and not edited_sp_cols.empty:
+                        clean_ec = edited_sp_cols.dropna(subset=["x_m", "y_m", "P_user"])
+                        preserved_ec = clean_ec.copy().reset_index(drop=True)
+                        preserved_ec["선택"] = False
+                        st.session_state["tc_sp_extra_cols_df"] = preserved_ec
+                        for idx_c, (_, rc) in enumerate(clean_ec.iterrows(), start=1):
+                            p_kN = unit_sys.force_to_kN(max(0.0, float(rc["P_user"])))
+                            if p_kN > 1e-6:
+                                extra_cols.append(
+                                    ExtraColumnLoad(
+                                        label=str(rc.get("label") or f"C{idx_c}").strip(),
+                                        x_m=float(rc["x_m"]),
+                                        y_m=float(rc["y_m"]),
+                                        P_service_kN=p_kN,
+                                    )
                                 )
-                            )
-                geom_man = SpreadFootingGeometry(
-                    cap_width_x_m=float(sp_bx),
-                    cap_width_y_m=float(sp_by),
-                    cap_thickness_m=float(sp_hc),
-                    extra_column_loads=extra_cols,
-                )
-                with st.spinner("지내력기초 360° 무인장 평형 해석 및 KDS 단면 검토 중..."):
-                    man_ev = evaluate_spread_footing(
-                        design_input=design_input,
-                        soil=soil_cfg,
-                        geometry=geom_man,
-                        constants=consts,
-                        fast_mode=False,
+                    else:
+                        st.session_state["tc_sp_extra_cols_df"] = pd.DataFrame(
+                            columns=["선택", "label", "x_m", "y_m", "P_user"]
+                        )
+
+                    geom_man = SpreadFootingGeometry(
+                        cap_width_x_m=eff_bx_man,
+                        cap_width_y_m=eff_by_man,
+                        cap_thickness_m=float(sp_hc),
+                        cap_polygon_xy_m=poly_pts_arg,
+                        extra_column_loads=extra_cols,
                     )
-                st.session_state["tc_sp_manual_snapshot"] = {
-                    "eval": man_ev,
-                    "design_input": design_input,
-                    "unit_sys": unit_sys,
-                }
+                    with st.spinner("지내력기초 360° 무인장 평형 해석 및 KDS 단면 검토 중..."):
+                        man_ev = evaluate_spread_footing(
+                            design_input=design_input,
+                            soil=soil_cfg,
+                            geometry=geom_man,
+                            constants=consts,
+                            fast_mode=False,
+                        )
+                    st.session_state["tc_sp_manual_snapshot"] = {
+                        "eval": man_ev,
+                        "design_input": design_input,
+                        "unit_sys": unit_sys,
+                    }
 
             man_snap = st.session_state.get("tc_sp_manual_snapshot")
             if man_snap is not None:
                 man_ev: SpreadFootingEvaluation = man_snap["eval"]
                 if not man_ev.is_all_ok:
                     ng_statuses_for_helper.extend(man_ev.failed_reasons)
+                shape_tag = (
+                    f"비정형 {man_ev.geometry.cap_area_m2:.1f}m²"
+                    if man_ev.geometry.is_irregular_cap
+                    else f"{man_ev.geometry.cap_width_x_m:.2f}×{man_ev.geometry.cap_width_y_m:.2f}"
+                )
                 man_title = (
-                    f"[지내력 수동 검증안] {man_ev.geometry.cap_width_x_m:.2f}×{man_ev.geometry.cap_width_y_m:.2f}×"
-                    f"{man_ev.geometry.cap_thickness_m:.2f}m (qa={man_snap['unit_sys'].kPa_to_bearing(man_ev.soil.allowable_bearing_kPa):,.0f} {man_snap['unit_sys'].bearing_label})"
+                    f"[지내력 수동 검증안] {shape_tag}×{man_ev.geometry.cap_thickness_m:.2f}m "
+                    f"(qa={man_snap['unit_sys'].kPa_to_bearing(man_ev.soil.allowable_bearing_kPa):,.0f} {man_snap['unit_sys'].bearing_label})"
                 )
                 spread_candidates.append((man_title, man_ev, man_snap["design_input"], man_snap["unit_sys"]))
                 render_spread_design_detail(
@@ -649,7 +873,7 @@ def render_spread_expert_workspace(
                     key_prefix="tc_sp_man",
                 )
             else:
-                st.info("기초판 가로(Bx)·세로(By)·두께(H)를 확인한 뒤 **[🧮 지내력기초 수동 검증 실행]** 버튼을 눌러주세요.")
+                st.info("기초판 형상·치수를 확인한 뒤 **[🧮 지내력기초 수동 검증 실행]** 버튼을 눌러주세요.")
 
     with sub_phase2:
         st.info(

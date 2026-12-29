@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 
 import matplotlib.pyplot as plt
 
+from modules.tower_crane_pile.engine.analyzer import _resolve_fy_for_spec, _resolve_fy_small_MPa
 from modules.tower_crane_pile.engine.constants import DesignConstants, load_design_constants
 from modules.tower_crane_pile.engine.units import UnitSystem
 from modules.tower_crane_pile.models.schemas import AutoDesignInput, SingleDesignEvaluation
@@ -358,6 +359,9 @@ def build_tower_crane_opinion_report(
         )
 
     # 3. 종합 의견 (갑지 수록)
+    fy_sm = _resolve_fy_small_MPa(dc.fy_MPa, dc.fy_small_MPa, consts)
+    fy_bot_disp = _resolve_fy_for_spec(cap.rebar_spec_bot_x, dc.fy_MPa, fy_sm, consts)
+    fy_top_disp = _resolve_fy_for_spec(cap.rebar_spec_top_x, dc.fy_MPa, fy_sm, consts)
     bot_main, bot_area_txt = _split_rebar_spec(cap.rebar_spec_bot_x)
     bot_y_main, _ = _split_rebar_spec(cap.rebar_spec_bot_y)
     top_main, top_area_txt = _split_rebar_spec(cap.rebar_spec_top_x)
@@ -622,12 +626,12 @@ def build_tower_crane_opinion_report(
     <div class="spec-hero-card">
       <div class="spec-hero-lbl">기초판 하부 주철근 (X·Y 동일)</div>
       <div class="spec-hero-val">{escape(bot_main)}</div>
-      <div class="spec-hero-sub">{escape(bot_area_txt + ' · ' if bot_area_txt else '')}fy={dc.fy_MPa:.0f} MPa</div>
+      <div class="spec-hero-sub">{escape(bot_area_txt + ' · ' if bot_area_txt else '')}fy={fy_bot_disp:.0f} MPa</div>
     </div>
     <div class="spec-hero-card">
       <div class="spec-hero-lbl">기초판 상부 주철근 (X·Y 동일)</div>
       <div class="spec-hero-val">{escape(top_main)}</div>
-      <div class="spec-hero-sub">{escape(top_area_txt + ' · ' if top_area_txt else '')}fy={dc.fy_MPa:.0f} MPa</div>
+      <div class="spec-hero-sub">{escape(top_area_txt + ' · ' if top_area_txt else '')}fy={fy_top_disp:.0f} MPa</div>
     </div>
   </div>
 
@@ -657,7 +661,7 @@ def build_tower_crane_opinion_report(
         </tr>
         <tr>
           <th class="td-ro g-end">재료 강도</th>
-          <td class="td-l g-end">콘크리트 fck = {dc.fck_MPa:.0f} MPa / 철근 fy = {dc.fy_MPa:.0f} MPa</td>
+          <td class="td-l g-end">fck = {dc.fck_MPa:.0f} MPa / fy = {dc.fy_MPa:.0f} (D16↑), {fy_sm:.0f} MPa (D13↓)</td>
           <th class="td-ro g-end">말뚝 지지력 (설계)</th>
           <td class="td-l">압축 {us.kN_to_force(pile.allowable_compression_kN):,.0f} / 인발(10%) {us.kN_to_force(pile.resolved_uplift_kN):,.0f} {escape(f_lbl)}</td>
         </tr>
@@ -680,9 +684,9 @@ def build_tower_crane_opinion_report(
       <thead>
         <tr>
           <th class="g-end">배근 구분</th>
-          <th class="g-end">X방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
+          <th class="g-end">X방향 배근 (D16↑ {dc.fy_MPa:.0f} / D13↓ {fy_sm:.0f} MPa)</th>
           <th class="g-end">배근 구분</th>
-          <th>Y방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
+          <th>Y방향 배근 (D16↑ {dc.fy_MPa:.0f} / D13↓ {fy_sm:.0f} MPa)</th>
         </tr>
       </thead>
       <tbody>

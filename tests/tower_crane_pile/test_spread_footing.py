@@ -239,3 +239,113 @@ def test_custom_cover_thickness_for_pile_and_spread() -> None:
     assert ev_sp_cust.cap_result.d_bot_m == pytest.approx(1.6 - 0.12, abs=1e-6)
     assert ev_sp_cust.cap_result.d_top_m == pytest.approx(1.6 - 0.06, abs=1e-6)
 
+
+def test_bar_size_yield_strength_split_500_vs_600() -> None:
+    """D10·D13은 500 MPa, D16 이상은 600 MPa로 규격별 항복강도가 구분 적용되는지 검증."""
+    from modules.tower_crane_pile.engine.analyzer import _solve_flexural_reinforcement
+
+    consts = load_design_constants()
+    # 상부근 D13@300 구간 (소모멘트): D13이므로 fy=500 MPa 적용 -> 600 MPa 대비 필요 As가 정확히 600/500 = 1.2배
+    _, as_req_500, _, _, spec_500, _ = _solve_flexural_reinforcement(
+        Mu_kNm=1200.0, width_m=8.0, d_m=1.55, cap_thickness_m=1.6,
+        fck_MPa=24.0, fy_MPa=600.0, constants=consts,
+        is_top_face=True, top_rebar_mode="slab_d13_300", fy_small_MPa=500.0,
+    )
+    _, as_req_600, _, _, spec_600, _ = _solve_flexural_reinforcement(
+        Mu_kNm=1200.0, width_m=8.0, d_m=1.55, cap_thickness_m=1.6,
+        fck_MPa=24.0, fy_MPa=600.0, constants=consts,
+        is_top_face=True, top_rebar_mode="slab_d13_300", fy_small_MPa=600.0,
+    )
+    assert spec_500.startswith("D13@300")
+    assert spec_600.startswith("D13@300")
+    assert as_req_500 / as_req_600 == pytest.approx(600.0 / 500.0, rel=1e-3)
+
+    # 하부 주철근(D16 이상): fy_small_MPa=500이어도 D16+이므로 fy=600 MPa 유지
+    _, as_bot_split, _, _, spec_bot_split, _ = _solve_flexural_reinforcement(
+        Mu_kNm=8000.0, width_m=8.0, d_m=1.52, cap_thickness_m=1.6,
+        fck_MPa=24.0, fy_MPa=600.0, constants=consts,
+        is_top_face=False, fy_small_MPa=500.0,
+    )
+    _, as_bot_same, _, _, spec_bot_same, _ = _solve_flexural_reinforcement(
+        Mu_kNm=8000.0, width_m=8.0, d_m=1.52, cap_thickness_m=1.6,
+        fck_MPa=24.0, fy_MPa=600.0, constants=consts,
+        is_top_face=False, fy_small_MPa=600.0,
+    )
+    assert spec_bot_split == spec_bot_same
+    assert as_bot_split == pytest.approx(as_bot_same, rel=1e-6)
+
+
+def test_optional_12d_16tc_combo_increases_rc_demands() -> None:
+    """선택 옵션(1.2D + 1.6TC) 활성화 시 계수 조합이 추가되고 기초판 RC 단면력이 보수적으로 증가하는지 검증."""
+    inp_std = _load_sample_input()
+    inp_16 = inp_std.model_copy(
+        update={
+            "design_constraints": inp_std.design_constraints.model_copy(
+                update={"include_conservative_16_combo": True}
+            )
+        }
+    )
+    soil = SpreadSoilConfig(soil_label="풍화암 (500 kN/m²)", allowable_bearing_kPa=500.0, friction_coeff_mu=0.55)
+    geom = SpreadFootingGeometry(cap_width_x_m=8.0, cap_width_y_m=8.0, cap_thickness_m=1.6)
+
+    ev_std = evaluate_spread_footing(inp_std, soil, geom)
+    ev_16 = evaluate_spread_footing(inp_16, soil, geom)
+
+    assert "conservative_12D_16TC_out" not in ev_std.ultimate_combos
+    assert "conservative_12D_16TC_out" in ev_16.ultimate_combos
+    assert "conservative_12D_16TC_in" in ev_16.ultimate_combos
+    # 사용하중 접지압은 동일, 계수하중 휨·전단은 1.6 계수 반영으로 엄격히 증가
+    assert ev_16.governing_q_max_kPa == pytest.approx(ev_std.governing_q_max_kPa, rel=1e-6)
+    assert ev_16.cap_result.Mu_bot_x_kNm > ev_std.cap_result.Mu_bot_x_kNm
+    assert ev_16.cap_result.mast_punching_vu_MPa > ev_std.cap_result.mast_punching_vu_MPa
+
+
+def test_irregular_polygon_spread_footing_analysis_and_report() -> None:
+    """비정형 다각형(L자 확장형 A+B) 지내력기초 2D 무인장 평형·시각화·의견서 검증."""
+    from modules.tower_crane_pile.models.schemas import ExtraColumnLoad
+
+    inp = _load_sample_input()
+    soil = SpreadSoilConfig(soil_label="풍화토 (300 kN/m²)", allowable_bearing_kPa=300.0, friction_coeff_mu=0.50)
+
+    # tc sample.pdf A(7.50×7.61) + B(좌측 하부 0.80×3.80 돌출) 유사 6각형
+    poly_ab = [
+        (-4.58, -3.80),
+        (3.72, -3.80),
+        (3.72, 3.81),
+        (-3.78, 3.81),
+        (-3.78, 0.00),
+        (-4.58, 0.00),
+    ]
+    geom_poly = SpreadFootingGeometry(
+        cap_width_x_m=8.30,
+        cap_width_y_m=7.61,
+        cap_thickness_m=1.75,
+        cap_polygon_xy_m=poly_ab,
+        extra_column_loads=[ExtraColumnLoad(label="C1", x_m=-4.18, y_m=-1.93, P_service_kN=300.0)],
+    )
+    assert geom_poly.is_irregular_cap is True
+    assert geom_poly.cap_area_m2 == pytest.approx(7.50 * 7.61 + 0.80 * 3.80, rel=1e-2)
+
+    ev_poly = evaluate_spread_footing(inp, soil, geom_poly)
+    assert math.isfinite(ev_poly.governing_q_max_kPa)
+    assert ev_poly.governing_q_max_kPa > 0.0
+    assert any(v < -0.5 for row in ev_poly.governing_q_grid_kPa for v in row)  # 외부 셀 -1.0 마스킹 확인
+
+    us = UnitSystem(force="KN", dist="M")
+    consts = load_design_constants()
+    svg = build_spread_cad_plan_svg(ev_poly, inp, consts, us)
+    comb = build_spread_combined_plan_and_3d_html(ev_poly, inp, us, consts)
+    rep = build_spread_opinion_report(
+        project={"site_name": "비정형 테스트"},
+        design_input=inp,
+        evaluation=ev_poly,
+        unit_sys=us,
+        constants=consts,
+    )
+    assert "clipPath" in svg and "C1" in svg
+    assert '"isPoly": true' in comb
+    assert "비정형 다각형" in rep and "45° 사보강근" in rep and "인접 건물 기둥" in rep
+
+
+
+

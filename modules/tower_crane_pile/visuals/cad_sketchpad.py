@@ -236,14 +236,18 @@ export default function(component) {
   }
 
   function syncToolbarUI() {
+    const allowPiles = st.cfg.allowPiles !== false;
+    if (!allowPiles && st.mode !== "poly") st.mode = "poly";
     selSnap.value = String(st.snap);
     btnOrtho.classList.toggle("active", st.ortho);
     btnOrtho.textContent = st.ortho ? "직교 ON" : "직교 OFF";
     btnOrtho.style.display = st.mode === "poly" ? "inline-block" : "none";
     btnModePoly.classList.toggle("active", st.mode === "poly");
+    btnModePile.style.display = allowPiles ? "inline-block" : "none";
     btnModePile.classList.toggle("active", st.mode === "pile");
     btnModePile.classList.toggle("pile-mode", st.mode === "pile");
     btnClear.textContent = st.mode === "poly" ? "✏️ 기초판 새로 그리기" : "🗑️ 말뚝 초기화";
+    btnApply.textContent = allowPiles ? "✅ 기초판·말뚝 반영" : "✅ 기초판 형상 반영";
   }
   syncToolbarUI();
 
@@ -363,7 +367,8 @@ export default function(component) {
       elStatus.textContent = "⚠️ 다각형 면적이 너무 작거나 선분이 교차했습니다.";
       return;
     }
-    if (st.piles.length < 3) {
+    const allowPiles = st.cfg.allowPiles !== false;
+    if (allowPiles && st.piles.length < 3) {
       elStatus.textContent = "⚠️ 말뚝은 최소 3본 이상 배치해야 합니다.";
       return;
     }
@@ -646,7 +651,10 @@ export default function(component) {
         })()
       : `기초판 ${st.pts.length}점`;
     const warnTxt = warnCount > 0 ? ` · ⚠️ 이탈/간격경고 ${warnCount}본` : "";
-    elMetrics.textContent = `${polyTxt}  |  말뚝 ${st.piles.length}본${warnTxt}`;
+    const allowPiles = st.cfg.allowPiles !== false;
+    elMetrics.textContent = allowPiles
+      ? `${polyTxt}  |  말뚝 ${st.piles.length}본${warnTxt}`
+      : `${polyTxt}`;
   }
 
   function getMouseCanvasPos(ev) {
@@ -923,26 +931,37 @@ def render_cad_polygon_sketchpad(
     pile_diameter_m: float = 0.5,
     edge_offset_m: float = 0.625,
     min_spacing_m: float = 1.25,
+    allow_piles: bool = True,
     key: str = "tc_cad_poly_sketch",
 ) -> tuple[list[tuple[float, float]], list[dict[str, Any]]] | None:
-    """비정형 기초판 + 말뚝 배치 통합 미니 CAD 스케치패드를 렌더링하고 (꼭짓점, 말뚝) 튜플 반환."""
+    """비정형 기초판 (+ 선택 말뚝 배치) 통합 미니 CAD 스케치패드를 렌더링하고 (꼭짓점, 말뚝) 튜플 반환."""
     comp = _get_sketchpad_component()
     if comp is None:
         return None
 
     sig_obj = {
         "poly": [[round(x, 3), round(y, 3)] for x, y in init_polygon],
-        "piles": [[round(float(p["x"]), 3), round(float(p["y"]), 3), bool(p.get("isCenter", False))] for p in piles_payload],
+        "piles": (
+            [[round(float(p["x"]), 3), round(float(p["y"]), 3), bool(p.get("isCenter", False))] for p in piles_payload]
+            if allow_piles
+            else []
+        ),
+        "allowPiles": bool(allow_piles),
     }
     init_sig = hashlib.md5(json.dumps(sig_obj).encode("utf-8")).hexdigest()[:12]
 
     payload = {
         "initSig": init_sig,
         "initPoly": sig_obj["poly"],
-        "piles": [
-            {"x": round(float(p["x"]), 3), "y": round(float(p["y"]), 3), "isCenter": bool(p.get("isCenter", False))}
-            for p in piles_payload
-        ],
+        "piles": (
+            [
+                {"x": round(float(p["x"]), 3), "y": round(float(p["y"]), 3), "isCenter": bool(p.get("isCenter", False))}
+                for p in piles_payload
+            ]
+            if allow_piles
+            else []
+        ),
+        "allowPiles": bool(allow_piles),
         "wmx": float(mast_wx_m),
         "wmy": float(mast_wy_m),
         "bx": float(bx_ref_m),
@@ -969,7 +988,7 @@ def render_cad_polygon_sketchpad(
             return None
         pts = parsed.get("pts", [])
         piles_out = parsed.get("piles", [])
-        if len(pts) >= 3 and len(piles_out) >= 3:
+        if len(pts) >= 3 and (not allow_piles or len(piles_out) >= 3):
             st.session_state[nonce_key] = nonce
             poly_res = [(round(float(p[0]), 3), round(float(p[1]), 3)) for p in pts]
             piles_res = [
