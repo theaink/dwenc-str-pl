@@ -32,6 +32,7 @@ from modules.tower_crane_pile.reports.opinion_report import (
 )
 from modules.tower_crane_pile.visuals.spread_view import (
     build_spread_cad_plan_svg,
+    build_spread_midas_contour_pack_svgs,
     build_spread_polar_svg,
 )
 
@@ -41,6 +42,8 @@ def default_spread_opinion_summary_text(
     evaluation: SpreadFootingEvaluation,
     unit_sys: UnitSystem,
     crane_label: str = "",
+    midas_context: Optional[Dict[str, Any]] = None,
+    adopt_midas_rebar: bool = True,
 ) -> str:
     """지내력기초 구조검토의견서 기본 종합 구조검토 의견 (담당자 편집 초기값 겸용)."""
     geom = evaluation.geometry
@@ -53,13 +56,23 @@ def default_spread_opinion_summary_text(
     qa_disp = unit_sys.kPa_to_bearing(soil.allowable_bearing_kPa)
     s_lbl = unit_sys.bearing_label
 
+    has_midas = bool(midas_context and midas_context.get("has_results") and adopt_midas_rebar)
+    midas_note = ""
+    if has_midas:
+        fin = midas_context.get("final_rebar", {})
+        if fin.get("any_add_needed"):
+            add_items = ", ".join(fin.get("add_recommendations", [])[:2])
+            midas_note = f" 아울러 MIDAS GEN NX 2차 탄성판(Plate+Spring) 정밀해석 결과에 따라 [{add_items}] 보강근(ADD)을 최종 배근에 반영하였습니다."
+        else:
+            midas_note = " 아울러 MIDAS GEN NX 2차 탄성판(Plate+Spring) 정밀해석 교차검증 결과, 기본 배근만으로 전 영역 적정(ADD 불필요)함을 확인하였습니다."
+
     if evaluation.is_all_ok:
         return (
             f"{crane_desc} 지내력기초(직접기초)로 기초판 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m "
             f"(fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa), 설계 허용지내력 qa={qa_disp:,.1f} {s_lbl} (할증 없음, μ={soil.friction_coeff_mu:.2f}), "
             f"하부 주철근 {bot_main} (X·Y 동일), 상부 주철근 {top_main} (X·Y 동일) 적용 시 "
             f"360° 전 방향 선회 지반 접지압·전도(편심)·활동 안정성 및 기초판 1·2방향 전단·휨 강도를 모두 만족하여 "
-            f"구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})합니다. "
+            f"구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})합니다.{midas_note} "
             f"(세부 항목별 검토 근거 및 도식은 별첨 참조)"
         )
     failed_str = " / ".join(evaluation.failed_reasons)
@@ -127,8 +140,12 @@ def build_spread_opinion_report(
     include_appendix_plots: bool = True,
     custom_opinion: Optional[str] = None,
     custom_notes: Optional[str] = None,
+    midas_context: Optional[Dict[str, Any]] = None,
+    adopt_midas_rebar: bool = True,
+    include_midas_appendix: bool = True,
+    midas_screenshot_data_uri: Optional[str] = None,
 ) -> str:
-    """지내력기초(직접기초) A4 구조검토의견서 HTML 생성 (갑지 + 별첨 1·2)."""
+    """지내력기초(직접기초) A4 구조검토의견서 HTML 생성 (갑지 + 별첨 1·2 + 선택 별첨 3 MIDAS GEN NX FEM 검증서)."""
     consts = constants or load_design_constants()
     us = unit_sys
     f_lbl = us.force_label
@@ -216,7 +233,7 @@ def build_spread_opinion_report(
             f"</tr>"
         )
 
-    # 3. 배근 및 의견
+    # 3. 배근 및 의견 (MIDAS GEN NX 2차 FEM 최종 배근 연동 지원)
     fy_sm = _resolve_fy_small_MPa(dc.fy_MPa, dc.fy_small_MPa, consts)
     fy_bot_disp = _resolve_fy_for_spec(cap.rebar_spec_bot_x, dc.fy_MPa, fy_sm, consts)
     fy_top_disp = _resolve_fy_for_spec(cap.rebar_spec_top_x, dc.fy_MPa, fy_sm, consts)
@@ -225,8 +242,43 @@ def build_spread_opinion_report(
     top_main, top_area_txt = _split_rebar_spec(cap.rebar_spec_top_x)
     top_y_main, _ = _split_rebar_spec(cap.rebar_spec_top_y)
 
+    has_midas_ctx = bool(midas_context and midas_context.get("has_results"))
+    midas_adopted = bool(has_midas_ctx and adopt_midas_rebar)
     add_rebar_row_html = ""
-    if cap.fem_2nd_check_reasons:
+    if midas_adopted and midas_context is not None:
+        fin_rb = midas_context.get("final_rebar", {})
+        if fin_rb.get("any_add_needed"):
+            add_bx = fin_rb.get("add_bot_x") or "ADD 불필요"
+            add_by = fin_rb.get("add_bot_y") or "ADD 불필요"
+            add_tx = fin_rb.get("add_top_x") or "ADD 불필요"
+            add_ty = fin_rb.get("add_top_y") or "ADD 불필요"
+            if fin_rb.get("add_bot_x") or fin_rb.get("add_bot_y"):
+                add_rebar_row_html += (
+                    f"        <tr>\n"
+                    f"          <td class=\"td-ro g-end\">하부 보강근 (FEM)</td>\n"
+                    f"          <td class=\"td-emph g-end\" style=\"color:#b45309; background:#fffbeb;\">{escape(add_bx)}</td>\n"
+                    f"          <td class=\"td-ro g-end\">하부 보강근 (FEM)</td>\n"
+                    f"          <td class=\"td-emph\" style=\"color:#b45309; background:#fffbeb;\">{escape(add_by)}</td>\n"
+                    f"        </tr>\n"
+                )
+            if fin_rb.get("add_top_x") or fin_rb.get("add_top_y"):
+                add_rebar_row_html += (
+                    f"        <tr>\n"
+                    f"          <td class=\"td-ro g-end\">상부 보강근 (FEM)</td>\n"
+                    f"          <td class=\"td-emph g-end\" style=\"color:#b45309; background:#fffbeb;\">{escape(add_tx)}</td>\n"
+                    f"          <td class=\"td-ro g-end\">상부 보강근 (FEM)</td>\n"
+                    f"          <td class=\"td-emph\" style=\"color:#b45309; background:#fffbeb;\">{escape(add_ty)}</td>\n"
+                    f"        </tr>\n"
+                )
+        else:
+            add_rebar_row_html = (
+                f"        <tr>\n"
+                f"          <td class=\"td-ro g-end\">2차 FEM 검증</td>\n"
+                f"          <td colspan=\"3\" class=\"td-emph\" style=\"color:#15803d; background:#f0fdf4;\">"
+                f"✅ MIDAS GEN NX 탄성판(Plate+Spring) 교차검증 완료 — 기본 배근 적정 (추가 보강근 불필요)</td>\n"
+                f"        </tr>\n"
+            )
+    elif cap.fem_2nd_check_reasons:
         add_rebar_row_html = (
             f"        <tr>\n"
             f"          <td class=\"td-ro g-end\">하부 보강근 (중앙)</td>\n"
@@ -242,12 +294,20 @@ def build_spread_opinion_report(
             if ln.strip()
         )
     elif evaluation.is_all_ok:
+        midas_op_inline = ""
+        if midas_adopted and midas_context is not None:
+            fin_rb = midas_context.get("final_rebar", {})
+            if fin_rb.get("any_add_needed"):
+                recs_txt = escape(", ".join(fin_rb.get("add_recommendations", [])[:2]))
+                midas_op_inline = f" 아울러 <b>MIDAS GEN NX 2차 탄성판(Plate+Spring) 정밀해석</b> 결과에 따라 <b>{recs_txt}</b> 보강근을 최종 배근에 반영하였습니다."
+            else:
+                midas_op_inline = " 아울러 <b>MIDAS GEN NX 2차 탄성판(Plate+Spring) 정밀해석</b> 교차검증 결과, 기본 배근만으로 전 영역 적정(ADD 불필요)함을 확인하였습니다."
         opinion_html = (
             f"• <b>{escape(crane_desc)}</b> 지내력기초로 <b>기초판 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</b> "
             f"(fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa), <b>허용지내력 qa={qa_disp:,.1f} {escape(s_lbl)}</b> (할증 없음), "
             f"하부 주철근 <b>{escape(bot_main)} (X·Y 동일)</b>, 상부 주철근 <b>{escape(top_main)} (X·Y 동일)</b> 적용 시 "
             f"360° 전 방향 지반 접지압·전도·활동 안정성 및 기초판 1·2방향 전단·휨 강도를 모두 만족하여 "
-            f"<b style='color:#15803d;'>구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})</b>합니다. "
+            f"<b style='color:#15803d;'>구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})</b>합니다.{midas_op_inline} "
             f"(세부 항목별 검토 근거 및 도식은 별첨 참조)"
         )
     else:
@@ -436,6 +496,154 @@ def build_spread_opinion_report(
   </div>
 </div>"""
 
+    # 4-2. 별첨 3: MIDAS GEN NX 2차 유한요소(Plate+Spring) 정밀해석 컨투어 및 검증서
+    midas_appendix_html = ""
+    if has_midas_ctx and include_midas_appendix and midas_context is not None:
+        m_meta = midas_context.get("model_meta", {})
+        c_data = midas_context.get("contour_data", {})
+        svgs_pack = build_spread_midas_contour_pack_svgs(
+            evaluation=evaluation,
+            design_input=design_input,
+            contour_data=c_data,
+            unit_sys=us,
+            svg_width=310,
+            svg_height=315,
+            uid_prefix="tc_sp_rep_fem",
+        )
+        contour_cards: List[str] = []
+        for svg_key, cap_txt in (
+            ("bearing_svg", f"그림 3. 지반 접지압 (q=kv·δz) 컨투어 ({s_lbl})"),
+            ("bot_moment_svg", f"그림 4. 하부 휨모멘트 포락 컨투어 ({m_lbl}/m)"),
+            ("top_moment_svg", f"그림 5. 상부 휨모멘트 포락 컨투어 ({m_lbl}/m)"),
+        ):
+            svg_str = svgs_pack.get(svg_key)
+            if svg_str:
+                contour_cards.append(
+                    f'<div class="fig-box" style="padding:5px;">{svg_str}'
+                    f'<div class="fig-cap" style="font-size:8.2px;">{escape(cap_txt)}</div></div>'
+                )
+        contour_grid_html = ""
+        if contour_cards:
+            n_cols = len(contour_cards)
+            contour_grid_html = (
+                f'<div style="display:grid; grid-template-columns:repeat({n_cols}, 1fr); gap:8px; margin-bottom:8px;">'
+                f"{''.join(contour_cards)}</div>"
+            )
+
+        def _fmt_opt_num(val: Any, fmt: str, suffix: str = "") -> str:
+            if val is None:
+                return "-"
+            try:
+                fv = float(val)
+                if math.isnan(fv) or math.isinf(fv):
+                    return "-"
+                return f"{format(fv, fmt)}{suffix}"
+            except (TypeError, ValueError):
+                return escape(str(val))
+
+        comp_rows_html: List[str] = []
+        for r in midas_context.get("comp_rows", []):
+            p1_txt = _fmt_opt_num(r.get("Phase 1 (강체 2D 무인장)"), ",.2f")
+            p2_txt = _fmt_opt_num(r.get("Phase 2 (MIDAS Plate+Spring)"), ",.2f")
+            df_txt = _fmt_opt_num(r.get("차이 (%)"), "+.2f", "%")
+            st_v = str(r.get("검토 상태") or "-")
+            st_cls = "st-ok" if "정합" in st_v else ""
+            comp_rows_html.append(
+                f"<tr>"
+                f"<td class='td-l g-end'><b>{escape(str(r.get('비교 항목', '')))}</b></td>"
+                f"<td>{escape(str(r.get('단위', '')))}</td>"
+                f"<td>{p1_txt}</td>"
+                f"<td class='td-emph'>{p2_txt}</td>"
+                f"<td>{df_txt}</td>"
+                f"<td class='{st_cls}'>{escape(st_v)}</td>"
+                f"</tr>"
+            )
+
+        fem_rows_html: List[str] = []
+        mu_col_key = next((c for c in midas_context.get("fem_rebar_columns", []) if str(c).startswith("FEM Mu*")), f"FEM Mu* ({m_lbl}/m)")
+        for r in midas_context.get("fem_rebar_rows", []):
+            mu_txt = _fmt_opt_num(r.get(mu_col_key), ",.1f")
+            as_txt = _fmt_opt_num(r.get("FEM 필요 As (mm²/m)"), ",.0f")
+            st_v = str(r.get("판정") or "-")
+            st_cls = "st-ok" if st_v == "OK" else "st-ng"
+            fem_rows_html.append(
+                f"<tr>"
+                f"<td class='td-ro g-end'>{escape(str(r.get('검토 면 (방향)', '')))}</td>"
+                f"<td>{mu_txt}</td>"
+                f"<td class='td-l' style='font-size:8.2px;'>{escape(str(r.get('지배 요소 / 영역', '-')))}</td>"
+                f"<td>{as_txt}</td>"
+                f"<td>{escape(str(r.get('기본 배근 (As)', '-')))}</td>"
+                f"<td class='td-l'>{escape(str(r.get('2차 FEM 보강근 (ADD)', '-')))}</td>"
+                f"<td class='{st_cls}'>{escape(st_v)}</td>"
+                f"</tr>"
+            )
+
+        screenshot_html = ""
+        if midas_screenshot_data_uri:
+            screenshot_html = (
+                f'<div class="report-sec keep-together" style="margin-top:6px;">'
+                f'<div class="sec-title">■ 3. 첨부: MIDAS GEN NX 해석 화면 캡처</div>'
+                f'<div class="fig-box" style="text-align:center; padding:6px;">'
+                f'<img src="{midas_screenshot_data_uri}" style="max-width:100%; max-height:190px; object-fit:contain;"/>'
+                f'</div></div>'
+            )
+
+        sp_lbl = "압축전담 무인장(COMP, Dz-)" if m_meta.get("spring_type") == "COMP" else "선형 탄성(LINEAR)"
+        ang_lbl = "8방위(0°~315°)" if m_meta.get("ang_mode") == "8dir" else "2방위(0°·45°)"
+        midas_appendix_html = f"""
+<div class="sheet appendix-sheet">
+  <div class="disclaimer-strip">⚠️ {escape(consts.disclaimer_text)}</div>
+  <div class="doc-header">
+    <div>
+      <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
+      <div style="font-size:9.8px; color:#64748b; font-weight:700; margin-top:2px;">{escape(site_name)} · {escape(crane_desc)}</div>
+    </div>
+    <div style="font-size:13.0px; font-weight:900; color:#14233c;">[별첨 3] MIDAS GEN NX 2차 유한요소(Plate+Spring) 정밀해석 컨투어 · 검증</div>
+  </div>
+
+  <div class="cond-bar" style="margin-bottom:7px;">
+    • <b>FEM 모델링:</b> Thick Plate <b>{m_meta.get('n_elems', 0)}요소</b> / <b>{m_meta.get('n_nodes', 0)}절점</b> (간격 {m_meta.get('mesh_size_m', 0.5):.2f}m, 면적 {m_meta.get('total_area_m2', 0):.1f}m²)
+    <span class="cond-sep">|</span>
+    <b>지반스프링:</b> {sp_lbl}, kv={m_meta.get('kv_kN_per_m3', 0):,.0f} kN/m³ (kh/kv={m_meta.get('kh_ratio', 0.25):.2f})<br>
+    • <b>하중·추출:</b> 마스트 4모서리 픽싱앵글 정착폭 패치 분산 · {ang_lbl} (사용 {m_meta.get('n_svc_lc', 0)} / 계수 {m_meta.get('n_ult_lc', 0)}건)
+    <span class="cond-sep">|</span>
+    Wood-Armer={'적용' if m_meta.get('use_wood_armer', True) else '미적용'} · {escape(str(m_meta.get('pf_filter_mode', '-')))}
+  </div>
+
+  {contour_grid_html}
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 1. Phase 1 (강체 2D 무인장) vs Phase 2 (MIDAS GEN NX Plate+Spring) 정합성 비교</div>
+    <table>
+      <colgroup>
+        <col style="width:30%;"><col style="width:10%;"><col style="width:15%;"><col style="width:16%;"><col style="width:11%;"><col style="width:18%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">비교 항목</th><th>단위</th><th>Phase 1 (강체)</th><th>Phase 2 (GEN NX)</th><th>차이 (%)</th><th>검토 상태</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(comp_rows_html)}</tbody>
+    </table>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 2. 2차 FEM 판요소(PLATEFORCEUL) KDS 14 20 70 유효 설계대 휨철근 · 보강근(ADD) 최종 판정</div>
+    <table>
+      <colgroup>
+        <col style="width:15%;"><col style="width:10%;"><col style="width:24%;"><col style="width:10%;"><col style="width:14%;"><col style="width:19%;"><col style="width:8%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">검토 면</th><th>{escape(mu_col_key)}</th><th>지배 단면 / 영역</th><th>필요 As</th><th>기본 배근</th><th>보강근 (ADD)</th><th>판정</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(fem_rows_html)}</tbody>
+    </table>
+  </div>
+  {screenshot_html}
+</div>"""
+
     gov_in = max(cl.active_in_service_cases(), key=lambda c: abs(c.M_overturning_kNm))
     gov_out = max(cl.active_out_of_service_cases(), key=lambda c: abs(c.M_overturning_kNm))
     combo_header_note = (
@@ -443,6 +651,17 @@ def build_spread_opinion_report(
         if dc.include_conservative_16_combo
         else ""
     )
+
+    midas_badge_html = (
+        ' · <span style="color:#0a4f4d; font-weight:800;">MIDAS GEN NX 2차 FEM 검증 반영</span>'
+        if midas_adopted
+        else ""
+    )
+    print_hint_appendix = ""
+    if include_appendix_plots:
+        print_hint_appendix += " + 별첨 1(접지압 평면도·360° 포락도·각도표) + 별첨 2(KDS 항목별 OK/NG 근거)"
+    if midas_appendix_html:
+        print_hint_appendix += " + 별첨 3(MIDAS GEN NX FEM 컨투어·검증표)"
 
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -453,7 +672,7 @@ def build_spread_opinion_report(
 </head>
 <body>
 <div class="print-bar">
-  <span class="print-hint">📄 구성: 갑지(확정 기초판 규격·지내력·배근 요약){' + 별첨 1(접지압 평면도·360° 포락도·각도표) + 별첨 2(KDS 항목별 OK/NG 근거)' if include_appendix_plots else ''}</span>
+  <span class="print-hint">📄 구성: 갑지(확정 기초판 규격·지내력·배근 요약){print_hint_appendix}</span>
   <button class="print-btn" onclick="window.print()">🖨️ A4 세로 인쇄 / PDF 저장</button>
 </div>
 
@@ -462,7 +681,7 @@ def build_spread_opinion_report(
   <div class="doc-header">
     <div>
       <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
-      <div style="font-size:9.8px; color:#64748b; font-weight:600; margin-top:2px;">KDS 11 50 05 / KDS 14 20 기준 적용 · 단위계: {escape(us.force)} / {escape(us.dist)}{combo_header_note}</div>
+      <div style="font-size:9.8px; color:#64748b; font-weight:600; margin-top:2px;">KDS 11 50 05 / KDS 14 20 기준 적용 · 단위계: {escape(us.force)} / {escape(us.dist)}{combo_header_note}{midas_badge_html}</div>
     </div>
     <div class="doc-title">구 조 검 토 의 견 서</div>
   </div>
@@ -587,7 +806,7 @@ def build_spread_opinion_report(
       <b>유효접지율</b> = 가동 {evaluation.governing_in_service_contact_ratio*100:.1f}% / 비가동 {evaluation.governing_out_service_contact_ratio*100:.1f}%
       <span class="cond-sep">|</span>
       <b>전도·활동 FS</b> = {evaluation.governing_out_service_fs_ot:.2f} / {evaluation.governing_fs_sliding:.2f}<br>
-      ※ 항목별 OK/NG 판정표 및 상세 산정근거는 <b>[별첨 1·2]</b> 참조
+      ※ 항목별 OK/NG 판정표 및 상세 산정근거는 <b>[{'별첨 1·2·3' if midas_appendix_html else '별첨 1·2'}]</b> 참조
     </div>
   </div>
 
@@ -615,6 +834,7 @@ def build_spread_opinion_report(
 </div>
 
 {appendix_html}
+{midas_appendix_html}
 {_IFRAME_AUTOFIT_SCRIPT}
 </body>
 </html>"""

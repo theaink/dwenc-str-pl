@@ -9,7 +9,7 @@ from __future__ import annotations
 from html import escape
 import json
 import math
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from modules.tower_crane_pile.engine.constants import DesignConstants, load_design_constants
 from modules.tower_crane_pile.engine.spread_footing import SpreadComboSummary, SpreadFootingEvaluation
@@ -989,3 +989,260 @@ renderAll();
 </script>
 </body>
 </html>"""
+
+
+def _fem_contour_color(ratio: float, palette: str = "moment") -> str:
+    """FEM 컨투어 비율(0..1)을 MIDAS 스타일 기술도면 색상으로 매핑."""
+    if ratio <= 1e-6:
+        return "#f8fafc"
+    t_all = max(0.0, min(1.0, float(ratio)))
+    if palette == "bearing":
+        # 0: #e0f2fe -> 0.35: #2dd4bf -> 0.70: #facc15 -> 1.0: #ef4444
+        stops = [
+            (0.00, (224, 242, 254)),
+            (0.35, (45, 212, 191)),
+            (0.70, (250, 204, 21)),
+            (1.00, (239, 68, 68)),
+        ]
+    elif palette == "top_moment":
+        # 상부 인장: #eff6ff -> #60a5fa -> #8b5cf6 -> #db2777
+        stops = [
+            (0.00, (239, 246, 255)),
+            (0.35, (96, 165, 250)),
+            (0.70, (139, 92, 246)),
+            (1.00, (219, 39, 119)),
+        ]
+    else:
+        # 하부 휨모멘트: #ecfdf5 -> #34d399 -> #f59e0b -> #dc2626
+        stops = [
+            (0.00, (236, 253, 245)),
+            (0.35, (52, 211, 153)),
+            (0.70, (245, 158, 11)),
+            (1.00, (220, 38, 38)),
+        ]
+    for idx in range(len(stops) - 1):
+        s0, c0 = stops[idx]
+        s1, c1 = stops[idx + 1]
+        if t_all <= s1 or idx == len(stops) - 2:
+            f = 0.0 if s1 <= s0 else max(0.0, min(1.0, (t_all - s0) / (s1 - s0)))
+            rr = int(round(c0[0] + (c1[0] - c0[0]) * f))
+            gg = int(round(c0[1] + (c1[1] - c0[1]) * f))
+            bb = int(round(c0[2] + (c1[2] - c0[2]) * f))
+            return f"#{rr:02x}{gg:02x}{bb:02x}"
+    return "#dc2626"
+
+
+def build_spread_midas_contour_svg(
+    *,
+    evaluation: SpreadFootingEvaluation,
+    design_input: AutoDesignInput,
+    cells: List[Dict[str, float]],
+    title: str,
+    subtitle: str,
+    unit_label: str,
+    max_val_disp: float,
+    max_xy_m: tuple[float, float],
+    scale_ref_disp: float,
+    val_converter: Any = None,
+    palette: str = "moment",
+    svg_width: int = 340,
+    svg_height: int = 350,
+    uid: str = "tc_fem_ct",
+) -> str:
+    """MIDAS GEN NX 해석 결과(요소별 접지압 또는 상·하부 휨모멘트) 벡터 SVG 컨투어 도면 생성."""
+    geom = evaluation.geometry
+    Wmx, Wmy = design_input.crane_loads.effective_mast_dims_m()
+    poly_verts = geom.resolved_cap_polygon_xy_m
+    xmin_b, xmax_b, ymin_b, ymax_b = geom.cap_bbox_xy_m
+    span_bx = max(xmax_b - xmin_b, 1e-6)
+    span_by = max(ymax_b - ymin_b, 1e-6)
+    mid_x = 0.5 * (xmin_b + xmax_b)
+    mid_y = 0.5 * (ymin_b + ymax_b)
+
+    pad_t = 44.0
+    pad_b = 54.0
+    pad_lr = 24.0
+    avail_w = svg_width - 2.0 * pad_lr
+    avail_h = svg_height - pad_t - pad_b
+    scale = min(avail_w / span_bx, avail_h / span_by)
+    cx_box = svg_width * 0.5
+    cy_box = pad_t + avail_h * 0.5
+
+    def tx(xm: float) -> float:
+        return cx_box + (xm - mid_x) * scale
+
+    def ty(ym: float) -> float:
+        return cy_box - (ym - mid_y) * scale
+
+    denom = max(float(scale_ref_disp), float(max_val_disp), 1e-6)
+    grad_stops = (
+        ('<stop offset="0%" stop-color="#e0f2fe"/>'
+         '<stop offset="35%" stop-color="#2dd4bf"/>'
+         '<stop offset="70%" stop-color="#facc15"/>'
+         '<stop offset="100%" stop-color="#ef4444"/>')
+        if palette == "bearing"
+        else (
+            '<stop offset="0%" stop-color="#eff6ff"/>'
+            '<stop offset="35%" stop-color="#60a5fa"/>'
+            '<stop offset="70%" stop-color="#8b5cf6"/>'
+            '<stop offset="100%" stop-color="#db2777"/>'
+        )
+        if palette == "top_moment"
+        else (
+            '<stop offset="0%" stop-color="#ecfdf5"/>'
+            '<stop offset="35%" stop-color="#34d399"/>'
+            '<stop offset="70%" stop-color="#f59e0b"/>'
+            '<stop offset="100%" stop-color="#dc2626"/>'
+        )
+    )
+
+    parts: List[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {svg_width} {svg_height}" '
+        f'style="width:100%; height:auto; display:block; background:#ffffff; border-radius:8px; border:1px solid #e2e8f0; '
+        f'font-family:\'Pretendard\',\'Malgun Gothic\',sans-serif;">',
+        "<defs>",
+        f'<linearGradient id="{uid}_grad" x1="0%" y1="0%" x2="100%" y2="0%">{grad_stops}</linearGradient>',
+        "</defs>",
+        f'<rect x="0" y="0" width="{svg_width}" height="36" fill="#f8fafc"/>',
+        f'<line x1="0" y1="36" x2="{svg_width}" y2="36" stroke="#e2e8f0" stroke-width="1"/>',
+        f'<text x="10" y="15" font-size="10.2" font-weight="800" fill="#0f172a">{escape(title)}</text>',
+        f'<text x="10" y="29" font-size="8.3" font-weight="600" fill="#64748b">{escape(subtitle)}</text>',
+        f'<text x="{svg_width - 10}" y="15" text-anchor="end" font-size="9.2" font-weight="800" fill="#b91c1c">'
+        f'MAX {max_val_disp:,.1f} {escape(unit_label)}</text>',
+    ]
+
+    # Plate element cells
+    for c in cells:
+        raw_v = float(c.get("val", 0.0))
+        disp_v = float(val_converter(raw_v)) if val_converter else raw_v
+        x_px0 = tx(float(c["x0"]))
+        x_px1 = tx(float(c["x1"]))
+        y_px0 = ty(float(c["y1"]))
+        y_px1 = ty(float(c["y0"]))
+        w_px = max(0.5, x_px1 - x_px0)
+        h_px = max(0.5, y_px1 - y_px0)
+        fill = _fem_contour_color(disp_v / denom, palette=palette) if disp_v > 1e-6 else "#f1f5f9"
+        parts.append(
+            f'<rect x="{x_px0:.2f}" y="{y_px0:.2f}" width="{w_px:.2f}" height="{h_px:.2f}" '
+            f'fill="{fill}" stroke="#cbd5e1" stroke-width="0.45"/>'
+        )
+
+    # Footing outer polygon
+    poly_svg_str = " ".join(f"{tx(px):.2f},{ty(py):.2f}" for px, py in poly_verts)
+    parts.append(f'<polygon points="{poly_svg_str}" fill="none" stroke="#0f172a" stroke-width="1.8"/>')
+
+    # Rotated/offset Mast outline
+    mast_corners = geom.mast_corner_coords_xy_m(Wmx, Wmy)
+    mast_str = " ".join(f"{tx(px):.2f},{ty(py):.2f}" for px, py in mast_corners)
+    parts.append(
+        f'<polygon points="{mast_str}" fill="#ffffff" fill-opacity="0.42" stroke="#0f172a" stroke-width="1.3" stroke-dasharray="3,2"/>'
+    )
+    for lx_m, ly_m in mast_corners:
+        parts.append(f'<circle cx="{tx(lx_m):.2f}" cy="{ty(ly_m):.2f}" r="2.2" fill="#0f172a"/>')
+
+    # Peak value marker
+    if max_val_disp > 1e-6:
+        px_m = tx(float(max_xy_m[0]))
+        py_m = ty(float(max_xy_m[1]))
+        parts.append(
+            f'<circle cx="{px_m:.2f}" cy="{py_m:.2f}" r="5.2" fill="#ffffff" fill-opacity="0.9" stroke="#dc2626" stroke-width="1.8"/>'
+            f'<circle cx="{px_m:.2f}" cy="{py_m:.2f}" r="2.0" fill="#dc2626"/>'
+        )
+
+    # Bottom colorbar
+    bar_y = svg_height - 34.0
+    bar_x = 18.0
+    bar_w = svg_width - 36.0
+    parts.append(
+        f'<rect x="{bar_x:.1f}" y="{bar_y:.1f}" width="{bar_w:.1f}" height="9" rx="3" '
+        f'fill="url(#{uid}_grad)" stroke="#cbd5e1" stroke-width="0.7"/>'
+        f'<text x="{bar_x:.1f}" y="{bar_y + 21:.1f}" font-size="8.4" font-weight="700" fill="#475569">0</text>'
+        f'<text x="{bar_x + 0.5 * bar_w:.1f}" y="{bar_y + 21:.1f}" text-anchor="middle" font-size="8.4" font-weight="700" fill="#475569">'
+        f'{0.5 * denom:,.1f}</text>'
+        f'<text x="{bar_x + bar_w:.1f}" y="{bar_y + 21:.1f}" text-anchor="end" font-size="8.4" font-weight="800" fill="#0f172a">'
+        f'{denom:,.1f} {escape(unit_label)}</text>'
+    )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def build_spread_midas_contour_pack_svgs(
+    evaluation: SpreadFootingEvaluation,
+    design_input: AutoDesignInput,
+    contour_data: Dict[str, Any],
+    unit_sys: Optional[UnitSystem] = None,
+    svg_width: int = 330,
+    svg_height: int = 335,
+    uid_prefix: str = "tc_fem",
+) -> Dict[str, Optional[str]]:
+    """MIDAS GEN NX 해석 결과 기반 3종 벡터 컨투어(접지압 q · 하부 휨모멘트 · 상부 휨모멘트) SVG 생성."""
+    us = unit_sys or UnitSystem()
+    s_lbl = us.bearing_label
+    m_lbl = f"{us.moment_label}/m"
+    result: Dict[str, Optional[str]] = {
+        "bearing_svg": None,
+        "bot_moment_svg": None,
+        "top_moment_svg": None,
+    }
+
+    if contour_data.get("has_bearing") and contour_data.get("bearing_cells"):
+        q_max_disp = us.kPa_to_bearing(float(contour_data.get("q_max_kPa", 0.0)))
+        qa_disp = us.kPa_to_bearing(evaluation.soil.allowable_bearing_kPa)
+        settle_mm = float(contour_data.get("settle_max_mm", 0.0))
+        gov_lc = str(contour_data.get("gov_disp_lc", "-"))
+        result["bearing_svg"] = build_spread_midas_contour_svg(
+            evaluation=evaluation,
+            design_input=design_input,
+            cells=contour_data["bearing_cells"],
+            title="① 지반 접지압 (q = kv·δz)",
+            subtitle=f"지배 {gov_lc} · 최대 침하 {settle_mm:.2f} mm",
+            unit_label=s_lbl,
+            max_val_disp=q_max_disp,
+            max_xy_m=contour_data.get("q_max_xy_m", (0.0, 0.0)),
+            scale_ref_disp=max(qa_disp, q_max_disp, 1.0),
+            val_converter=us.kPa_to_bearing,
+            palette="bearing",
+            svg_width=svg_width,
+            svg_height=svg_height,
+            uid=f"{uid_prefix}_q",
+        )
+
+    if contour_data.get("has_moments") and contour_data.get("bot_moment_cells"):
+        b_max_disp = us.kNm_to_moment(float(contour_data.get("bot_max_kNm_m", 0.0)))
+        t_max_disp = us.kNm_to_moment(float(contour_data.get("top_max_kNm_m", 0.0)))
+        b_eid = contour_data.get("bot_max_eid")
+        t_eid = contour_data.get("top_max_eid")
+        result["bot_moment_svg"] = build_spread_midas_contour_svg(
+            evaluation=evaluation,
+            design_input=design_input,
+            cells=contour_data["bot_moment_cells"],
+            title="② 하부 휨모멘트 (Mu,bot*)",
+            subtitle=f"전 계수조합 포락 · 국부최대 Elem #{b_eid}" if b_eid else "전 계수조합 포락",
+            unit_label=m_lbl,
+            max_val_disp=b_max_disp,
+            max_xy_m=contour_data.get("bot_max_xy_m", (0.0, 0.0)),
+            scale_ref_disp=max(b_max_disp, 1.0),
+            val_converter=us.kNm_to_moment,
+            palette="moment",
+            svg_width=svg_width,
+            svg_height=svg_height,
+            uid=f"{uid_prefix}_mb",
+        )
+        result["top_moment_svg"] = build_spread_midas_contour_svg(
+            evaluation=evaluation,
+            design_input=design_input,
+            cells=contour_data["top_moment_cells"],
+            title="③ 상부 휨모멘트 (Mu,top*)",
+            subtitle=f"전 계수조합 포락 · 국부최대 Elem #{t_eid}" if t_eid else "전 계수조합 포락",
+            unit_label=m_lbl,
+            max_val_disp=t_max_disp,
+            max_xy_m=contour_data.get("top_max_xy_m", (0.0, 0.0)),
+            scale_ref_disp=max(t_max_disp, 1.0),
+            val_converter=us.kNm_to_moment,
+            palette="top_moment",
+            svg_width=svg_width,
+            svg_height=svg_height,
+            uid=f"{uid_prefix}_mt",
+        )
+
+    return result

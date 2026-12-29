@@ -11,6 +11,7 @@ from modules.tower_crane_pile.adapters.midas_gen_nx import (
     MidasGenNxAdapter,
     SpreadMidasConfig,
     build_phase1_vs_midas_comparison,
+    build_spread_midas_report_context,
     build_spread_phase1_vs_midas_comparison,
     compute_phc_vertical_spring_kv,
     default_spread_kv_kN_per_m3,
@@ -612,3 +613,45 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
     assert float(row_tx["FEM Mu* (kN·m/m)"]) < 260.0
     assert row_tx["판정"] == "OK"
     assert add_strip_sum["any_add_needed"] is False
+
+    # 16. MIDAS GEN NX contour extraction + report context + A4 opinion report Appendix 3 integration
+    from modules.tower_crane_pile.reports.spread_opinion_report import build_spread_opinion_report
+    from modules.tower_crane_pile.visuals.spread_view import build_spread_midas_contour_pack_svgs
+
+    midas_ctx = build_spread_midas_report_context(
+        design_input=default_input,
+        evaluation=ev,
+        bundle=bundle,
+        displacement_resp=mock_disp,
+        plateforce_resp=pf_multi_strip,
+        unit_sys=us,
+        use_wood_armer=True,
+    )
+    assert midas_ctx["has_results"] is True
+    assert midas_ctx["contour_data"]["has_bearing"] is True
+    assert midas_ctx["contour_data"]["has_moments"] is True
+    assert midas_ctx["final_rebar"]["any_add_needed"] is False
+
+    svgs_pack = build_spread_midas_contour_pack_svgs(
+        evaluation=ev,
+        design_input=default_input,
+        contour_data=midas_ctx["contour_data"],
+        unit_sys=us,
+    )
+    assert svgs_pack["bearing_svg"] and "<svg" in svgs_pack["bearing_svg"]
+    assert svgs_pack["bot_moment_svg"] and "<svg" in svgs_pack["bot_moment_svg"]
+    assert svgs_pack["top_moment_svg"] and "<svg" in svgs_pack["top_moment_svg"]
+
+    html_rep = build_spread_opinion_report(
+        project={"site_name": "테스트 현장"},
+        design_input=default_input,
+        evaluation=ev,
+        unit_sys=us,
+        midas_context=midas_ctx,
+        adopt_midas_rebar=True,
+        include_midas_appendix=True,
+    )
+    assert "[별첨 3]" in html_rep
+    assert "MIDAS GEN NX 2차 FEM 검증 반영" in html_rep
+    assert "그림 3. 지반 접지압" in html_rep
+    assert "그림 4. 하부 휨모멘트" in html_rep

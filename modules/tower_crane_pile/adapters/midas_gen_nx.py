@@ -152,7 +152,10 @@ class SpreadMidasModelBundle(BaseModel):
     footing_node_ids: list[int]
     cap_plate_elem_ids: list[int]
     node_tributary_areas_m2: dict[int, float]
+    node_xy_m: dict[int, tuple[float, float]] = Field(default_factory=dict)
     elem_centers_xy_m: dict[int, tuple[float, float]] = Field(default_factory=dict)
+    elem_bounds_xy_m: dict[int, tuple[float, float, float, float]] = Field(default_factory=dict)
+    elem_node_ids: dict[int, tuple[int, int, int, int]] = Field(default_factory=dict)
     total_area_m2: float
     static_load_case_names: list[str]
     service_lc_names: list[str]
@@ -1319,6 +1322,8 @@ class MidasGenNxAdapter:
         cap_plate_elem_ids: list[int] = []
         node_trib_area: dict[int, float] = {nid: 0.0 for nid in footing_node_ids}
         elem_centers_xy_m: dict[int, tuple[float, float]] = {}
+        elem_bounds_xy_m: dict[int, tuple[float, float, float, float]] = {}
+        elem_node_ids: dict[int, tuple[int, int, int, int]] = {}
         total_area_m2 = 0.0
         next_elem_id = 1
         for ix, iy, cell_area in active_cells:
@@ -1341,6 +1346,13 @@ class MidasGenNxAdapter:
                 round(0.5 * (x_grid[ix] + x_grid[ix + 1]), 4),
                 round(0.5 * (y_grid[iy] + y_grid[iy + 1]), 4),
             )
+            elem_bounds_xy_m[eid] = (
+                round(float(x_grid[ix]), 4),
+                round(float(y_grid[iy]), 4),
+                round(float(x_grid[ix + 1]), 4),
+                round(float(y_grid[iy + 1]), 4),
+            )
+            elem_node_ids[eid] = (n_bl, n_br, n_tr, n_tl)
             quarter_area = 0.25 * cell_area
             node_trib_area[n_bl] += quarter_area
             node_trib_area[n_br] += quarter_area
@@ -1713,7 +1725,10 @@ class MidasGenNxAdapter:
             footing_node_ids=footing_node_ids,
             cap_plate_elem_ids=cap_plate_elem_ids,
             node_tributary_areas_m2={nid: round(a, 6) for nid, a in node_trib_area.items()},
+            node_xy_m={nid: (round(xy[0], 4), round(xy[1], 4)) for nid, xy in node_xy_m.items()},
             elem_centers_xy_m=elem_centers_xy_m,
+            elem_bounds_xy_m=elem_bounds_xy_m,
+            elem_node_ids=elem_node_ids,
             total_area_m2=total_area_m2,
             static_load_case_names=static_lc_names,
             service_lc_names=svc_lc_names,
@@ -2703,6 +2718,7 @@ def evaluate_spread_fem_add_rebar(
     rows: list[dict[str, Any]] = []
     any_add_needed = False
     add_recommendations: list[str] = []
+    face_results: dict[str, dict[str, Any]] = {}
 
     for f_key, label, is_top, d_m, base_spec in face_specs:
         base_area_pm, base_sp_mm = _parse_base_rebar_spec(base_spec)
@@ -2743,10 +2759,12 @@ def evaluate_spread_fem_add_rebar(
         deficit_tension_N = max(0.0, req_tension_N - base_tension_N)
         deficit_as_equiv = deficit_tension_N / max(fy_main, 1.0)
 
+        add_spec_clean = ""
         if mu_kNm > phi_mn_max + 1e-6:
             add_txt = "⚠️ 단면 휨상한(φMn,max) 초과 — 기초판 두께 증대 필요"
             status_txt = "두께 부족"
             any_add_needed = True
+            add_spec_clean = "두께 증대 필요"
             add_recommendations.append(f"{label}: 단면 휨상한 초과 ({us.kNm_to_moment(mu_kNm):,.1f} > {us.kNm_to_moment(phi_mn_max):,.1f} {m_lbl}/m)")
         elif deficit_tension_N <= 1e-3:
             add_txt = "✅ 기본 배근 충분 (ADD 불필요)"
@@ -2762,10 +2780,21 @@ def evaluate_spread_fem_add_rebar(
             add_txt = f"⚠️ {add_spec}"
             status_txt = "ADD 보강"
             any_add_needed = True
+            add_spec_clean = add_spec.split(" (")[0].strip() if " (" in add_spec else add_spec
             zone_tag = f" [{peak['zone_txt']}]" if peak["zone_txt"] != "-" else ""
             add_recommendations.append(f"{label}{zone_tag}: {add_spec} 추가 (기본 {base_short} 사이 배근)")
 
         loc_str = f"{peak['elem_txt']} ({peak['zone_txt']})" if peak["zone_txt"] != "-" else peak["elem_txt"]
+        face_results[f_key] = {
+            "label": label,
+            "base_short": base_short,
+            "mu_kNm_per_m": round(mu_kNm, 2),
+            "as_req_mm2_per_m": round(as_req_main, 1),
+            "deficit_as_mm2_per_m": round(deficit_as_equiv, 1),
+            "add_spec": add_spec_clean,
+            "status": status_txt,
+            "loc_str": loc_str,
+        }
         rows.append(
             {
                 "검토 면 (방향)": label,
@@ -2786,5 +2815,277 @@ def evaluate_spread_fem_add_rebar(
         "any_add_needed": any_add_needed,
         "add_recommendations": add_recommendations,
         "pf_filter_mode": pf_filter_mode,
+        "face_results": face_results,
     }
     return pd.DataFrame(rows), summary
+
+
+def extract_spread_midas_contour_data(
+    bundle: SpreadMidasModelBundle,
+    kv_kN_per_m3: float,
+    displacement_resp: dict[str, Any] | None = None,
+    plateforce_resp: dict[str, Any] | None = None,
+    use_wood_armer: bool = True,
+) -> dict[str, Any]:
+    """MIDAS GEN NX /post/TABLE 응답(DISPLACEMENTG, PLATEFORCEUL)에서
+    A4 벡터 SVG 컨투어 렌더링용 요소별 접지압(q=kv·δz) 및 상·하부 휨모멘트(Mu*) 셀 데이터 추출 (SI 단위).
+    """
+    out: dict[str, Any] = {
+        "has_bearing": False,
+        "has_moments": False,
+        "gov_disp_lc": "-",
+        "q_max_kPa": 0.0,
+        "settle_max_mm": 0.0,
+        "q_max_xy_m": (0.0, 0.0),
+        "bearing_cells": [],
+        "bot_max_kNm_m": 0.0,
+        "bot_max_xy_m": (0.0, 0.0),
+        "bot_max_eid": None,
+        "bot_moment_cells": [],
+        "top_max_kNm_m": 0.0,
+        "top_max_xy_m": (0.0, 0.0),
+        "top_max_eid": None,
+        "top_moment_cells": [],
+        "pf_filter_mode": "대기",
+    }
+
+    elem_bounds = bundle.elem_bounds_xy_m
+    if not elem_bounds and bundle.elem_centers_xy_m:
+        dx_m, dy_m = _reconstruct_grid_cell_widths(bundle.elem_centers_xy_m)
+        elem_bounds = {
+            eid: (
+                round(xc - 0.5 * dx_m.get(round(xc, 4), 0.5), 4),
+                round(yc - 0.5 * dy_m.get(round(yc, 4), 0.5), 4),
+                round(xc + 0.5 * dx_m.get(round(xc, 4), 0.5), 4),
+                round(yc + 0.5 * dy_m.get(round(yc, 4), 0.5), 4),
+            )
+            for eid, (xc, yc) in bundle.elem_centers_xy_m.items()
+        }
+
+    # 1) 지반 접지압 컨투어 (DISPLACEMENTG 지배 사용하중 케이스 기준 q = kv · max(0, -dz))
+    if displacement_resp and elem_bounds:
+        df_disp_raw, u_disp = parse_post_table_response(displacement_resp)
+        df_disp = _filter_service_rows(df_disp_raw)
+        c_dz = _find_col(df_disp, ["DZ", "Dz"])
+        c_node = _find_col(df_disp, ["Node", "NODE"])
+        c_load = _find_col(df_disp, ["Load", "LOAD", "LC"])
+        if c_dz and c_node and not df_disp.empty:
+            dz_s = pd.to_numeric(df_disp[c_dz], errors="coerce")
+            valid = dz_s.notna()
+            if valid.any():
+                df_v = df_disp.loc[valid].copy()
+                dz_m_arr = np.array([u_disp.dist_to_m(v) for v in dz_s[valid].to_numpy(dtype=float)], dtype=float)
+                df_v["_dz_m"] = dz_m_arr
+                idx_min_dz = int(np.argmin(dz_m_arr))
+                gov_lc = str(df_v.iloc[idx_min_dz][c_load]) if c_load else "ALL"
+                df_gov = df_v[df_v[c_load].astype(str) == gov_lc] if c_load else df_v
+
+                node_q_map: dict[int, float] = {}
+                max_q_node = 0.0
+                max_q_xy = (0.0, 0.0)
+                for n_raw, dz_m in zip(df_gov[c_node], df_gov["_dz_m"]):
+                    try:
+                        nid = int(float(n_raw))
+                    except (TypeError, ValueError):
+                        continue
+                    q_val = max(0.0, -float(dz_m)) * float(kv_kN_per_m3)
+                    node_q_map[nid] = q_val
+                    if q_val >= max_q_node:
+                        max_q_node = q_val
+                        if nid in bundle.node_xy_m:
+                            max_q_xy = bundle.node_xy_m[nid]
+
+                bearing_cells: list[dict[str, float]] = []
+                for eid, (x0, y0, x1, y1) in elem_bounds.items():
+                    nids_e = bundle.elem_node_ids.get(eid)
+                    if nids_e:
+                        q_vals = [node_q_map[n] for n in nids_e if n in node_q_map]
+                        q_cell = sum(q_vals) / len(q_vals) if q_vals else 0.0
+                    else:
+                        q_cell = 0.0
+                    bearing_cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(q_cell, 2)})
+
+                if bearing_cells and max_q_node > 1e-6:
+                    out["has_bearing"] = True
+                    out["gov_disp_lc"] = gov_lc
+                    out["q_max_kPa"] = round(max_q_node, 2)
+                    out["settle_max_mm"] = round((max_q_node / max(float(kv_kN_per_m3), 1e-6)) * 1000.0, 2)
+                    out["q_max_xy_m"] = max_q_xy
+                    out["bearing_cells"] = bearing_cells
+
+    # 2) 상·하부 휨모멘트 포락 컨투어 (PLATEFORCEUL 전 계수하중케이스 요소별 포락)
+    if plateforce_resp and elem_bounds:
+        df_pf_raw, u_pf = parse_post_table_response(plateforce_resp)
+        df_pf, pf_mode = _filter_plateforce_center_rows(df_pf_raw)
+        out["pf_filter_mode"] = pf_mode
+        c_elem = _find_col(df_pf, ["Elem", "ELEM", "Element"])
+        c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
+        c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
+        c_mxy = _find_col(df_pf, ["Mxy", "MXY"])
+        if c_elem and not df_pf.empty and (c_mxx or c_myy):
+            n_r = len(df_pf)
+            mxx_s = pd.to_numeric(df_pf[c_mxx], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_mxx else np.zeros(n_r)
+            myy_s = pd.to_numeric(df_pf[c_myy], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_myy else np.zeros(n_r)
+            mxy_s = pd.to_numeric(df_pf[c_mxy], errors="coerce").fillna(0.0).to_numpy(dtype=float) if c_mxy else np.zeros(n_r)
+
+            mxx_k = np.array([u_pf.force_to_kN(v) for v in mxx_s], dtype=float)
+            myy_k = np.array([u_pf.force_to_kN(v) for v in myy_s], dtype=float)
+            mxy_a = np.array([abs(u_pf.force_to_kN(v)) for v in mxy_s], dtype=float) if use_wood_armer else np.zeros(n_r)
+
+            bot_env_arr = np.maximum(np.maximum(0.0, mxx_k + mxy_a), np.maximum(0.0, myy_k + mxy_a))
+            top_env_arr = np.maximum(np.maximum(0.0, -mxx_k + mxy_a), np.maximum(0.0, -myy_k + mxy_a))
+
+            elem_bot_max: dict[int, float] = {}
+            elem_top_max: dict[int, float] = {}
+            for idx_r, raw_el in enumerate(df_pf[c_elem]):
+                try:
+                    eid = int(float(raw_el))
+                except (TypeError, ValueError):
+                    continue
+                if eid not in elem_bounds:
+                    continue
+                bv = float(bot_env_arr[idx_r])
+                tv = float(top_env_arr[idx_r])
+                if bv > elem_bot_max.get(eid, -1.0):
+                    elem_bot_max[eid] = bv
+                if tv > elem_top_max.get(eid, -1.0):
+                    elem_top_max[eid] = tv
+
+            bot_cells: list[dict[str, float]] = []
+            top_cells: list[dict[str, float]] = []
+            b_peak, b_xy, b_eid = 0.0, (0.0, 0.0), None
+            t_peak, t_xy, t_eid = 0.0, (0.0, 0.0), None
+            for eid, (x0, y0, x1, y1) in elem_bounds.items():
+                bv = elem_bot_max.get(eid, 0.0)
+                tv = elem_top_max.get(eid, 0.0)
+                bot_cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(bv, 2)})
+                top_cells.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "val": round(tv, 2)})
+                cx_e, cy_e = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+                if bv >= b_peak:
+                    b_peak, b_xy, b_eid = bv, (cx_e, cy_e), eid
+                if tv >= t_peak:
+                    t_peak, t_xy, t_eid = tv, (cx_e, cy_e), eid
+
+            if bot_cells:
+                out["has_moments"] = True
+                out["bot_max_kNm_m"] = round(b_peak, 2)
+                out["bot_max_xy_m"] = b_xy
+                out["bot_max_eid"] = b_eid
+                out["bot_moment_cells"] = bot_cells
+                out["top_max_kNm_m"] = round(t_peak, 2)
+                out["top_max_xy_m"] = t_xy
+                out["top_max_eid"] = t_eid
+                out["top_moment_cells"] = top_cells
+
+    return out
+
+
+def build_spread_midas_report_context(
+    design_input: AutoDesignInput,
+    evaluation: SpreadFootingEvaluation,
+    bundle: SpreadMidasModelBundle,
+    displacement_resp: dict[str, Any] | None = None,
+    plateforce_resp: dict[str, Any] | None = None,
+    unit_sys: UnitSystem | None = None,
+    constants: DesignConstants | None = None,
+    use_wood_armer: bool = True,
+) -> dict[str, Any]:
+    """MIDAS GEN NX 2차 FEM 해석 결과(비교표 · KDS 설계대 배근 판정 · 컨투어 셀 · 최종 배근)를
+    Streamlit UI 및 A4 구조검토의견서(갑지 + 별첨 3) 공용 컨텍스트 딕셔너리로 패키징.
+    """
+    consts = constants or load_design_constants()
+    us = unit_sys or bundle.unit_system
+    cfg = bundle.spread_config
+    mast_dims = design_input.crane_loads.effective_mast_dims_m()
+
+    comp_df = build_spread_phase1_vs_midas_comparison(
+        evaluation=evaluation,
+        kv_kN_per_m3=cfg.kv_kN_per_m3,
+        node_tributary_areas_m2=bundle.node_tributary_areas_m2,
+        unit_sys=us,
+        displacement_resp=displacement_resp,
+        plateforce_resp=plateforce_resp,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        mast_dims_xy_m=mast_dims,
+        use_wood_armer=use_wood_armer,
+    )
+    fem_rebar_df, fem_rebar_sum = evaluate_spread_fem_add_rebar(
+        design_input=design_input,
+        evaluation=evaluation,
+        plateforce_resp=plateforce_resp,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        unit_sys=us,
+        constants=consts,
+        use_wood_armer=use_wood_armer,
+    )
+    contour_data = extract_spread_midas_contour_data(
+        bundle=bundle,
+        kv_kN_per_m3=cfg.kv_kN_per_m3,
+        displacement_resp=displacement_resp,
+        plateforce_resp=plateforce_resp,
+        use_wood_armer=use_wood_armer,
+    )
+    midas_si = extract_spread_midas_metrics(
+        kv_kN_per_m3=cfg.kv_kN_per_m3,
+        node_tributary_areas_m2=bundle.node_tributary_areas_m2,
+        displacement_resp=displacement_resp,
+        plateforce_resp=plateforce_resp,
+        evaluation=evaluation,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        mast_dims_xy_m=mast_dims,
+        use_wood_armer=use_wood_armer,
+    )
+
+    face_res = fem_rebar_sum.get("face_results", {})
+    cap = evaluation.cap_result
+
+    def _fmt_final(base_spec: str, f_key: str) -> tuple[str, str]:
+        base_short = base_spec.split(" (")[0].strip() if " (" in base_spec else base_spec
+        fr = face_res.get(f_key, {})
+        add_sp = str(fr.get("add_spec") or "").strip()
+        if add_sp:
+            return f"{base_short} ({add_sp} ADD)", add_sp
+        return base_short, ""
+
+    fin_bx, add_bx = _fmt_final(cap.rebar_spec_bot_x, "bot_x")
+    fin_by, add_by = _fmt_final(cap.rebar_spec_bot_y, "bot_y")
+    fin_tx, add_tx = _fmt_final(cap.rebar_spec_top_x, "top_x")
+    fin_ty, add_ty = _fmt_final(cap.rebar_spec_top_y, "top_y")
+
+    has_any = bool(contour_data["has_bearing"] or contour_data["has_moments"] or fem_rebar_sum.get("has_results"))
+    return {
+        "has_results": has_any,
+        "comp_rows": comp_df.to_dict(orient="records"),
+        "comp_columns": list(comp_df.columns),
+        "fem_rebar_rows": fem_rebar_df.to_dict(orient="records"),
+        "fem_rebar_columns": list(fem_rebar_df.columns),
+        "fem_rebar_summary": fem_rebar_sum,
+        "contour_data": contour_data,
+        "metrics_si": midas_si,
+        "model_meta": {
+            "n_nodes": len(bundle.footing_node_ids),
+            "n_elems": len(bundle.cap_plate_elem_ids),
+            "total_area_m2": round(bundle.total_area_m2, 2),
+            "kv_kN_per_m3": float(cfg.kv_kN_per_m3),
+            "kh_ratio": float(cfg.kh_ratio_of_kv),
+            "spring_type": cfg.spring_type,
+            "mesh_size_m": float(cfg.mesh_size_m),
+            "ang_mode": cfg.load_angle_mode,
+            "n_svc_lc": len(bundle.service_lc_names),
+            "n_ult_lc": len(bundle.ultimate_lc_names),
+            "use_wood_armer": bool(use_wood_armer),
+            "pf_filter_mode": fem_rebar_sum.get("pf_filter_mode", "-"),
+        },
+        "final_rebar": {
+            "bot_x": fin_bx,
+            "bot_y": fin_by,
+            "top_x": fin_tx,
+            "top_y": fin_ty,
+            "add_bot_x": add_bx,
+            "add_bot_y": add_by,
+            "add_top_x": add_tx,
+            "add_top_y": add_ty,
+            "any_add_needed": bool(fem_rebar_sum.get("any_add_needed", False)),
+            "add_recommendations": list(fem_rebar_sum.get("add_recommendations", [])),
+        },
+    }

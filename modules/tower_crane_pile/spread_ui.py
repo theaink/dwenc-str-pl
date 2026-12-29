@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime
 from html import escape
 import json
@@ -21,6 +22,7 @@ from core.theme import render_html_preview, render_section_header
 from modules.tower_crane_pile.adapters.midas_gen_nx import (
     MidasGenNxAdapter,
     SpreadMidasConfig,
+    build_spread_midas_report_context,
     build_spread_phase1_vs_midas_comparison,
     default_spread_kv_kN_per_m3,
     evaluate_spread_fem_add_rebar,
@@ -43,7 +45,21 @@ from modules.tower_crane_pile.reports.spread_opinion_report import (
     default_spread_opinion_summary_text,
 )
 from modules.tower_crane_pile.visuals.cad_sketchpad import render_cad_polygon_sketchpad
-from modules.tower_crane_pile.visuals.spread_view import build_spread_combined_plan_and_3d_html
+from modules.tower_crane_pile.visuals.spread_view import (
+    build_spread_combined_plan_and_3d_html,
+    build_spread_midas_contour_pack_svgs,
+)
+
+
+def _spread_midas_geom_sig(evaluation: SpreadFootingEvaluation) -> str:
+    """지내력기초 설계안의 기하·지반 시그니처 (TAB 3 MIDAS 결과 → TAB 4 의견서 자동 매칭용)."""
+    g = evaluation.geometry
+    return (
+        f"{g.cap_width_x_m:.3f}x{g.cap_width_y_m:.3f}x{g.cap_thickness_m:.3f}|"
+        f"{g.cap_area_m2:.2f}|{g.is_irregular_cap}|"
+        f"{g.mast_offset_x_m:.3f},{g.mast_offset_y_m:.3f},{g.mast_angle_deg:.1f}|"
+        f"{evaluation.soil.allowable_bearing_kPa:.1f}"
+    )
 
 
 def _render_kpi_card(label: str, val_html: str, foot_text: str, foot_color: str = "var(--color-text-secondary)") -> None:
@@ -1323,6 +1339,49 @@ def render_spread_expert_workspace(
                         st.success("✅ **2차 FEM 판요소(`PLATEFORCEUL`) 검토 결과:** 전 영역(중앙 주열대 포함)에서 Phase 1 기본 배근으로 충분합니다 (ADD 보강 불필요).")
                 st.dataframe(fem_rebar_df, width="stretch", hide_index=True)
 
+                # ③ MIDAS GEN NX 2차 FEM 컨투어 실시간 미리보기 및 [4. 구조검토의견서] 자동 연동
+                if disp_resp is not None or pf_resp is not None:
+                    midas_ctx = build_spread_midas_report_context(
+                        design_input=m_input,
+                        evaluation=m_eval,
+                        bundle=bundle,
+                        displacement_resp=disp_resp,
+                        plateforce_resp=pf_resp,
+                        unit_sys=m_unit,
+                        constants=consts,
+                        use_wood_armer=use_wa,
+                    )
+                    if midas_ctx.get("has_results"):
+                        ctx_store = st.session_state.setdefault("tc_sp_midas_verified_ctx", {})
+                        ctx_store[_spread_midas_geom_sig(m_eval)] = midas_ctx
+                        svgs_live = build_spread_midas_contour_pack_svgs(
+                            evaluation=m_eval,
+                            design_input=m_input,
+                            contour_data=midas_ctx["contour_data"],
+                            unit_sys=m_unit,
+                            svg_width=340,
+                            svg_height=345,
+                            uid_prefix=f"tc_sp_live_{sel_m_idx}",
+                        )
+                        active_svgs = [
+                            s for s in (
+                                svgs_live.get("bearing_svg"),
+                                svgs_live.get("bot_moment_svg"),
+                                svgs_live.get("top_moment_svg"),
+                            )
+                            if s
+                        ]
+                        if active_svgs:
+                            st.markdown("##### ③ MIDAS GEN NX 해석 컨투어 미리보기 (접지압 · 상/하부 휨모멘트 포락)")
+                            ct_cols = st.columns(len(active_svgs), gap="small")
+                            for col_ct, svg_html in zip(ct_cols, active_svgs):
+                                with col_ct:
+                                    st.markdown(svg_html, unsafe_allow_html=True)
+                        st.info(
+                            "📎 **검토의견서 자동 연동 완료:** 본 MIDAS GEN NX 2차 FEM 결과(최종 배근 판정 · 컨투어 3종 · 비교표)가 "
+                            "`4. 구조검토의견서 (A4)` 탭의 갑지 및 **[별첨 3]**에 자동 연결되었습니다."
+                        )
+
 
 def render_spread_opinion_report_tab(
     active_candidates: list[tuple[str, SpreadFootingEvaluation, AutoDesignInput, UnitSystem]],
@@ -1370,12 +1429,63 @@ def render_spread_opinion_report_tab(
     _, design, design_input, unit_sys = active_candidates[rep_idx]
     is_adm = is_admin_unlocked()
     crane_lbl_cur = state_si.get("crane_model_label", design_input.project_info.name)
-    def_notes = default_spread_opinion_notes_text(design_input, design, unit_sys)
-    def_opinion = default_spread_opinion_summary_text(design_input, design, unit_sys, crane_label=crane_lbl_cur)
 
+    # TAB 3 (MIDAS GEN NX 연동)에서 실행한 동일 검토안의 2차 FEM 결과 자동 매칭
+    matched_midas_ctx = st.session_state.get("tc_sp_midas_verified_ctx", {}).get(_spread_midas_geom_sig(design))
+    has_matched_midas = bool(matched_midas_ctx and matched_midas_ctx.get("has_results"))
+    inc_midas_report = False
+    midas_shot_uri: str | None = None
+    if has_matched_midas:
+        mc_chk1, mc_chk2 = st.columns([1.8, 1.6], gap="small")
+        with mc_chk1:
+            inc_midas_report = st.checkbox(
+                "MIDAS GEN NX 2차 FEM 최종 배근 채택 · 컨투어 검증서([별첨 3]) 수록",
+                value=True,
+                key="tc_sp_rep_inc_midas",
+                help="갑지 배근표·종합의견에 GEN NX 2차 FEM 검증 배근을 반영하고, 접지압·상/하부 휨모멘트 컨투어 및 비교표를 [별첨 3]으로 자동 수록합니다.",
+            )
+        with mc_chk2:
+            if inc_midas_report:
+                up_shot = st.file_uploader(
+                    "MIDAS GEN NX 원본 화면 캡처 추가 첨부 (선택, PNG/JPG)",
+                    type=["png", "jpg", "jpeg"],
+                    key="tc_sp_rep_midas_shot",
+                    label_visibility="collapsed",
+                )
+                if up_shot is not None:
+                    raw_img = up_shot.getvalue()
+                    mime_img = "image/png" if up_shot.name.lower().endswith(".png") else "image/jpeg"
+                    midas_shot_uri = f"data:{mime_img};base64,{base64.b64encode(raw_img).decode('ascii')}"
+        st.caption(
+            "✅ **MIDAS GEN NX 2차 FEM 해석 결과가 연결되었습니다.** "
+            "(필요 시 우측 파일 업로더로 GEN NX 프로그램 화면 캡처를 [별첨 3]에 함께 첨부할 수 있습니다.)"
+        )
+    else:
+        st.caption(
+            "💡 `3. 전문가 검증 · MIDAS 연동` 탭에서 GEN NX 해석을 실행하면 "
+            "**2차 FEM 최종 배근 채택 및 컨투어 검증서([별첨 3])**가 이곳 의견서에 자동 연동됩니다."
+        )
+
+    active_midas_ctx = matched_midas_ctx if (has_matched_midas and inc_midas_report) else None
+    def_notes = default_spread_opinion_notes_text(design_input, design, unit_sys)
+    def_opinion = default_spread_opinion_summary_text(
+        design_input,
+        design,
+        unit_sys,
+        crane_label=crane_lbl_cur,
+        midas_context=active_midas_ctx,
+        adopt_midas_rebar=bool(inc_midas_report),
+    )
+
+    midas_sig_part = (
+        f"|MIDAS:{inc_midas_report}:{active_midas_ctx['final_rebar']['any_add_needed']}:"
+        f"{active_midas_ctx['model_meta'].get('n_elems', 0)}:{active_midas_ctx['contour_data'].get('bot_max_kNm_m', 0.0)}"
+        if active_midas_ctx
+        else "|NO_MIDAS"
+    )
     cand_sig = (
         f"{rep_idx}|{design.geometry.cap_width_x_m:.2f}x{design.geometry.cap_width_y_m:.2f}x{design.geometry.cap_thickness_m:.2f}|"
-        f"{design.soil.allowable_bearing_kPa:.1f}|{design.cap_result.rebar_spec_bot_x}|{design.max_dc_ratio:.4f}"
+        f"{design.soil.allowable_bearing_kPa:.1f}|{design.cap_result.rebar_spec_bot_x}|{design.max_dc_ratio:.4f}{midas_sig_part}"
     )
     if "tc_sp_rep_ver" not in st.session_state:
         st.session_state["tc_sp_rep_ver"] = 0
@@ -1447,6 +1557,10 @@ def render_spread_opinion_report_tab(
         include_appendix_plots=inc_plots,
         custom_opinion=custom_op_arg,
         custom_notes=st.session_state["tc_sp_rep_notes_txt"] if is_adm else None,
+        midas_context=active_midas_ctx,
+        adopt_midas_rebar=bool(inc_midas_report),
+        include_midas_appendix=bool(inc_midas_report),
+        midas_screenshot_data_uri=midas_shot_uri,
     )
 
     today_tag = datetime.now().strftime("%Y%m%d")
@@ -1465,6 +1579,6 @@ def render_spread_opinion_report_tab(
     with d2:
         st.caption("💡 다운로드한 HTML 파일을 브라우저에서 열고 **[A4 세로 인쇄 / PDF 저장]** 버튼을 누르면 공식 제출용 PDF가 생성됩니다.")
 
-    preview_h = 3350 if inc_plots else 1240
+    preview_h = (3350 if inc_plots else 1240) + (1150 if active_midas_ctx else 0)
     with st.expander("👁️ 구조검토의견서(갑지 + 별첨) 실시간 미리보기", expanded=True):
         render_html_preview(html_doc, height=preview_h, scrolling=True)
