@@ -1082,7 +1082,7 @@ def render_spread_expert_workspace(
                 default_url = env_adapter.base_url or "https://moa-engineers.midasit.com:443/gen"
                 default_key = env_adapter.api_key if env_adapter.is_live_configured else ""
 
-                col_api1, col_api2 = st.columns([1.2, 1.8], gap="small")
+                col_api1, col_api2, col_api3 = st.columns([1.15, 1.35, 1.15], gap="small")
                 with col_api1:
                     ui_base_url = st.text_input(
                         "MIDAS Base URL",
@@ -1092,13 +1092,22 @@ def render_spread_expert_workspace(
                     st.session_state["tc_midas_ui_base_url"] = ui_base_url.strip()
                 with col_api2:
                     ui_api_key = st.text_input(
-                        "MAPI-Key (MIDAS GEN NX → Apps → API Settings에서 복사)",
+                        "MAPI-Key (GEN NX → Apps → API Settings)",
                         value=st.session_state.get("tc_midas_ui_api_key", default_key),
                         type="password",
-                        placeholder="여기에 영문/숫자 MAPI-Key를 붙여넣으세요",
+                        placeholder="영문/숫자 MAPI-Key 붙여넣기",
                         key="tc_sp_midas_api_key_in",
                     )
                     st.session_state["tc_midas_ui_api_key"] = ui_api_key.strip()
+                with col_api3:
+                    def_save_win = f"C:\\Users\\Public\\Documents\\tc_spread_{m_geom.cap_width_x_m:.1f}x{m_geom.cap_width_y_m:.1f}.mgbx"
+                    ui_save_path = st.text_input(
+                        "PC 모델 저장 경로 (.mgbx)",
+                        value=st.session_state.get("tc_sp_midas_save_path", def_save_win),
+                        key="tc_sp_midas_save_path_in",
+                        help="MIDAS GEN NX가 실행 중인 Windows PC에 존재하는 폴더 경로를 입력하세요.",
+                    )
+                    st.session_state["tc_sp_midas_save_path"] = ui_save_path.strip()
 
                 adapter = MidasGenNxAdapter(
                     base_url=st.session_state["tc_midas_ui_base_url"],
@@ -1110,6 +1119,7 @@ def render_spread_expert_workspace(
                     evaluation=m_eval,
                     unit_sys=m_unit,
                     spread_config=spread_m_cfg,
+                    save_file_path=st.session_state["tc_sp_midas_save_path"],
                 )
 
                 mk1, mk2, mk3, mk4 = st.columns(4, gap="small")
