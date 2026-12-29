@@ -624,8 +624,18 @@ def evaluate_pile_cap_kds(
     H_cap = geometry.cap_thickness_m
     D = pile.diameter_m
 
-    d_bot = max(0.10, H_cap - pcd.pile_embedment_m - pcd.bottom_rebar_offset_from_pile_head_m)
-    d_top = max(0.10, H_cap - pcd.top_cover_to_rebar_center_m)
+    bot_cov_mm = (
+        float(design_input.design_constraints.bottom_cover_mm)
+        if design_input.design_constraints.bottom_cover_mm is not None
+        else float(pcd.default_bottom_cover_mm)
+    )
+    top_cov_mm = (
+        float(design_input.design_constraints.top_cover_mm)
+        if design_input.design_constraints.top_cover_mm is not None
+        else float(pcd.default_top_cover_mm)
+    )
+    d_bot = max(0.10, H_cap - bot_cov_mm / 1000.0)
+    d_top = max(0.10, H_cap - top_cov_mm / 1000.0)
 
     # KDS 14 20 22 후판 전단 크기효과계수 λs = min(1.0, sqrt(2 / (1 + 0.004 * d_mm))) (옵션)
     use_size_eff = design_input.design_constraints.apply_shear_size_effect_lambda_s

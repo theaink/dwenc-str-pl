@@ -1,0 +1,593 @@
+"""[모듈 3] 타워크레인 지내력기초(직접기초) A4 구조검토의견서(갑지 + 별첨 1·2) HTML 빌더.
+
+- 갑지 (1페이지): 현장 시공에 즉시 필요한 [기초판 규격 · 적용 지내력/마찰계수 · 상/하부 주철근 배근표 · 종합 의견/시공 유의사항]
+- 별첨 1 (2페이지): 지내력기초 CAD 접지압 평면도 · 360° 접지압 포락도 · 주요 선회각별 접지압/접지율 요약표
+- 별첨 2 (3페이지): 타워크레인 작용하중 상세표 · KDS 11 50 05 / 14 20 항목별 OK/NG 판정표 · 기초판 휨철근 산정 근거표
+
+대우건설 건축기술팀 공식 A4 세로 규격·144칸 공통 격자(24/48/24/48) 스타일을 적용하며,
+외부 폰트 CDN 없이 폐쇄망에서도 즉시 렌더링·인쇄/PDF 저장이 가능하다.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from html import escape
+import math
+from typing import Any, Dict, List, Optional
+
+from modules.tower_crane_pile.engine.constants import DesignConstants, load_design_constants
+from modules.tower_crane_pile.engine.spread_footing import SpreadFootingEvaluation
+from modules.tower_crane_pile.engine.units import UnitSystem
+from modules.tower_crane_pile.models.schemas import AutoDesignInput
+from modules.tower_crane_pile.reports.opinion_report import (
+    _IFRAME_AUTOFIT_SCRIPT,
+    _common_tc_report_css,
+    _format_notes_html,
+    _split_rebar_spec,
+)
+from modules.tower_crane_pile.visuals.spread_view import (
+    build_spread_cad_plan_svg,
+    build_spread_polar_svg,
+)
+
+
+def default_spread_opinion_summary_text(
+    design_input: AutoDesignInput,
+    evaluation: SpreadFootingEvaluation,
+    unit_sys: UnitSystem,
+    crane_label: str = "",
+) -> str:
+    """지내력기초 구조검토의견서 기본 종합 구조검토 의견 (담당자 편집 초기값 겸용)."""
+    geom = evaluation.geometry
+    soil = evaluation.soil
+    cap = evaluation.cap_result
+    dc = design_input.design_constraints
+    crane_desc = crane_label or design_input.project_info.name
+    bot_main, _ = _split_rebar_spec(cap.rebar_spec_bot_x)
+    top_main, _ = _split_rebar_spec(cap.rebar_spec_top_x)
+    qa_disp = unit_sys.kPa_to_bearing(soil.allowable_bearing_kPa)
+    s_lbl = unit_sys.bearing_label
+
+    if evaluation.is_all_ok:
+        return (
+            f"{crane_desc} 지내력기초(직접기초)로 기초판 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m "
+            f"(fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa), 설계 허용지내력 qa={qa_disp:,.1f} {s_lbl} (할증 없음, μ={soil.friction_coeff_mu:.2f}), "
+            f"하부 주철근 {bot_main} (X·Y 동일), 상부 주철근 {top_main} (X·Y 동일) 적용 시 "
+            f"360° 전 방향 선회 지반 접지압·전도(편심)·활동 안정성 및 기초판 1·2방향 전단·휨 강도를 모두 만족하여 "
+            f"구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})합니다. "
+            f"(세부 항목별 검토 근거 및 도식은 별첨 참조)"
+        )
+    failed_str = " / ".join(evaluation.failed_reasons)
+    return (
+        f"[보강·재설계 필요] 검토 대상 지내력기초안({geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m, "
+        f"qa={qa_disp:,.1f} {s_lbl})에서 {failed_str} 항목이 기준을 초과(최대 D/C = {evaluation.max_dc_ratio:.3f})합니다. "
+        f"기초판 폭·두께 확대, 지반 개량(치환) 또는 PHC 말뚝기초 전환을 검토하십시오. (세부 근거 별첨 참조)"
+    )
+
+
+def default_spread_opinion_notes_text(
+    design_input: AutoDesignInput,
+    evaluation: SpreadFootingEvaluation,
+    unit_sys: UnitSystem,
+) -> str:
+    """지내력기초 구조검토의견서 기본 시공 및 품질관리 유의사항."""
+    geom = evaluation.geometry
+    soil = evaluation.soil
+    dc = design_input.design_constraints
+    qa_disp = unit_sys.kPa_to_bearing(soil.allowable_bearing_kPa)
+    s_lbl = unit_sys.bearing_label
+
+    bot_cov_mm = (
+        float(dc.bottom_cover_mm)
+        if dc.bottom_cover_mm is not None
+        else 80.0
+    )
+    top_cov_mm = (
+        float(dc.top_cover_mm)
+        if dc.top_cover_mm is not None
+        else 50.0
+    )
+
+    items = [
+        f"원지반 지내력 현장 검증(평판재하시험): 기초 저면 굴착 완료 후 설계 허용지내력({qa_disp:,.1f} {s_lbl}, 할증 미적용) 이상이 원지반에 균일하게 확보되는지 지반조사보고서 대조 및 평판재하시험(PBT)으로 반드시 확인할 것.",
+        f"기초 저면 정지·버림콘크리트 및 활동 마찰 확보: 이완토·연약부·지하수 유입부를 완전 제거하고 잡석다짐 및 버림콘크리트(t≥50~100mm)를 수평 타설하여 저면 마찰계수(μ={soil.friction_coeff_mu:.2f})와 균일 접지를 확보할 것.",
+        f"기초판 배근 및 피복두께 준수: 기초판 치수({geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m, fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa)와 설계 피복두께(하부 {bot_cov_mm:.0f} mm / 상부 {top_cov_mm:.0f} mm) 및 상·하부 주철근 정착길이를 준수할 것.",
+        "기초판 1회 동시 타설 및 앵커 상세: 기초판은 수직 이어치기 없이 1회 동시 타설을 원칙으로 하며, 타워크레인 마스트 고정용 픽싱앵글·앵커볼트 상세는 제조사 도면 및 시방서에 따라 별도 검측할 것.",
+        "최종 날인 및 승인: 본 검토서는 사전 설계·검토용이며, 최종 시공 전 관계전문기술자(구조·토질 및 기초기술사)의 확인 및 날인이 필수입니다.",
+    ]
+    return "\n".join(items)
+
+
+def build_spread_opinion_report(
+    project: Dict[str, Any],
+    design_input: AutoDesignInput,
+    evaluation: SpreadFootingEvaluation,
+    unit_sys: UnitSystem,
+    crane_label: str = "",
+    constants: Optional[DesignConstants] = None,
+    include_appendix_plots: bool = True,
+    custom_opinion: Optional[str] = None,
+    custom_notes: Optional[str] = None,
+) -> str:
+    """지내력기초(직접기초) A4 구조검토의견서 HTML 생성 (갑지 + 별첨 1·2)."""
+    consts = constants or load_design_constants()
+    us = unit_sys
+    f_lbl = us.force_label
+    m_lbl = us.moment_label
+    d_lbl = us.dist_label
+    s_lbl = us.bearing_label
+
+    geom = evaluation.geometry
+    soil = evaluation.soil
+    cap = evaluation.cap_result
+    dc = design_input.design_constraints
+    cl = design_input.crane_loads
+    mx_m, my_m = cl.effective_mast_dims_m()
+
+    bot_cov_mm_rep = (
+        float(dc.bottom_cover_mm)
+        if dc.bottom_cover_mm is not None
+        else float(consts.spread_footing_design.default_bottom_cover_mm)
+    )
+    top_cov_mm_rep = (
+        float(dc.top_cover_mm)
+        if dc.top_cover_mm is not None
+        else float(consts.spread_footing_design.default_top_cover_mm)
+    )
+    qa_disp = us.kPa_to_bearing(soil.allowable_bearing_kPa)
+    qmax_disp = us.kPa_to_bearing(evaluation.governing_q_max_kPa) if math.isfinite(evaluation.governing_q_max_kPa) else 0.0
+    now_str = str(project.get("review_date") or datetime.now().strftime("%Y-%m-%d"))
+    site_name = str(project.get("site_name") or design_input.project_info.name or "(현장명 입력)")
+    author = str(project.get("author") or "㈜대우건설 건축기술팀")
+    reviewer = str(project.get("reviewer") or "㈜대우건설 건축기술팀")
+    contact = str(project.get("contact") or "T : 02-2288-2788")
+    doc_title = str(project.get("doc_title") or "타워크레인 지내력기초(직접기초) 구조안전성 검토")
+    crane_desc = crane_label or design_input.project_info.name
+
+    # 1. 작용하중 상세표
+    load_rows_html: List[str] = []
+    for idx_i, c_in in enumerate(cl.active_in_service_cases(), start=1):
+        tag = f" ({c_in.label})" if c_in.label else (f" #{idx_i}" if len(cl.active_in_service_cases()) > 1 else "")
+        load_rows_html.append(
+            f"<tr>"
+            f"<td class='td-ro g-end'>가동시{escape(tag)}</td>"
+            f"<td>{us.kNm_to_moment(c_in.M_overturning_kNm):,.1f}</td>"
+            f"<td>{us.kN_to_force(c_in.P_vertical_kN):,.1f}</td>"
+            f"<td>{us.kN_to_force(c_in.H_horizontal_kN):,.1f}</td>"
+            f"<td class='g-end'>{us.kNm_to_moment(c_in.T_torsion_kNm):,.1f}</td>"
+            f"<td>{'계수하중' if cl.is_factored else '사용하중(비계수)'}</td>"
+            f"</tr>"
+        )
+    for idx_o, c_out in enumerate(cl.active_out_of_service_cases(), start=1):
+        tag = f" ({c_out.label})" if c_out.label else (f" #{idx_o}" if len(cl.active_out_of_service_cases()) > 1 else "")
+        load_rows_html.append(
+            f"<tr>"
+            f"<td class='td-ro g-end'>비가동시{escape(tag)}</td>"
+            f"<td>{us.kNm_to_moment(c_out.M_overturning_kNm):,.1f}</td>"
+            f"<td>{us.kN_to_force(c_out.P_vertical_kN):,.1f}</td>"
+            f"<td>{us.kN_to_force(c_out.H_horizontal_kN):,.1f}</td>"
+            f"<td class='g-end'>{us.kNm_to_moment(c_out.T_torsion_kNm):,.1f}</td>"
+            f"<td>마스트 {us.m_to_dist(mx_m):,.2f}×{us.m_to_dist(my_m):,.2f} {escape(d_lbl)}</td>"
+            f"</tr>"
+        )
+
+    # 2. KDS 항목별 검토표
+    check_rows_html: List[str] = []
+    for ck in evaluation.checks:
+        dem, cap_val, u_str = ck.demand, ck.capacity, ck.unit
+        if u_str == "kN":
+            dem, cap_val, u_str = us.kN_to_force(dem), us.kN_to_force(cap_val), f_lbl
+        elif u_str == "kN·m":
+            dem, cap_val, u_str = us.kNm_to_moment(dem), us.kNm_to_moment(cap_val), m_lbl
+        elif u_str == "kN/m²":
+            dem, cap_val, u_str = us.kPa_to_bearing(dem), us.kPa_to_bearing(cap_val), s_lbl
+        cat_txt = "지반안정" if ck.category == "pile" else "기초판"
+        st_cls = "st-ok" if ck.is_ok else "st-ng"
+        st_txt = "OK" if ck.is_ok else "NG"
+        check_rows_html.append(
+            f"<tr>"
+            f"<td class='td-ro'>{cat_txt}</td>"
+            f"<td class='td-l g-end'><b>{escape(ck.name)}</b></td>"
+            f"<td>{dem:,.2f}</td>"
+            f"<td>{cap_val:,.2f}</td>"
+            f"<td>{escape(u_str)}</td>"
+            f"<td class='td-ro'>{ck.dc_ratio:.3f}</td>"
+            f"<td class='{st_cls}'>{st_txt}</td>"
+            f"<td class='td-l'>{escape(ck.governing_combo)}</td>"
+            f"</tr>"
+        )
+
+    # 3. 배근 및 의견
+    bot_main, bot_area_txt = _split_rebar_spec(cap.rebar_spec_bot_x)
+    bot_y_main, _ = _split_rebar_spec(cap.rebar_spec_bot_y)
+    top_main, top_area_txt = _split_rebar_spec(cap.rebar_spec_top_x)
+    top_y_main, _ = _split_rebar_spec(cap.rebar_spec_top_y)
+
+    add_rebar_row_html = ""
+    if cap.fem_2nd_check_reasons:
+        add_rebar_row_html = (
+            f"        <tr>\n"
+            f"          <td class=\"td-ro g-end\">하부 보강근 (중앙)</td>\n"
+            f"          <td colspan=\"3\" class=\"td-emph\" style=\"color:#b45309; background:#fffbeb;\">"
+            f"중앙 주열대 (폭 {cap.col_strip_width_m:.2f} m) 하부 보강근(ADD) 추가 검토 권장 (2차 판요소 해석 확인)</td>\n"
+            f"        </tr>\n"
+        )
+
+    if custom_opinion and str(custom_opinion).strip():
+        opinion_html = "<br>".join(
+            f"• {escape(ln.lstrip('•').strip())}"
+            for ln in str(custom_opinion).splitlines()
+            if ln.strip()
+        )
+    elif evaluation.is_all_ok:
+        opinion_html = (
+            f"• <b>{escape(crane_desc)}</b> 지내력기초로 <b>기초판 {geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</b> "
+            f"(fck={dc.fck_MPa:.0f} MPa, fy={dc.fy_MPa:.0f} MPa), <b>허용지내력 qa={qa_disp:,.1f} {escape(s_lbl)}</b> (할증 없음), "
+            f"하부 주철근 <b>{escape(bot_main)} (X·Y 동일)</b>, 상부 주철근 <b>{escape(top_main)} (X·Y 동일)</b> 적용 시 "
+            f"360° 전 방향 지반 접지압·전도·활동 안정성 및 기초판 1·2방향 전단·휨 강도를 모두 만족하여 "
+            f"<b style='color:#15803d;'>구조적으로 적정(OK, 최대 D/C = {evaluation.max_dc_ratio:.3f})</b>합니다. "
+            f"(세부 항목별 검토 근거 및 도식은 별첨 참조)"
+        )
+    else:
+        failed_str = escape(" / ".join(evaluation.failed_reasons))
+        opinion_html = (
+            f"• <b style='color:#dc2626;'>[보강·재설계 필요]</b> 검토 대상 지내력기초안({geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m)에서 "
+            f"<b>{failed_str}</b> 항목이 기준을 초과(최대 D/C = {evaluation.max_dc_ratio:.3f})합니다. "
+            f"기초판 폭·두께 확대, 지반 개량 또는 PHC 말뚝기초 전환을 검토하십시오. (세부 근거 별첨 참조)"
+        )
+
+    notes_src = (
+        custom_notes
+        if (custom_notes is not None and str(custom_notes).strip())
+        else default_spread_opinion_notes_text(design_input, evaluation, us)
+    )
+    notes_html = _format_notes_html(notes_src)
+
+    # 4. 별첨 구성
+    appendix_html = ""
+    if include_appendix_plots:
+        cad_svg = build_spread_cad_plan_svg(evaluation, design_input, consts, us, uid="tc_sp_rep_plan")
+        polar_svg = build_spread_polar_svg(evaluation, us)
+
+        out_sum = max(
+            [s for s in evaluation.service_combos.values() if s.load_state == "out_of_service"],
+            key=lambda s: s.max_q_kPa,
+        )
+        key_angs = [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]
+        ang_rows: List[str] = []
+        for ka in key_angs:
+            st_m = min(out_sum.angle_states, key=lambda s: abs(s.angle_deg - ka)) if out_sum.angle_states else None
+            if st_m is None:
+                continue
+            qv_disp = us.kPa_to_bearing(st_m.q_max_kPa) if math.isfinite(st_m.q_max_kPa) else 0.0
+            st_ok = st_m.q_max_kPa <= soil.allowable_bearing_kPa + 1e-6
+            ang_rows.append(
+                f"<tr>"
+                f"<td class='td-ro'>{ka:.0f}°</td>"
+                f"<td>{qv_disp:,.1f}</td>"
+                f"<td>{qa_disp:,.1f}</td>"
+                f"<td>{st_m.contact_ratio * 100.0:.1f}%</td>"
+                f"<td>{st_m.ecc_mag_m:.3f} m ({st_m.ecc_ratio * 100.0:.1f}%B)</td>"
+                f"<td>{st_m.fs_overturning:.2f}</td>"
+                f"<td class='{'st-ok' if st_ok else 'st-ng'}'>{'OK' if st_ok else 'NG'}</td>"
+                f"</tr>"
+            )
+
+        appendix_html = f"""
+<div class="sheet appendix-sheet">
+  <div class="disclaimer-strip">⚠️ {escape(consts.disclaimer_text)}</div>
+  <div class="doc-header">
+    <div>
+      <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
+      <div style="font-size:9.8px; color:#64748b; font-weight:700; margin-top:2px;">{escape(site_name)}</div>
+    </div>
+    <div style="font-size:13.5px; font-weight:900; color:#14233c;">[별첨 1] 지내력기초 CAD 접지압 평면도 · 360° 포락도 및 각도별 요약</div>
+  </div>
+  <div class="fig-grid">
+    <div class="fig-box">
+      {cad_svg}
+      <div class="fig-cap">그림 1. 지내력기초 CAD 평면도 · 지배각 2D 무인장 접지압 분포 (단위: mm / {escape(s_lbl)})</div>
+    </div>
+    <div class="fig-box">
+      {polar_svg}
+      <div class="fig-cap">그림 2. 360° 선회 각도별 최대 접지압 q_max 포락도 ({escape(s_lbl)})</div>
+    </div>
+  </div>
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 360° 주요 선회각별 지반 접지압 · 유효접지율 · 전도 안전율 요약 (비가동시 지배 기준)</div>
+    <table>
+      <colgroup>
+        <col style="width:10%;"><col style="width:16%;"><col style="width:16%;"><col style="width:14%;"><col style="width:22%;"><col style="width:12%;"><col style="width:10%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>선회각</th><th>최대 접지압 ({escape(s_lbl)})</th><th>허용지내력 ({escape(s_lbl)})</th>
+          <th>유효접지율</th><th>편심거리 e (e/B)</th><th>전도 FS</th><th>판정</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(ang_rows)}</tbody>
+    </table>
+  </div>
+</div>
+
+<div class="sheet appendix-sheet">
+  <div class="disclaimer-strip">⚠️ {escape(consts.disclaimer_text)}</div>
+  <div class="doc-header">
+    <div>
+      <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
+      <div style="font-size:9.8px; color:#64748b; font-weight:700; margin-top:2px;">{escape(site_name)} · {escape(crane_desc)}</div>
+    </div>
+    <div style="font-size:13.5px; font-weight:900; color:#14233c;">[별첨 2] KDS 11 50 05 / 14 20 지반안정 · 단면 상세 검토 근거</div>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 1. 적용 타워크레인 작용하중 상세 (단위: {escape(f_lbl)}, {escape(m_lbl)})</div>
+    <table>
+      <colgroup>
+        <col style="width:24%;"><col style="width:15%;"><col style="width:14%;"><col style="width:13%;"><col style="width:14%;"><col style="width:20%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">운전 상태 (지브각)</th>
+          <th>전도 M ({escape(m_lbl)})</th>
+          <th>수직 V ({escape(f_lbl)})</th>
+          <th>수평 H ({escape(f_lbl)})</th>
+          <th class="g-end">비틀림 Mt ({escape(m_lbl)})</th>
+          <th>비고</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(load_rows_html)}</tbody>
+    </table>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 2. KDS 11 50 05 지반안정성 · KDS 14 20 기초판 단면 검토 결과</div>
+    <table>
+      <colgroup>
+        <col style="width:9%;"><col style="width:28%;"><col style="width:11%;"><col style="width:11%;"><col style="width:8%;"><col style="width:8%;"><col style="width:7%;"><col style="width:18%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>구분</th><th class="g-end">검토 항목</th><th>작용값</th><th>허용/강도</th><th>단위</th><th>D/C 비</th><th>판정</th><th>지배 하중조합</th>
+        </tr>
+      </thead>
+      <tbody>{''.join(check_rows_html)}</tbody>
+    </table>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 3. 기초판 상·하부 휨철근 산정 근거 (KDS 14 20 20 · 피복 하부 {bot_cov_mm_rep:.0f} / 상부 {top_cov_mm_rep:.0f} mm)</div>
+    <table>
+      <colgroup>
+        <col style="width:18%;"><col style="width:13%;"><col style="width:13%;"><col style="width:11%;"><col style="width:12%;"><col style="width:12%;"><col style="width:21%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">배근 위치</th>
+          <th>Mu ({escape(m_lbl)})</th>
+          <th>φMn,max ({escape(m_lbl)})</th>
+          <th>d (m)</th>
+          <th>필요 As (mm²)</th>
+          <th>설계 As (mm²)</th>
+          <th>적용 배근</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="td-ro g-end">하부 주철근 (X)</td>
+          <td>{us.kNm_to_moment(cap.Mu_bot_x_kNm):,.1f}</td>
+          <td>{us.kNm_to_moment(cap.phi_Mn_max_bot_x_kNm):,.1f}</td>
+          <td>{cap.d_bot_m:.2f}</td>
+          <td>{cap.As_req_bot_x_mm2:,.0f}</td>
+          <td>{cap.As_design_bot_x_mm2:,.0f}</td>
+          <td class="td-emph">{escape(cap.rebar_spec_bot_x)}</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">하부 주철근 (Y)</td>
+          <td>{us.kNm_to_moment(cap.Mu_bot_y_kNm):,.1f}</td>
+          <td>{us.kNm_to_moment(cap.phi_Mn_max_bot_y_kNm):,.1f}</td>
+          <td>{cap.d_bot_m:.2f}</td>
+          <td>{cap.As_req_bot_y_mm2:,.0f}</td>
+          <td>{cap.As_design_bot_y_mm2:,.0f}</td>
+          <td class="td-emph">{escape(cap.rebar_spec_bot_y)}</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">상부 인장근 (X)</td>
+          <td>{us.kNm_to_moment(cap.Mu_top_x_kNm):,.1f}</td>
+          <td>{us.kNm_to_moment(cap.phi_Mn_max_top_x_kNm):,.1f}</td>
+          <td>{cap.d_top_m:.2f}</td>
+          <td>{cap.As_req_top_x_mm2:,.0f}</td>
+          <td>{cap.As_design_top_x_mm2:,.0f}</td>
+          <td class="td-emph">{escape(cap.rebar_spec_top_x)}</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">상부 인장근 (Y)</td>
+          <td>{us.kNm_to_moment(cap.Mu_top_y_kNm):,.1f}</td>
+          <td>{us.kNm_to_moment(cap.phi_Mn_max_top_y_kNm):,.1f}</td>
+          <td>{cap.d_top_m:.2f}</td>
+          <td>{cap.As_req_top_y_mm2:,.0f}</td>
+          <td>{cap.As_design_top_y_mm2:,.0f}</td>
+          <td class="td-emph">{escape(cap.rebar_spec_top_y)}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>"""
+
+    gov_in = max(cl.active_in_service_cases(), key=lambda c: abs(c.M_overturning_kNm))
+    gov_out = max(cl.active_out_of_service_cases(), key=lambda c: abs(c.M_overturning_kNm))
+
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>구조검토의견서(타워크레인 지내력기초) - {escape(site_name)}</title>
+<style>{_common_tc_report_css()}</style>
+</head>
+<body>
+<div class="print-bar">
+  <span class="print-hint">📄 구성: 갑지(확정 기초판 규격·지내력·배근 요약){' + 별첨 1(접지압 평면도·360° 포락도·각도표) + 별첨 2(KDS 항목별 OK/NG 근거)' if include_appendix_plots else ''}</span>
+  <button class="print-btn" onclick="window.print()">🖨️ A4 세로 인쇄 / PDF 저장</button>
+</div>
+
+<div class="sheet cover-sheet">
+  <div class="disclaimer-strip">⚠️ {escape(consts.disclaimer_text)}</div>
+  <div class="doc-header">
+    <div>
+      <div class="doc-brand">DAEWOO E&amp;C · 건축기술팀</div>
+      <div style="font-size:9.8px; color:#64748b; font-weight:600; margin-top:2px;">KDS 11 50 05 / KDS 14 20 기준 적용 · 단위계: {escape(us.force)} / {escape(us.dist)}</div>
+    </div>
+    <div class="doc-title">구 조 검 토 의 견 서</div>
+  </div>
+
+  <table class="meta-tbl">
+    <colgroup>
+      <col style="width:calc(100% * 24 / 144);">
+      <col style="width:calc(100% * 48 / 144);">
+      <col style="width:calc(100% * 24 / 144);">
+      <col style="width:calc(100% * 48 / 144);">
+    </colgroup>
+    <tr>
+      <th class="g-end">사 업 명</th><td class="g-end">{escape(site_name)}</td>
+      <th class="g-end">검 토 일</th><td>{escape(now_str)}</td>
+    </tr>
+    <tr>
+      <th class="g-end">작 성 자</th><td class="g-end">{escape(author)}</td>
+      <th class="g-end">연 락 처</th><td>{escape(contact)}</td>
+    </tr>
+    <tr>
+      <th class="g-end">검 토 자</th><td class="g-end">{escape(reviewer)}</td>
+      <th class="g-end">제    목</th><td><b>{escape(doc_title)}</b></td>
+    </tr>
+  </table>
+
+  <div class="spec-hero-grid">
+    <div class="spec-hero-card accent">
+      <div class="spec-hero-lbl">확정 기초판 규격 (Bx×By×H)</div>
+      <div class="spec-hero-val">{geom.cap_width_x_m:.2f} × {geom.cap_width_y_m:.2f} × {geom.cap_thickness_m:.2f} m</div>
+      <div class="spec-hero-sub">콘크리트 {evaluation.concrete_volume_m3:.1f} m³ (fck={dc.fck_MPa:.0f} MPa)</div>
+    </div>
+    <div class="spec-hero-card accent">
+      <div class="spec-hero-lbl">최대 접지압 / 허용 지내력</div>
+      <div class="spec-hero-val">{qmax_disp:,.1f} / {qa_disp:,.1f} {escape(s_lbl)}</div>
+      <div class="spec-hero-sub">{escape(soil.soil_label)} (할증 없음)</div>
+    </div>
+    <div class="spec-hero-card">
+      <div class="spec-hero-lbl">기초판 하부 주철근 (X·Y 동일)</div>
+      <div class="spec-hero-val">{escape(bot_main)}</div>
+      <div class="spec-hero-sub">{escape(bot_area_txt + ' · ' if bot_area_txt else '')}fy={dc.fy_MPa:.0f} MPa</div>
+    </div>
+    <div class="spec-hero-card">
+      <div class="spec-hero-lbl">기초판 상부 주철근 (X·Y 동일)</div>
+      <div class="spec-hero-val">{escape(top_main)}</div>
+      <div class="spec-hero-sub">{escape(top_area_txt + ' · ' if top_area_txt else '')}fy={dc.fy_MPa:.0f} MPa</div>
+    </div>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 1. 확정 지내력기초 규격 · 지반조건 및 배근 상세</div>
+    <table>
+      <colgroup>
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">구분</th>
+          <th class="g-end">기초판 · 타워크레인 제원</th>
+          <th class="g-end">구분</th>
+          <th>지반 · 작용하중 제원</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th class="td-ro g-end">기초판 치수 (m)</th>
+          <td class="td-emph g-end">가로 {geom.cap_width_x_m:.2f} × 세로 {geom.cap_width_y_m:.2f} × 두께 {geom.cap_thickness_m:.2f} m</td>
+          <th class="td-ro g-end">기초 형식 / 지반</th>
+          <td class="td-emph">지내력기초 (직접기초)<br>{escape(soil.soil_label)}</td>
+        </tr>
+        <tr>
+          <th class="td-ro g-end">재료 강도</th>
+          <td class="td-l g-end">콘크리트 fck = {dc.fck_MPa:.0f} MPa / 철근 fy = {dc.fy_MPa:.0f} MPa</td>
+          <th class="td-ro g-end">허용지내력 / 마찰</th>
+          <td class="td-l">qa = {qa_disp:,.1f} {escape(s_lbl)} (할증 1.0배) / μ = {soil.friction_coeff_mu:.2f}</td>
+        </tr>
+        <tr>
+          <th class="td-ro g-end">적용 타워크레인</th>
+          <td class="td-l g-end"><b>{escape(crane_desc)}</b> (마스트 {us.m_to_dist(mx_m):,.2f}×{us.m_to_dist(my_m):,.2f} {escape(d_lbl)})</td>
+          <th class="td-ro g-end">지배 작용하중 요약</th>
+          <td class="td-l">가동 M={us.kNm_to_moment(gov_in.M_overturning_kNm):,.0f} / 비가동 M={us.kNm_to_moment(gov_out.M_overturning_kNm):,.0f} {escape(m_lbl)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table style="margin-top:7px;">
+      <colgroup>
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 48 / 144);">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">배근 구분</th>
+          <th class="g-end">X방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
+          <th class="g-end">배근 구분</th>
+          <th>Y방향 배근 (fy={dc.fy_MPa:.0f} MPa)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="td-ro g-end">하부 주철근</td>
+          <td class="td-emph g-end">{escape(bot_main)}</td>
+          <td class="td-ro g-end">하부 주철근</td>
+          <td class="td-emph">{escape(bot_y_main)}</td>
+        </tr>
+        <tr>
+          <td class="td-ro g-end">상부 주철근</td>
+          <td class="td-emph g-end">{escape(top_main)}</td>
+          <td class="td-ro g-end">상부 주철근</td>
+          <td class="td-emph">{escape(top_y_main)}</td>
+        </tr>
+{add_rebar_row_html}      </tbody>
+    </table>
+    <div class="cond-bar" style="margin-top:6px;">
+      • 지반 안정성 요약 (사용하중 360° 포락):
+      <b>최대 접지압 q_max</b> = {qmax_disp:,.1f} {escape(s_lbl)} (허용 {qa_disp:,.1f})
+      <span class="cond-sep">|</span>
+      <b>유효접지율</b> = 가동 {evaluation.governing_in_service_contact_ratio*100:.1f}% / 비가동 {evaluation.governing_out_service_contact_ratio*100:.1f}%
+      <span class="cond-sep">|</span>
+      <b>전도·활동 FS</b> = {evaluation.governing_out_service_fs_ot:.2f} / {evaluation.governing_fs_sliding:.2f}<br>
+      ※ 항목별 OK/NG 판정표 및 상세 산정근거는 <b>[별첨 1·2]</b> 참조
+    </div>
+  </div>
+
+  <div class="report-sec keep-together">
+    <div class="sec-title">■ 2. 종합 구조검토 의견 및 시공 시 유의사항</div>
+    <table class="opinion-box">
+      <colgroup>
+        <col style="width:calc(100% * 24 / 144);">
+        <col style="width:calc(100% * 120 / 144);">
+      </colgroup>
+      <tr>
+        <th class="g-end">종합 판정</th>
+        <td><b style="color:{'#15803d' if evaluation.is_all_ok else '#dc2626'};">{'구조 안전성 적합 (OK)' if evaluation.is_all_ok else '보강·재설계 필요 (NG)'}</b> &nbsp;—&nbsp; 최대 D/C = <b>{evaluation.max_dc_ratio:.3f}</b> &nbsp;/&nbsp; 지내력기초 {geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m &nbsp;/&nbsp; qa = {qa_disp:,.1f} {escape(s_lbl)}</td>
+      </tr>
+      <tr>
+        <th class="g-end">구조검토 의견</th>
+        <td>{opinion_html}</td>
+      </tr>
+    </table>
+    <div class="notes">
+      <b>[시공 및 품질관리 필수 유의사항]</b><br>
+      {notes_html}
+    </div>
+  </div>
+</div>
+
+{appendix_html}
+{_IFRAME_AUTOFIT_SCRIPT}
+</body>
+</html>"""

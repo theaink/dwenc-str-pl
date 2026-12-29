@@ -130,6 +130,18 @@ class DesignConstraints(BaseModel):
         default="slab_d13_300",
         description="기초판 상부 배근 기준 (기본: 내수압슬래브 연동 D13@300, 부족 시 자동 보강)",
     )
+    bottom_cover_mm: float | None = Field(
+        default=None,
+        ge=20.0,
+        le=300.0,
+        description="기초판 하부 피복두께 (mm, 미지정 시 말뚝기초 150mm / 지내력기초 80mm 자동 적용)",
+    )
+    top_cover_mm: float | None = Field(
+        default=None,
+        ge=20.0,
+        le=300.0,
+        description="기초판 상부 피복두께 (mm, 미지정 시 50mm 자동 적용)",
+    )
 
     @model_validator(mode="before")
     @classmethod

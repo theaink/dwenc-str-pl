@@ -119,8 +119,10 @@ group_pile_factors:
 # 기초판 단면 상세 및 KDS 14 20 구조검토 계수
 pile_cap_design:
   pile_embedment_m: 0.10                          # 말뚝 두부 기초판 매립 깊이 (m)
-  bottom_rebar_offset_from_pile_head_m: 0.08      # 말뚝 두부 상단~하부 주철근 도심 거리 (m)
-  top_cover_to_rebar_center_m: 0.10               # 기초판 상면~상부 주철근 도심 거리 (m)
+  bottom_rebar_offset_from_pile_head_m: 0.05      # 말뚝 두부 상단~하부 피복 기준 여유 (m)
+  top_cover_to_rebar_center_m: 0.05               # 기초판 상부 기본 피복두께 (m, 50mm)
+  default_bottom_cover_mm: 150.0                  # 말뚝기초 하부 피복두께 기본값 (mm)
+  default_top_cover_mm: 50.0                      # 기초판 상부 피복두께 기본값 (mm)
   min_shrinkage_temp_rho_total_fy400: 0.0020      # KDS 14 20 50 (4.6.2) 총 수축·온도철근비 (fy<=400MPa)
   min_shrinkage_temp_rho_total_floor: 0.0014      # 고강도 철근 적용 시 총 수축·온도철근비 하한
   max_shrinkage_temp_as_total_mm2_per_m: 1800.0   # KDS 14 20 50 (4.6.2-(2)) 단위폭당 수축·온도철근 상한 (1,800 mm²/m)
@@ -233,3 +235,38 @@ midas_options:
   kv_formula_intercept: 0.72
   default_shaft_vertical_spring_SDz_kN_per_m: 0.0 # 선단 Kv 단독 적용 시 주면 연직스프링 기본 0
   default_restrain_tip_torsion_Rz: true           # 비틀림 강체 불안정 방지용 선단 Rz 구속 옵션
+
+# 지내력기초 (직접기초 / Spread Footing) 설계 상수 및 지반 허용지내력 프리셋 (KDS 11 50 05 · KDS 14 20 70)
+spread_footing_design:
+  bottom_cover_to_rebar_center_m: 0.08            # 지내력기초 하부 피복두께 기본값 (m, 80mm)
+  top_cover_to_rebar_center_m: 0.05               # 지내력기초 상부 피복두께 기본값 (m, 50mm)
+  default_bottom_cover_mm: 80.0                   # 지내력기초 하부 피복두께 기본값 (mm)
+  default_top_cover_mm: 50.0                      # 지내력기초 상부 피복두께 기본값 (mm)
+  grid_divisions: 24                              # 2D 무인장 접지압 평형 해석 격자 분할수 (24x24 = 576셀)
+  default_friction_coeff_mu: 0.50                 # 기초 저면-지반 기본 마찰계수 μ (풍화토·풍화암·잡석/버림콘크리트 보수 기본값)
+  in_service_max_ecc_ratio: 0.25                  # 가동시(장기) 허용 편심비 e/B <= 1/4 (전도 안전율 FS >= 2.0, 접지율 >= 75%)
+  out_of_service_max_ecc_ratio: 0.3333333333      # 비가동시(단기) 허용 편심비 e/B <= 1/3 (전도 안전율 FS >= 1.5, 접지율 >= 50%)
+  in_service_min_fs_overturning: 2.0              # KDS 11 50 05 상시 전도 안전율 하한
+  out_of_service_min_fs_overturning: 1.5          # KDS 11 50 05 일시/단기 전도 안전율 하한
+  min_fs_sliding: 1.5                             # KDS 11 50 05 활동 안전율 하한 (전면 수동토압 미고려 보수 기준)
+  in_service_min_contact_ratio: 0.75              # 가동시(장기) 최소 유효접지율 (75%)
+  out_of_service_min_contact_ratio: 0.50          # 비가동시(단기) 최소 유효접지율 (50%)
+  bearing_surcharge_out_of_service: 1.0           # 비가동시 허용지내력 할증 없음 (1.0 x qa 보수 적용)
+  soil_presets:
+    - key: "weathered_soil_200"
+      label: "풍화토 (200 kN/m²)"
+      qa_kPa: 200.0
+      default_mu: 0.45
+    - key: "weathered_soil_300"
+      label: "풍화토 (300 kN/m²)"
+      qa_kPa: 300.0
+      default_mu: 0.50
+    - key: "weathered_rock_500"
+      label: "풍화암 (500 kN/m²)"
+      qa_kPa: 500.0
+      default_mu: 0.55
+    - key: "soft_rock_1000"
+      label: "연암 (1,000 kN/m²)"
+      qa_kPa: 1000.0
+      default_mu: 0.60
+

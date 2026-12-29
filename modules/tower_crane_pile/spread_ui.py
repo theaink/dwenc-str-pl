@@ -1,0 +1,806 @@
+"""[모듈 3] 타워크레인 지내력기초(직접기초) Streamlit UI 렌더러 (STEP 2 결과 · 전문가 수동검증 · A4 의견서)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from html import escape
+import math
+from typing import Any, Dict, List
+
+import pandas as pd
+import streamlit as st
+
+from core.auth import (
+    is_admin_unlocked,
+    lock_admin_mode,
+    unlock_admin_mode,
+    verify_admin_security_code,
+)
+from core.theme import render_html_preview, render_section_header
+from modules.tower_crane_pile.engine.constants import DesignConstants
+from modules.tower_crane_pile.engine.spread_footing import (
+    SpreadFootingEvaluation,
+    SpreadFootingGeometry,
+    SpreadOptimizationResult,
+    SpreadSoilConfig,
+    evaluate_spread_footing,
+)
+from modules.tower_crane_pile.engine.units import UnitSystem
+from modules.tower_crane_pile.models.schemas import AutoDesignInput, ExtraColumnLoad
+from modules.tower_crane_pile.reports.spread_opinion_report import (
+    build_spread_opinion_report,
+    default_spread_opinion_notes_text,
+    default_spread_opinion_summary_text,
+)
+from modules.tower_crane_pile.visuals.spread_view import build_spread_combined_plan_and_3d_html
+
+
+def _render_kpi_card(label: str, val_html: str, foot_text: str, foot_color: str = "var(--color-text-secondary)") -> None:
+    st.markdown(
+        f'<div class="dw-kpi-card">'
+        f'<div class="dw-kpi-top">'
+        f'<div class="dw-kpi-label">{escape(label)}</div>'
+        f'<div class="dw-kpi-val">{val_html}</div>'
+        f"</div>"
+        f'<div class="dw-kpi-foot" style="color:{foot_color};"><span>{escape(foot_text)}</span></div>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _short_rebar_spec(spec: str) -> str:
+    return spec.split(" (")[0].strip() if " (" in spec else spec.strip()
+
+
+def _convert_spread_check_row(ck, us: UnitSystem) -> dict[str, object]:
+    dem, cap, unit = ck.demand, ck.capacity, ck.unit
+    if unit == "kN":
+        dem, cap, unit = us.kN_to_force(dem), us.kN_to_force(cap), us.force_label
+    elif unit == "kN·m":
+        dem, cap, unit = us.kNm_to_moment(dem), us.kNm_to_moment(cap), us.moment_label
+    elif unit == "kN/m²":
+        dem, cap, unit = us.kPa_to_bearing(dem), us.kPa_to_bearing(cap), us.bearing_label
+    return {
+        "구분": "지반안정" if ck.category == "pile" else "기초판(RC)",
+        "검토 항목": ck.name,
+        "설계 작용값": dem,
+        "허용/설계 강도": cap,
+        "단위": unit,
+        "D/C 비": ck.dc_ratio,
+        "판정": "OK" if ck.is_ok else "NG",
+        "지배 조합": ck.governing_combo,
+        "비고": ck.note,
+    }
+
+
+def render_spread_design_detail(
+    design: SpreadFootingEvaluation,
+    design_input: AutoDesignInput,
+    unit_sys: UnitSystem,
+    consts: DesignConstants,
+    key_prefix: str,
+) -> None:
+    """단일 지내력기초 설계안의 5 KPI 카드 · 요약 배너 · CAD+3D 뷰어 · KDS 상세표 렌더링."""
+    geom = design.geometry
+    soil = design.soil
+    cap = design.cap_result
+    m_lbl = unit_sys.moment_label
+    s_lbl = unit_sys.bearing_label
+
+    qa_disp = unit_sys.kPa_to_bearing(soil.allowable_bearing_kPa)
+    qmax_disp = unit_sys.kPa_to_bearing(design.governing_q_max_kPa) if math.isfinite(design.governing_q_max_kPa) else 0.0
+    q_pct = (design.governing_q_max_kPa / max(soil.allowable_bearing_kPa, 1e-6)) * 100.0
+
+    bot_x_s = _short_rebar_spec(cap.rebar_spec_bot_x)
+    bot_y_s = _short_rebar_spec(cap.rebar_spec_bot_y)
+    top_x_s = _short_rebar_spec(cap.rebar_spec_top_x)
+    top_y_s = _short_rebar_spec(cap.rebar_spec_top_y)
+    bot_req_pm = max(cap.As_req_bot_x_mm2 / max(geom.cap_width_y_m, 1e-6), cap.As_req_bot_y_mm2 / max(geom.cap_width_x_m, 1e-6))
+    bot_min_pm = max(cap.As_min_face_x_mm2 / max(geom.cap_width_y_m, 1e-6), cap.As_min_face_y_mm2 / max(geom.cap_width_x_m, 1e-6))
+    top_req_pm = max(cap.As_req_top_x_mm2 / max(geom.cap_width_y_m, 1e-6), cap.As_req_top_y_mm2 / max(geom.cap_width_x_m, 1e-6))
+
+    c1, c2, c3, c4, c5 = st.columns(5, gap="small")
+    with c1:
+        status_col = "var(--color-success-text)" if design.is_all_ok else "var(--color-danger)"
+        status_txt = "OK (적합)" if design.is_all_ok else "NG (부적합)"
+        _render_kpi_card(
+            "종합 판정",
+            f'<span style="color:{status_col};">{status_txt}</span>',
+            f"최대 D/C = {design.max_dc_ratio:.3f}",
+            foot_color=status_col,
+        )
+    with c2:
+        q_col = "var(--color-brand-primary)" if q_pct <= 100.0 else "var(--color-danger)"
+        _render_kpi_card(
+            f"최대 접지압 ({s_lbl})",
+            f'<span style="color:{q_col};">{qmax_disp:,.1f}</span> <span style="font-size:0.82rem; font-weight:700; color:var(--color-text-muted);">({q_pct:.0f}%)</span>',
+            f"허용 {qa_disp:,.1f} {s_lbl} · 접지율 {design.governing_out_service_contact_ratio*100:.1f}%",
+            foot_color=q_col,
+        )
+    with c3:
+        _render_kpi_card(
+            "기초판 치수 (m)",
+            f'<span style="font-size:1.22rem;">{geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f}</span>',
+            f"콘크리트 체적 {design.concrete_volume_m3:.1f} m³",
+        )
+    with c4:
+        bot_val_html = (
+            f'<span style="font-size:1.22rem;">{escape(bot_x_s)}</span> '
+            f'<span style="font-size:0.78rem; font-weight:700; color:var(--color-text-muted);">(X·Y 동일)</span>'
+            if bot_x_s == bot_y_s
+            else f'<span style="font-size:1.0rem;">X {escape(bot_x_s)} / Y {escape(bot_y_s)}</span>'
+        )
+        bot_gov = "휨지배" if bot_req_pm >= bot_min_pm - 1e-6 else "수축·온도 100%"
+        _render_kpi_card(
+            "기초판 하부 배근 (X/Y)",
+            bot_val_html,
+            f"필요 {bot_req_pm:,.0f} · 최소 {bot_min_pm:,.0f} mm²/m ({bot_gov})",
+            foot_color="var(--color-brand-primary)",
+        )
+    with c5:
+        top_val_html = (
+            f'<span style="font-size:1.22rem;">{escape(top_x_s)}</span> '
+            f'<span style="font-size:0.78rem; font-weight:700; color:var(--color-text-muted);">(X·Y 동일)</span>'
+            if top_x_s == top_y_s
+            else f'<span style="font-size:1.0rem;">X {escape(top_x_s)} / Y {escape(top_y_s)}</span>'
+        )
+        top_foot_txt = (
+            f"들뜸 자중 휨필요 {top_req_pm:,.0f} mm²/m"
+            if top_req_pm > 1e-6
+            else "상부 인장 미발생"
+        )
+        _render_kpi_card(
+            "기초판 상부 배근 (X/Y)",
+            top_val_html,
+            top_foot_txt,
+            foot_color="var(--color-text-secondary)",
+        )
+
+    if design.is_all_ok:
+        st.markdown(
+            f'<div class="dw-conclusion-ok">'
+            f"<div>"
+            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-brand-primary); letter-spacing:0.02em;">검토결과 요약</div>'
+            f'<div style="font-size:0.94rem; font-weight:800; color:var(--color-text-primary); margin-top:4px;">'
+            f"지내력기초 {geom.cap_width_x_m:.2f}×{geom.cap_width_y_m:.2f}×{geom.cap_thickness_m:.2f} m "
+            f"(허용지내력 {qa_disp:,.1f} {escape(s_lbl)}, 할증 없음 · μ={soil.friction_coeff_mu:.2f}) 구성으로 "
+            f"360° 접지압·전도(편심)·활동 및 기초판 전단·휨 강도를 모두 만족합니다 (최대 D/C = {design.max_dc_ratio:.3f})."
+            f"</div></div>"
+            f'<div class="dw-decision-pill-ok">구조 안전성 적합 (OK)</div>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        reasons_txt = escape(" / ".join(design.failed_reasons))
+        st.markdown(
+            f'<div class="dw-conclusion-ng">'
+            f"<div>"
+            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text); letter-spacing:0.02em;">부적합(NG) 항목 감지</div>'
+            f'<div style="font-size:0.94rem; font-weight:800; color:var(--color-danger-text); margin-top:4px;">'
+            f"{reasons_txt} (최대 D/C = {design.max_dc_ratio:.3f})"
+            f"</div></div>"
+            f'<div class="dw-decision-pill-ng">설계 보강 필요 (NG)</div>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+    for w_msg in cap.fem_2nd_check_reasons:
+        st.warning(f"⚠️ {w_msg}")
+
+    render_section_header(
+        "지내력기초 CAD 접지압 평면도 (mm 치수) 및 인터랙티브 3D 타워 선회 · 360° 포락도",
+        right_badge="24×24 무인장 평형 해 · 360° 실시간 접지압 컨투어 연동",
+    )
+    combined_html = build_spread_combined_plan_and_3d_html(
+        evaluation=design,
+        design_input=design_input,
+        unit_sys=unit_sys,
+        constants=consts,
+    )
+    render_html_preview(combined_html, height=540)
+
+    with st.expander(
+        "📊 상세 검토 결과 (KDS 11 50 05 지반안정성 · KDS 14 20 기초판 단면 · 상·하부 배근)",
+        expanded=False,
+    ):
+        geo_checks = [ck for ck in design.checks if ck.category == "pile"]
+        cap_checks = [ck for ck in design.checks if ck.category != "pile"]
+        geo_all_ok = all(ck.is_ok for ck in geo_checks)
+        cap_all_ok = all(ck.is_ok for ck in cap_checks)
+
+        sc1, sc2 = st.columns(2, gap="medium")
+        with sc1:
+            g_badge = '<span class="badge-pass">OK (적합)</span>' if geo_all_ok else '<span class="badge-ng">NG (초과)</span>'
+            g_items = "".join(
+                f"<li><b>{escape(ck.name)}:</b> D/C = <b>{ck.dc_ratio:.3f}</b> "
+                f"({'OK' if ck.is_ok else 'NG'} · {escape(ck.governing_combo)})</li>"
+                for ck in geo_checks
+            )
+            st.markdown(
+                f'<div class="status-card"><h4><span>지반 지지력 · 전도 · 활동 검토 (KDS 11 50 05)</span>{g_badge}</h4>'
+                f"<ul>{g_items}</ul></div>",
+                unsafe_allow_html=True,
+            )
+        with sc2:
+            c_badge = '<span class="badge-pass">OK (적합)</span>' if cap_all_ok else '<span class="badge-ng">NG (부족)</span>'
+            c_items = "".join(
+                f"<li><b>{escape(ck.name)}:</b> D/C = <b>{ck.dc_ratio:.3f}</b> "
+                f"({'OK' if ck.is_ok else 'NG'} · {escape(ck.governing_combo)})</li>"
+                for ck in cap_checks
+            )
+            st.markdown(
+                f'<div class="status-card"><h4><span>기초판 전단 · 펀칭 · 휨 검토 (KDS 14 20)</span>{c_badge}</h4>'
+                f"<ul>{c_items}</ul></div>",
+                unsafe_allow_html=True,
+            )
+
+        st.markdown("##### ① 항목별 상세 검토 결과표")
+        ck_df = pd.DataFrame([_convert_spread_check_row(ck, unit_sys) for ck in design.checks])
+
+        def _style_status(val: object) -> str:
+            if val == "OK":
+                return "background-color: #DCFCE7; color: #166534; font-weight: bold;"
+            if val == "NG":
+                return "background-color: #FEE2E2; color: #991B1B; font-weight: bold;"
+            return ""
+
+        st.dataframe(
+            ck_df.style.map(_style_status, subset=["판정"]).format(
+                {"설계 작용값": "{:,.2f}", "허용/설계 강도": "{:,.2f}", "D/C 비": "{:.3f}"}
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+
+        bot_cov_lbl = (
+            float(design_input.design_constraints.bottom_cover_mm)
+            if design_input.design_constraints.bottom_cover_mm is not None
+            else float(consts.spread_footing_design.default_bottom_cover_mm)
+        )
+        top_cov_lbl = (
+            float(design_input.design_constraints.top_cover_mm)
+            if design_input.design_constraints.top_cover_mm is not None
+            else float(consts.spread_footing_design.default_top_cover_mm)
+        )
+        st.markdown(f"##### ② 기초판 상·하부 휨철근 산정 요약 (적용 피복: 하부 {bot_cov_lbl:.0f} mm / 상부 {top_cov_lbl:.0f} mm)")
+        rb_df = pd.DataFrame(
+            [
+                {
+                    "배근 위치": "하부 주철근 (X방향)",
+                    f"Mu ({m_lbl})": unit_sys.kNm_to_moment(cap.Mu_bot_x_kNm),
+                    f"φMn,max ({m_lbl})": unit_sys.kNm_to_moment(cap.phi_Mn_max_bot_x_kNm),
+                    "유효깊이 d (m)": cap.d_bot_m,
+                    "필요 As,req (mm²)": cap.As_req_bot_x_mm2,
+                    "최소 As,min (mm²)": cap.As_min_face_x_mm2,
+                    "설계 As (mm²)": cap.As_design_bot_x_mm2,
+                    "추천 배근": cap.rebar_spec_bot_x,
+                },
+                {
+                    "배근 위치": "하부 주철근 (Y방향)",
+                    f"Mu ({m_lbl})": unit_sys.kNm_to_moment(cap.Mu_bot_y_kNm),
+                    f"φMn,max ({m_lbl})": unit_sys.kNm_to_moment(cap.phi_Mn_max_bot_y_kNm),
+                    "유효깊이 d (m)": cap.d_bot_m,
+                    "필요 As,req (mm²)": cap.As_req_bot_y_mm2,
+                    "최소 As,min (mm²)": cap.As_min_face_y_mm2,
+                    "설계 As (mm²)": cap.As_design_bot_y_mm2,
+                    "추천 배근": cap.rebar_spec_bot_y,
+                },
+                {
+                    "배근 위치": "상부 인장철근 (X방향)",
+                    f"Mu ({m_lbl})": unit_sys.kNm_to_moment(cap.Mu_top_x_kNm),
+                    f"φMn,max ({m_lbl})": unit_sys.kNm_to_moment(cap.phi_Mn_max_top_x_kNm),
+                    "유효깊이 d (m)": cap.d_top_m,
+                    "필요 As,req (mm²)": cap.As_req_top_x_mm2,
+                    "최소 As,min (mm²)": cap.As_min_top_x_mm2 or 0.0,
+                    "설계 As (mm²)": cap.As_design_top_x_mm2,
+                    "추천 배근": cap.rebar_spec_top_x,
+                },
+                {
+                    "배근 위치": "상부 인장철근 (Y방향)",
+                    f"Mu ({m_lbl})": unit_sys.kNm_to_moment(cap.Mu_top_y_kNm),
+                    f"φMn,max ({m_lbl})": unit_sys.kNm_to_moment(cap.phi_Mn_max_top_y_kNm),
+                    "유효깊이 d (m)": cap.d_top_m,
+                    "필요 As,req (mm²)": cap.As_req_top_y_mm2,
+                    "최소 As,min (mm²)": cap.As_min_top_y_mm2 or 0.0,
+                    "설계 As (mm²)": cap.As_design_top_y_mm2,
+                    "추천 배근": cap.rebar_spec_top_y,
+                },
+            ]
+        )
+        st.dataframe(
+            rb_df.style.format(
+                {
+                    f"Mu ({m_lbl})": "{:,.1f}",
+                    f"φMn,max ({m_lbl})": "{:,.1f}",
+                    "유효깊이 d (m)": "{:.2f}",
+                    "필요 As,req (mm²)": "{:,.0f}",
+                    "최소 As,min (mm²)": "{:,.0f}",
+                    "설계 As (mm²)": "{:,.0f}",
+                }
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+        muf_disp = unit_sys.kNm_to_moment(cap.unbal_Muf_kNm)
+        phi_eff_disp = unit_sys.kNm_to_moment(cap.unbal_phi_Mn_eff_kNm)
+        cs_mu_disp = unit_sys.kNm_to_moment(cap.col_strip_Mu_per_m_kNm)
+        cs_phi_disp = unit_sys.kNm_to_moment(cap.col_strip_phi_Mn_per_m_kNm)
+        fem_badge = (
+            " · ⚠️ **중앙부 ADD 보강 및 2차 판요소(FEM) 검증 권장**"
+            if cap.fem_2nd_check_reasons
+            else " · ✅ 일반 전폭 배근 충분 (D/C ≤ 1.0)"
+        )
+        st.caption(
+            f"📌 **중앙 주열대 휨집중 (KDS 14 20 70 4.1.3.4 표 4.1-2, 75% 분배):** "
+            f"주열대 폭 `B/2 = {cap.col_strip_width_m:.2f} m` · "
+            f"`Mu,cs = {cs_mu_disp:,.1f} / φMn = {cs_phi_disp:,.1f} {m_lbl}/m` (`D/C = {cap.col_strip_dc:.3f}`){fem_badge}  \n"
+            f"📐 **불균형모멘트 휨 전달 (KDS 14 20 22 4.11.7):** "
+            f"유효폭 `b_eff = {cap.unbal_b_eff_m:.2f} m` (`γf = {cap.unbal_gamma_f:.2f}`) · "
+            f"`Muf = {muf_disp:,.1f} / φMn,eff = {phi_eff_disp:,.1f} {m_lbl}` (`D/C = {cap.unbal_transfer_dc:.3f}`)"
+        )
+
+
+def render_spread_step2_results(
+    snapshot: Dict[str, Any] | None,
+    consts: DesignConstants,
+    ng_statuses_for_helper: list[str],
+) -> tuple[SpreadFootingEvaluation | None, list[tuple[str, SpreadFootingEvaluation, AutoDesignInput, UnitSystem]]]:
+    """STEP 2 지내력기초 자동 최적화 Top 3 결과 비교 및 상세 검토 렌더링."""
+    candidates: list[tuple[str, SpreadFootingEvaluation, AutoDesignInput, UnitSystem]] = []
+    chosen_spread: SpreadFootingEvaluation | None = None
+
+    if snapshot is None:
+        st.info(
+            "👆 위 STEP 0~1에서 타워 기종·허용지내력(`qa`)·마찰계수(`μ`) 및 가동·비가동 하중표를 확인한 뒤 "
+            "**[🧮 지내력기초 설계 계산 실행]** 버튼을 눌러주세요."
+        )
+        return None, candidates
+
+    opt_result: SpreadOptimizationResult = snapshot["opt_result"]
+    snap_input: AutoDesignInput = snapshot["design_input"]
+    snap_soil: SpreadSoilConfig = snapshot["soil"]
+    snap_unit: UnitSystem = snapshot["unit_sys"]
+    s_lbl = snap_unit.bearing_label
+    qa_disp = snap_unit.kPa_to_bearing(snap_soil.allowable_bearing_kPa)
+
+    render_section_header(
+        f"지내력기초 자동 최적화 탐색 결과 — {snap_input.project_info.name}",
+        right_badge="",
+        step_label="STEP 2",
+    )
+    ok_col = "var(--color-success-text)" if opt_result.passed_count > 0 else "var(--color-danger-text)"
+    ok_bg = "var(--color-success-bg)" if opt_result.passed_count > 0 else "var(--color-danger-soft)"
+    st.markdown(
+        f"""
+        <div style="
+            display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
+            background:var(--color-bg-surface); border:1px solid var(--color-border-default); border-radius:var(--radius-xl);
+            padding:8px 14px; margin:0.1rem 0 0.55rem 0; font-size:0.78rem; color:var(--color-text-secondary);
+            box-shadow:var(--shadow-xs);
+        ">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:14px;">
+            <span>지반 조건 <b style="color:var(--color-text-primary);">{escape(snap_soil.soil_label)}</b> <span style="color:var(--color-text-muted);">(qa={qa_disp:,.1f} {escape(s_lbl)} · μ={snap_soil.friction_coeff_mu:.2f})</span></span>
+            <span style="color:var(--color-border-strong);">|</span>
+            <span>총 탐색 <b style="color:var(--color-text-primary);">{opt_result.total_candidates_explored:,}개</b> <span style="color:var(--color-text-muted);">(구조검토 {opt_result.structural_evaluated_count:,}개)</span></span>
+            <span style="color:var(--color-border-strong);">|</span>
+            <span>최대 폭 제약 <b style="color:var(--color-text-primary);">{snap_input.design_constraints.max_cap_width_m:.1f} m</b></span>
+          </div>
+          <span style="
+              background:{ok_bg}; color:{ok_col}; font-weight:800;
+              padding:2px 10px; border-radius:var(--radius-pill); font-size:0.77rem; white-space:nowrap;
+          ">전 항목 통과(OK) {opt_result.passed_count:,}개</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if not opt_result.top_designs:
+        ng_statuses_for_helper.append(opt_result.bottleneck_summary)
+        st.markdown(
+            f'<div class="dw-conclusion-ng">'
+            f"<div>"
+            f'<div style="font-size:0.78rem; font-weight:800; color:var(--color-danger-text);">지내력기초 자동 탐색 결과</div>'
+            f'<div style="font-size:0.94rem; font-weight:800; color:var(--color-danger-text); margin-top:4px;">{escape(opt_result.bottleneck_summary)}</div>'
+            f"</div>"
+            f'<div class="dw-decision-pill-ng">유효 설계안 없음 (NG)</div>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown("##### 💡 설계 제약 완화 권장 방안")
+        for rec in opt_result.relaxation_recommendations:
+            st.markdown(f"- {rec}")
+        return None, candidates
+
+    render_section_header(
+        "구조·지반 최적 Top 3 추천 지내력기초 비교",
+        right_badge="표준규격표 우선 (7.0~10.0m) · 최소 콘크리트 체적 → 최소 폭 → 최소 D/C 순",
+    )
+    top_df = pd.DataFrame([
+        {
+            "순위": f"Top {d.rank}",
+            "기초판 Bx×By×H (m)": f"{d.geometry.cap_width_x_m:.2f} × {d.geometry.cap_width_y_m:.2f} × {d.geometry.cap_thickness_m:.2f}",
+            "체적 (m³)": d.concrete_volume_m3,
+            f"최대 접지압 ({s_lbl})": snap_unit.kPa_to_bearing(d.governing_q_max_kPa),
+            "비가동 접지율 (%)": d.governing_out_service_contact_ratio * 100.0,
+            "비가동 전도 FS": d.governing_out_service_fs_ot,
+            "활동 FS": d.governing_fs_sliding,
+            "하부 주철근": _short_rebar_spec(d.cap_result.rebar_spec_bot_x),
+            "최대 D/C": d.max_dc_ratio,
+        }
+        for d in opt_result.top_designs
+    ])
+    st.dataframe(
+        top_df.style.format({
+            "체적 (m³)": "{:,.1f}",
+            f"최대 접지압 ({s_lbl})": "{:,.1f}",
+            "비가동 접지율 (%)": "{:.1f}",
+            "비가동 전도 FS": "{:.2f}",
+            "활동 FS": "{:.2f}",
+            "최대 D/C": "{:.3f}",
+        }),
+        width="stretch",
+        hide_index=True,
+    )
+
+    choice_labels = [
+        f"Top {d.rank}: 지내력기초 {d.geometry.cap_width_x_m:.2f}×{d.geometry.cap_width_y_m:.2f}×{d.geometry.cap_thickness_m:.2f} m "
+        f"(체적 {d.concrete_volume_m3:.1f}m³, q_max={snap_unit.kPa_to_bearing(d.governing_q_max_kPa):,.1f} {s_lbl}, 최대 D/C={d.max_dc_ratio:.3f})"
+        for d in opt_result.top_designs
+    ]
+    sel_idx = st.radio(
+        "상세 검토할 지내력기초 추천안을 선택하십시오:",
+        options=list(range(len(choice_labels))),
+        format_func=lambda i: choice_labels[i],
+        horizontal=False,
+        key="tc_sp_auto_top_radio",
+    )
+    chosen_spread = opt_result.top_designs[sel_idx]
+    for d in opt_result.top_designs:
+        title = (
+            f"[지내력 자동 Top {d.rank}] {d.geometry.cap_width_x_m:.2f}×{d.geometry.cap_width_y_m:.2f}×{d.geometry.cap_thickness_m:.2f}m "
+            f"(qa={qa_disp:,.0f} {s_lbl})"
+        )
+        candidates.append((title, d, snap_input, snap_unit))
+
+    render_spread_design_detail(
+        design=chosen_spread,
+        design_input=snap_input,
+        unit_sys=snap_unit,
+        consts=consts,
+        key_prefix="tc_sp_auto",
+    )
+    return chosen_spread, candidates
+
+
+def render_spread_expert_workspace(
+    design_input: AutoDesignInput | None,
+    soil_cfg: SpreadSoilConfig,
+    unit_sys: UnitSystem,
+    consts: DesignConstants,
+    state_si: Dict[str, Any],
+    chosen_spread: SpreadFootingEvaluation | None,
+    spread_candidates: list[tuple[str, SpreadFootingEvaluation, AutoDesignInput, UnitSystem]],
+    ng_statuses_for_helper: list[str],
+) -> None:
+    """TAB 2 (전문가 모드 — 지내력기초): 수동 치수·직사각형 자유 검증 + Phase 2 안내."""
+    sub_manual, sub_phase2 = st.tabs([
+        "📐 지내력기초 수동 치수 검증 (Bx × By × H)",
+        "🏗️ MIDAS 면스프링 · 엑셀 리포트 (Phase 2 예정)",
+    ])
+
+    with sub_manual:
+        if design_input is None:
+            st.warning("`1. 자동 최적 설계 · 판정` 탭의 STEP 0~1 입력 조건을 먼저 유효하게 설정해 주세요.")
+        else:
+            if chosen_spread is not None:
+                auto_sig = (
+                    f"{chosen_spread.rank}|{chosen_spread.geometry.cap_width_x_m:.2f}x"
+                    f"{chosen_spread.geometry.cap_width_y_m:.2f}x{chosen_spread.geometry.cap_thickness_m:.2f}|"
+                    f"{chosen_spread.soil.allowable_bearing_kPa:.1f}"
+                )
+                if st.session_state.get("tc_sp_man_synced_sig") != auto_sig:
+                    state_si["spread_man_bx"] = float(chosen_spread.geometry.cap_width_x_m)
+                    state_si["spread_man_by"] = float(chosen_spread.geometry.cap_width_y_m)
+                    state_si["spread_man_hc"] = float(chosen_spread.geometry.cap_thickness_m)
+                    st.session_state["tc_sp_man_bx"] = float(chosen_spread.geometry.cap_width_x_m)
+                    st.session_state["tc_sp_man_by"] = float(chosen_spread.geometry.cap_width_y_m)
+                    st.session_state["tc_sp_man_hc"] = float(chosen_spread.geometry.cap_thickness_m)
+                    st.session_state["tc_sp_man_synced_sig"] = auto_sig
+
+            render_section_header(
+                "지내력기초 수동 기초판 치수 검증 (직사각형 Bx × By × H 자유 입력)",
+                right_badge="0.1m 단위 자유 입력 · 24×24 무인장 360° 정밀 검토",
+                step_label="STEP 1",
+            )
+            if chosen_spread is not None:
+                g_c = chosen_spread.geometry
+                sc1, sc2 = st.columns([3.2, 1.3], gap="small", vertical_alignment="center")
+                with sc1:
+                    st.caption(
+                        f"📌 현재 기본모드 선택 추천안: **Top {chosen_spread.rank} — "
+                        f"{g_c.cap_width_x_m:.2f}×{g_c.cap_width_y_m:.2f}×{g_c.cap_thickness_m:.2f} m** "
+                        "(전문가 모드 진입 시 자동 세팅됨)"
+                    )
+                with sc2:
+                    if st.button("📥 기본모드 추천안 복원", width="stretch", key="tc_sp_man_restore_btn"):
+                        state_si["spread_man_bx"] = float(g_c.cap_width_x_m)
+                        state_si["spread_man_by"] = float(g_c.cap_width_y_m)
+                        state_si["spread_man_hc"] = float(g_c.cap_thickness_m)
+                        st.session_state["tc_sp_man_bx"] = float(g_c.cap_width_x_m)
+                        st.session_state["tc_sp_man_by"] = float(g_c.cap_width_y_m)
+                        st.session_state["tc_sp_man_hc"] = float(g_c.cap_thickness_m)
+                        st.rerun()
+
+            with st.container(border=True, key="dw_step_box_tc_sp_man"):
+                s_lbl = unit_sys.bearing_label
+                m1, m2, m3, m4 = st.columns(4, gap="small")
+                with m1:
+                    sp_bx = st.number_input(
+                        "기초판 가로 Bx (m)",
+                        min_value=2.0,
+                        max_value=25.0,
+                        value=float(st.session_state.get("tc_sp_man_bx", state_si.get("spread_man_bx", 8.5))),
+                        step=0.1,
+                        key="tc_sp_man_bx",
+                    )
+                with m2:
+                    sp_by = st.number_input(
+                        "기초판 세로 By (m)",
+                        min_value=2.0,
+                        max_value=25.0,
+                        value=float(st.session_state.get("tc_sp_man_by", state_si.get("spread_man_by", 8.5))),
+                        step=0.1,
+                        key="tc_sp_man_by",
+                    )
+                with m3:
+                    sp_hc = st.number_input(
+                        "기초판 두께 H (m)",
+                        min_value=0.5,
+                        max_value=5.0,
+                        value=float(st.session_state.get("tc_sp_man_hc", state_si.get("spread_man_hc", 1.6))),
+                        step=0.1,
+                        key="tc_sp_man_hc",
+                    )
+                with m4:
+                    st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+                    run_sp_man = st.button("🧮 지내력기초 수동 검증 실행", type="primary", width="stretch", key="tc_sp_man_run_btn")
+
+                state_si["spread_man_bx"] = float(sp_bx)
+                state_si["spread_man_by"] = float(sp_by)
+                state_si["spread_man_hc"] = float(sp_hc)
+                qa_disp_man = unit_sys.kPa_to_bearing(soil_cfg.allowable_bearing_kPa)
+                st.caption(
+                    f"적용 지반조건: **{soil_cfg.soil_label}** · 허용지내력 `qa = {qa_disp_man:,.1f} {s_lbl}` (할증 없음) · "
+                    f"마찰계수 `μ = {soil_cfg.friction_coeff_mu:.2f}` · 부력={'반영' if soil_cfg.apply_buoyancy else '미반영'}"
+                )
+
+                # 인접 건물 기둥 추가 축하중 (선택)
+                if "tc_sp_extra_cols_df" not in st.session_state:
+                    st.session_state["tc_sp_extra_cols_df"] = pd.DataFrame(columns=["label", "x_m", "y_m", "P_user"])
+                with st.expander(
+                    f"🏢 인접 건물 기둥 추가 축하중 ({len(st.session_state['tc_sp_extra_cols_df'])}개소 · 선택 입력)",
+                    expanded=len(st.session_state["tc_sp_extra_cols_df"]) > 0,
+                ):
+                    f_lbl_man = unit_sys.force_label
+                    edited_sp_cols = st.data_editor(
+                        st.session_state["tc_sp_extra_cols_df"],
+                        num_rows="dynamic",
+                        width="stretch",
+                        column_config={
+                            "label": st.column_config.TextColumn("기둥명", width="small"),
+                            "x_m": st.column_config.NumberColumn("X 좌표 (m)", step=0.1, format="%.2f"),
+                            "y_m": st.column_config.NumberColumn("Y 좌표 (m)", step=0.1, format="%.2f"),
+                            "P_user": st.column_config.NumberColumn(f"사용 축하중 P ({f_lbl_man})", min_value=0.0, step=10.0, format="%.1f"),
+                        },
+                        key="tc_sp_extra_cols_editor",
+                    )
+
+            if run_sp_man:
+                extra_cols: list[ExtraColumnLoad] = []
+                if edited_sp_cols is not None and not edited_sp_cols.empty:
+                    clean_ec = edited_sp_cols.dropna(subset=["x_m", "y_m", "P_user"])
+                    st.session_state["tc_sp_extra_cols_df"] = clean_ec.reset_index(drop=True)
+                    for idx_c, (_, rc) in enumerate(clean_ec.iterrows(), start=1):
+                        p_kN = unit_sys.force_to_kN(max(0.0, float(rc["P_user"])))
+                        if p_kN > 1e-6:
+                            extra_cols.append(
+                                ExtraColumnLoad(
+                                    label=str(rc.get("label") or f"C{idx_c}").strip(),
+                                    x_m=float(rc["x_m"]),
+                                    y_m=float(rc["y_m"]),
+                                    P_service_kN=p_kN,
+                                )
+                            )
+                geom_man = SpreadFootingGeometry(
+                    cap_width_x_m=float(sp_bx),
+                    cap_width_y_m=float(sp_by),
+                    cap_thickness_m=float(sp_hc),
+                    extra_column_loads=extra_cols,
+                )
+                with st.spinner("지내력기초 360° 무인장 평형 해석 및 KDS 단면 검토 중..."):
+                    man_ev = evaluate_spread_footing(
+                        design_input=design_input,
+                        soil=soil_cfg,
+                        geometry=geom_man,
+                        constants=consts,
+                        fast_mode=False,
+                    )
+                st.session_state["tc_sp_manual_snapshot"] = {
+                    "eval": man_ev,
+                    "design_input": design_input,
+                    "unit_sys": unit_sys,
+                }
+
+            man_snap = st.session_state.get("tc_sp_manual_snapshot")
+            if man_snap is not None:
+                man_ev: SpreadFootingEvaluation = man_snap["eval"]
+                if not man_ev.is_all_ok:
+                    ng_statuses_for_helper.extend(man_ev.failed_reasons)
+                man_title = (
+                    f"[지내력 수동 검증안] {man_ev.geometry.cap_width_x_m:.2f}×{man_ev.geometry.cap_width_y_m:.2f}×"
+                    f"{man_ev.geometry.cap_thickness_m:.2f}m (qa={man_snap['unit_sys'].kPa_to_bearing(man_ev.soil.allowable_bearing_kPa):,.0f} {man_snap['unit_sys'].bearing_label})"
+                )
+                spread_candidates.append((man_title, man_ev, man_snap["design_input"], man_snap["unit_sys"]))
+                render_spread_design_detail(
+                    design=man_ev,
+                    design_input=man_snap["design_input"],
+                    unit_sys=man_snap["unit_sys"],
+                    consts=consts,
+                    key_prefix="tc_sp_man",
+                )
+            else:
+                st.info("기초판 가로(Bx)·세로(By)·두께(H)를 확인한 뒤 **[🧮 지내력기초 수동 검증 실행]** 버튼을 눌러주세요.")
+
+    with sub_phase2:
+        st.info(
+            "📌 **Phase 2 확장 예정 안내**\n\n"
+            "- **지내력기초 MIDAS GEN NX 연동**: Plate 요소 + 지반 면스프링(`/db/SSPR`, `Compression-Only` 무인장 스프링) 자동 생성\n"
+            "- **지내력기초 원본 엑셀(.xlsx) 리포트**: 360° 접지압·전도·활동 및 단면 검토 시트 내보내기\n\n"
+            "현재 Phase 1에서는 **`1. 자동 최적 설계 · 판정`**, **`📐 수동 치수 검증`**, **`4. 구조검토의견서(갑지 + 별첨 1·2 A4 HTML/PDF)`** 기능을 모두 이용하실 수 있습니다."
+        )
+
+
+def render_spread_opinion_report_tab(
+    active_candidates: list[tuple[str, SpreadFootingEvaluation, AutoDesignInput, UnitSystem]],
+    state_si: Dict[str, Any],
+    consts: DesignConstants,
+) -> None:
+    """TAB 4: 타워크레인 지내력기초 A4 HTML 구조검토의견서(갑지 + 별첨 1·2) 미리보기 · 다운로드 · 담당자 편집."""
+    render_section_header(
+        "타워크레인 지내력기초 A4 구조검토의견서(갑지 · 별첨 도식)",
+        right_badge=(
+            "전문가 모드 활성 · 의견 문구 직접 편집 가능"
+            if is_admin_unlocked()
+            else "A4 세로 인쇄 · PDF 저장 지원"
+        ),
+    )
+
+    tc_proj: Dict[str, Any] = state_si["project"]
+    with st.expander("📋 의견서 문서정보 입력 (타워크레인 검토 전용 — 타 모듈과 독립 관리)", expanded=False):
+        p1, p2, p3, p4 = st.columns([1.6, 1.1, 1.1, 1.0], gap="small")
+        with p1:
+            tc_proj["site_name"] = st.text_input("사업명 (현장명)", value=tc_proj.get("site_name", "(현장명 입력)"), key="tc_sp_rep_site")
+        with p2:
+            tc_proj["author"] = st.text_input("작성자", value=tc_proj.get("author", "㈜대우건설 건축기술팀"), key="tc_sp_rep_author")
+        with p3:
+            tc_proj["reviewer"] = st.text_input("검토자", value=tc_proj.get("reviewer", "㈜대우건설 건축기술팀"), key="tc_sp_rep_reviewer")
+        with p4:
+            tc_proj["contact"] = st.text_input("연락처", value=tc_proj.get("contact", "T : 02-2288-2788"), key="tc_sp_rep_contact")
+
+    if not active_candidates:
+        st.info("📌 먼저 `1. 자동 최적 설계 · 판정` 탭에서 **[🧮 지내력기초 설계 계산 실행]** 버튼을 눌러 검토 대상 설계안을 생성해 주세요.")
+        return
+
+    c_sel, c_opt = st.columns([2.2, 1.2], gap="small")
+    with c_sel:
+        rep_idx = st.selectbox(
+            "의견서에 수록할 지내력기초 검토안 선택",
+            options=list(range(len(active_candidates))),
+            format_func=lambda i: active_candidates[i][0],
+            key="tc_sp_rep_target_sel",
+        )
+    with c_opt:
+        st.markdown('<div style="height:26px;"></div>', unsafe_allow_html=True)
+        inc_plots = st.checkbox("별첨 도식(접지압 평면도·360° 극좌표·각도표) 포함", value=True, key="tc_sp_rep_inc_plots")
+
+    _, design, design_input, unit_sys = active_candidates[rep_idx]
+    is_adm = is_admin_unlocked()
+    crane_lbl_cur = state_si.get("crane_model_label", design_input.project_info.name)
+    def_notes = default_spread_opinion_notes_text(design_input, design, unit_sys)
+    def_opinion = default_spread_opinion_summary_text(design_input, design, unit_sys, crane_label=crane_lbl_cur)
+
+    cand_sig = (
+        f"{rep_idx}|{design.geometry.cap_width_x_m:.2f}x{design.geometry.cap_width_y_m:.2f}x{design.geometry.cap_thickness_m:.2f}|"
+        f"{design.soil.allowable_bearing_kPa:.1f}|{design.cap_result.rebar_spec_bot_x}|{design.max_dc_ratio:.4f}"
+    )
+    if "tc_sp_rep_ver" not in st.session_state:
+        st.session_state["tc_sp_rep_ver"] = 0
+    if st.session_state.get("tc_sp_rep_cand_sig") != cand_sig:
+        st.session_state["tc_sp_rep_cand_sig"] = cand_sig
+        st.session_state["tc_sp_rep_notes_txt"] = def_notes
+        st.session_state["tc_sp_rep_opinion_txt"] = def_opinion
+        st.session_state["tc_sp_rep_ver"] += 1
+
+    if not is_adm:
+        with st.expander("🔐 담당자(전문가) 모드 전환 — 유의사항 · 구조검토 의견 직접 수정", expanded=False):
+            u1, u2 = st.columns([2.2, 1.0], gap="small", vertical_alignment="bottom")
+            with u1:
+                rep_adm_code = st.text_input(
+                    "담당자 보안코드 입력",
+                    type="password",
+                    placeholder="보안코드 입력 후 해제 버튼 클릭",
+                    key="tc_sp_rep_adm_code_in",
+                )
+            with u2:
+                if st.button("🔓 담당자 모드 해제", width="stretch", key="tc_sp_rep_adm_unlock_btn"):
+                    if verify_admin_security_code(rep_adm_code):
+                        unlock_admin_mode()
+                        st.toast("담당자 모드가 활성화되었습니다. 유의사항·검토의견을 직접 수정할 수 있습니다.", icon="✅")
+                        st.rerun()
+                    else:
+                        st.error("보안코드가 일치하지 않습니다.")
+    else:
+        with st.expander("✏️ 담당자 모드: 유의사항 · 종합 구조검토 의견 직접 편집", expanded=True):
+            e1, e2 = st.columns([1.35, 1.05], gap="medium")
+            with e1:
+                st.session_state["tc_sp_rep_notes_txt"] = st.text_area(
+                    "시공 및 품질관리 필수 유의사항 (한 줄당 1개 항목)",
+                    value=st.session_state["tc_sp_rep_notes_txt"],
+                    height=155,
+                    key=f"tc_sp_rep_notes_ed_{st.session_state['tc_sp_rep_ver']}",
+                )
+            with e2:
+                st.session_state["tc_sp_rep_opinion_txt"] = st.text_area(
+                    "종합 구조검토 의견 직접 수정",
+                    value=st.session_state["tc_sp_rep_opinion_txt"],
+                    height=155,
+                    key=f"tc_sp_rep_op_ed_{st.session_state['tc_sp_rep_ver']}",
+                )
+            eb1, eb2 = st.columns([1.2, 1.0], gap="small")
+            with eb1:
+                if st.button("↩️ 기본 유의사항·의견으로 복원", key="tc_sp_rep_reset_btn"):
+                    st.session_state["tc_sp_rep_notes_txt"] = def_notes
+                    st.session_state["tc_sp_rep_opinion_txt"] = def_opinion
+                    st.session_state["tc_sp_rep_ver"] += 1
+                    st.rerun()
+            with eb2:
+                if st.button("🔒 담당자 모드 잠그기", key="tc_sp_rep_adm_lock_btn"):
+                    lock_admin_mode()
+                    st.rerun()
+
+    custom_op_arg = (
+        st.session_state["tc_sp_rep_opinion_txt"]
+        if (is_adm and st.session_state.get("tc_sp_rep_opinion_txt", "").strip() != def_opinion.strip())
+        else None
+    )
+    html_doc = build_spread_opinion_report(
+        project={**tc_proj, "review_date": datetime.now().strftime("%Y-%m-%d")},
+        design_input=design_input,
+        evaluation=design,
+        unit_sys=unit_sys,
+        crane_label=crane_lbl_cur,
+        constants=consts,
+        include_appendix_plots=inc_plots,
+        custom_opinion=custom_op_arg,
+        custom_notes=st.session_state["tc_sp_rep_notes_txt"] if is_adm else None,
+    )
+
+    today_tag = datetime.now().strftime("%Y%m%d")
+    g = design.geometry
+    d1, d2 = st.columns([1.8, 2.2], gap="small")
+    with d1:
+        st.download_button(
+            label="🖨️ 구조검토의견서 (A4 HTML) 다운로드",
+            data=html_doc.encode("utf-8"),
+            file_name=f"타워크레인_지내력기초_구조검토의견서_{g.cap_width_x_m:.1f}x{g.cap_thickness_m:.1f}_{today_tag}.html",
+            mime="text/html",
+            type="primary",
+            width="stretch",
+            key="tc_sp_rep_html_dl",
+        )
+    with d2:
+        st.caption("💡 다운로드한 HTML 파일을 브라우저에서 열고 **[A4 세로 인쇄 / PDF 저장]** 버튼을 누르면 공식 제출용 PDF가 생성됩니다.")
+
+    preview_h = 3350 if inc_plots else 1240
+    with st.expander("👁️ 구조검토의견서(갑지 + 별첨) 실시간 미리보기", expanded=True):
+        render_html_preview(html_doc, height=preview_h, scrolling=True)

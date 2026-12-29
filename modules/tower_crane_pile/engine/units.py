@@ -86,6 +86,11 @@ class UnitSystem(BaseModel):
     def stress_label(self) -> str:
         return f"{self.force_label}/{self.dist_label}²"
 
+    @property
+    def bearing_label(self) -> str:
+        """지내력/접지압 실무 표기 단위 (항상 FORCE/m², 예: kN/m², t/m²)."""
+        return f"{self.force_label}/m²"
+
     # ---- User -> Internal SI (kN, m, MPa) ----
     def force_to_kN(self, val: float) -> float:
         return float(val) * self.c_F
@@ -99,9 +104,25 @@ class UnitSystem(BaseModel):
     def spring_to_kN_per_m(self, val: float) -> float:
         return float(val) * (self.c_F / self.c_L)
 
+    def stress_to_kPa(self, val: float) -> float:
+        """Convert user stress/bearing pressure (FORCE / DIST²) into kN/m² (kPa)."""
+        return float(val) * (self.c_F / (self.c_L**2))
+
+    def bearing_to_kPa(self, val: float) -> float:
+        """Convert bearing pressure (FORCE / m²) into kN/m² (kPa)."""
+        return float(val) * self.c_F
+
     # ---- Internal SI (kN, m, MPa) -> User / MIDAS Endpoint Units ----
     def kN_to_force(self, val_kN: float) -> float:
         return float(val_kN) / self.c_F
+
+    def kPa_to_stress(self, val_kPa: float) -> float:
+        """Convert kN/m² (kPa) into user stress/bearing pressure (FORCE / DIST²)."""
+        return float(val_kPa) * ((self.c_L**2) / self.c_F)
+
+    def kPa_to_bearing(self, val_kPa: float) -> float:
+        """Convert kN/m² (kPa) into bearing pressure (FORCE / m²)."""
+        return float(val_kPa) / self.c_F
 
     def m_to_dist(self, val_m: float) -> float:
         return float(val_m) / self.c_L

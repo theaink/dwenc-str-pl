@@ -97,6 +97,8 @@ class PileCapDesignConstants(BaseModel):
     pile_embedment_m: float
     bottom_rebar_offset_from_pile_head_m: float
     top_cover_to_rebar_center_m: float
+    default_bottom_cover_mm: float = 150.0
+    default_top_cover_mm: float = 50.0
     min_shrinkage_temp_rho_total_fy400: float
     min_shrinkage_temp_rho_total_floor: float
     max_shrinkage_temp_as_total_mm2_per_m: float = 1800.0
@@ -190,6 +192,38 @@ class MidasOptions(BaseModel):
     default_restrain_tip_torsion_Rz: bool = True
 
 
+class SpreadSoilPreset(BaseModel):
+    key: str
+    label: str
+    qa_kPa: float
+    default_mu: float = 0.50
+
+
+class SpreadFootingDesignConstants(BaseModel):
+    bottom_cover_to_rebar_center_m: float = 0.08
+    top_cover_to_rebar_center_m: float = 0.05
+    default_bottom_cover_mm: float = 80.0
+    default_top_cover_mm: float = 50.0
+    grid_divisions: int = 24
+    default_friction_coeff_mu: float = 0.50
+    in_service_max_ecc_ratio: float = 0.25
+    out_of_service_max_ecc_ratio: float = 1.0 / 3.0
+    in_service_min_fs_overturning: float = 2.0
+    out_of_service_min_fs_overturning: float = 1.5
+    min_fs_sliding: float = 1.5
+    in_service_min_contact_ratio: float = 0.75
+    out_of_service_min_contact_ratio: float = 0.50
+    bearing_surcharge_out_of_service: float = 1.0
+    soil_presets: list[SpreadSoilPreset] = Field(
+        default_factory=lambda: [
+            SpreadSoilPreset(key="weathered_soil_200", label="풍화토 (200 kN/m²)", qa_kPa=200.0, default_mu=0.45),
+            SpreadSoilPreset(key="weathered_soil_300", label="풍화토 (300 kN/m²)", qa_kPa=300.0, default_mu=0.50),
+            SpreadSoilPreset(key="weathered_rock_500", label="풍화암 (500 kN/m²)", qa_kPa=500.0, default_mu=0.55),
+            SpreadSoilPreset(key="soft_rock_1000", label="연암 (1,000 kN/m²)", qa_kPa=1000.0, default_mu=0.60),
+        ]
+    )
+
+
 class DesignConstants(BaseModel):
     design_code: str
     disclaimer_text: str
@@ -206,6 +240,7 @@ class DesignConstants(BaseModel):
     soil_presets: list[SoilPreset] = Field(default_factory=list)
     tip_bearing_presets: list[TipBearingPreset] = Field(default_factory=list)
     midas_options: MidasOptions = Field(default_factory=MidasOptions)
+    spread_footing_design: SpreadFootingDesignConstants = Field(default_factory=SpreadFootingDesignConstants)
 
 
 @lru_cache(maxsize=8)

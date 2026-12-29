@@ -640,6 +640,14 @@ def build_tower_crane_opinion_report(
         <col style="width:calc(100% * 24 / 144);">
         <col style="width:calc(100% * 48 / 144);">
       </colgroup>
+      <thead>
+        <tr>
+          <th class="g-end">구분</th>
+          <th class="g-end">기초판 · 타워크레인 제원</th>
+          <th class="g-end">구분</th>
+          <th>말뚝 · 작용하중 제원</th>
+        </tr>
+      </thead>
       <tbody>
         <tr>
           <th class="td-ro g-end">기초판 치수 (m)</th>
