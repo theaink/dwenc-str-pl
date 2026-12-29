@@ -764,12 +764,7 @@ function setFemCtMode(key) {
     if midas_appendix_html:
         print_hint_appendix += " + 별첨 3(MIDAS GEN NX FEM 컨투어·검증표)"
 
-    return f"""<!DOCTYPE html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<title>구조검토의견서(타워크레인 지내력기초) - {escape(site_name)}</title>
-<style>{_common_tc_report_css()}
+    extra_ct_css = """
   .fem-ct-bar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
     background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px;
@@ -785,7 +780,14 @@ function setFemCtMode(key) {
     background: #137fec; color: #ffffff; border-color: #137fec;
   }
   @media print { .fem-ct-bar { display: none !important; } }
-</style>
+"""
+
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>구조검토의견서(타워크레인 지내력기초) - {escape(site_name)}</title>
+<style>{_common_tc_report_css()}{extra_ct_css}</style>
 </head>
 <body>
 <div class="print-bar">
