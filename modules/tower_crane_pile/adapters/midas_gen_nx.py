@@ -1673,20 +1673,37 @@ def parse_post_table_response(
         dist=_normalize_dist_code(table_obj.get("DIST")),
     )
 
+    # 중복·빈 컬럼명 정리 (MIDAS PLATEFORCEUL 등에서 동일 헤더 반복 시 DataFrame 반환 TypeError 방지)
+    seen_counts: dict[str, int] = {}
+    unique_head: list[str] = []
+    for idx_h, raw_h in enumerate(head):
+        h_clean = str(raw_h).strip() or f"Col_{idx_h}"
+        cnt = seen_counts.get(h_clean, 0)
+        seen_counts[h_clean] = cnt + 1
+        unique_head.append(h_clean if cnt == 0 else f"{h_clean}_{cnt + 1}")
+
     if not data_rows:
-        return pd.DataFrame(columns=head), resp_unit
+        return pd.DataFrame(columns=unique_head), resp_unit
 
     converted_rows = [[_try_float(cell) for cell in row] for row in data_rows]
-    df = pd.DataFrame(converted_rows, columns=head)
+    max_cols = max(len(unique_head), max(len(r) for r in converted_rows))
+    while len(unique_head) < max_cols:
+        unique_head.append(f"Col_{len(unique_head)}")
+    normalized_rows = [
+        (r + [None] * (max_cols - len(r))) if len(r) < max_cols else r[:max_cols]
+        for r in converted_rows
+    ]
+    df = pd.DataFrame(normalized_rows, columns=unique_head)
 
-    # Coerce numeric columns cleanly when column values are numeric strings
+    # Coerce numeric columns cleanly using positional iloc (1-D Series guaranteed)
     text_like_cols = {"Load", "LoadCase", "Part", "Type", "ElemType", "Name"}
-    for col in df.columns:
+    for col_idx, col in enumerate(df.columns):
         if col in text_like_cols:
             continue
-        coerced = pd.to_numeric(df[col], errors="coerce")
+        col_series = df.iloc[:, col_idx]
+        coerced = pd.to_numeric(col_series, errors="coerce")
         if coerced.notna().all():
-            df[col] = coerced
+            df.iloc[:, col_idx] = coerced
 
     return df, resp_unit
 
@@ -1696,6 +1713,16 @@ def _find_col(df: pd.DataFrame, candidates: list[str]) -> str | None:
     for cand in candidates:
         if cand.lower() in lower_map:
             return lower_map[cand.lower()]
+    # 접두사 보조 매칭 (예: 'Mxx(Unit)', 'Mxx [kN*m/m]' 등 MIDAS 버전별 표기 대응)
+    for cand in candidates:
+        c_low = cand.lower()
+        if len(c_low) < 2:
+            continue
+        for k_low, orig in lower_map.items():
+            if k_low.startswith(c_low) and (
+                len(k_low) == len(c_low) or k_low[len(c_low)] in (" ", "(", "[", "-", "_")
+            ):
+                return orig
     return None
 
 

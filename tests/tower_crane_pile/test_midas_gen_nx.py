@@ -388,3 +388,26 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
     assert row_bx["판정"] == "ADD 보강"
     assert "+D" in str(row_bx["2차 FEM 보강근 (ADD)"])
     assert row_by["판정"] == "OK"
+
+    # 9. Duplicate HEAD column names in PLATEFORCEUL must not raise pandas to_numeric TypeError
+    dup_pf = {
+        "Spread_Footing_Plate_Force_UL": {
+            "FORCE": "KN",
+            "DIST": "M",
+            "HEAD": ["Index", "Elem", "Load", "Node", "Mxx", "Myy", "Mxy", "Mxx", ""],
+            "DATA": [
+                ["1", str(center_eid), "ULT2_45(ST)", "Center", "450.0", "320.0", "40.0", "450.0", ""],
+            ],
+        }
+    }
+    df_dup, _ = parse_post_table_response(dup_pf)
+    assert list(df_dup.columns).count("Mxx") == 1
+    assert "Mxx_2" in df_dup.columns
+    add_df_dup, _ = evaluate_spread_fem_add_rebar(
+        design_input=inp_16,
+        evaluation=ev,
+        plateforce_resp=dup_pf,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        unit_sys=us,
+    )
+    assert add_df_dup.loc[add_df_dup["검토 면 (방향)"] == "하부 X방향 (Mxx+)"].iloc[0]["FEM Mu* (kN·m/m)"] == pytest.approx(490.0, rel=1e-3)
