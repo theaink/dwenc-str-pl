@@ -526,3 +526,54 @@ def test_spread_footing_midas_bundle_comp_springs_polygon_and_comparison(
     assert sum_mx == pytest.approx(0.0, abs=1e-3)
     assert sum_my == pytest.approx(m_eff_rot, rel=1e-5, abs=1e-3)
     assert sum_mz == pytest.approx(out_rot.T_torsion_kNm, abs=1e-3)
+
+    # 13. Fixing-angle patch distribution spreads each leg load onto adjacent nodes while conserving 6-DOF equilibrium
+    assert len(c_map_rot) > 4
+
+    # 14. PLATEFORCEUL center-row detection handles Node="0", blank "", and nodal-only element-average fallback
+    pf_zero_center = {
+        "Spread_Footing_Plate_Force_UL": {
+            "FORCE": "KN",
+            "DIST": "M",
+            "HEAD": ["Index", "Elem", "Load", "Node", "Mxx", "Myy", "Mxy"],
+            "DATA": [
+                ["1", str(center_eid), "ULT2_0(ST)", "0", "710.0", "500.0", "25.0"],
+                ["2", str(center_eid), "ULT2_0(ST)", "45", "1600.0", "1400.0", "200.0"],
+            ],
+        }
+    }
+    add_zero_df, add_zero_sum = evaluate_spread_fem_add_rebar(
+        design_input=inp_16,
+        evaluation=ev,
+        plateforce_resp=pf_zero_center,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        unit_sys=us,
+        use_wood_armer=True,
+    )
+    assert add_zero_df.loc[add_zero_df["검토 면 (방향)"] == "하부 X방향 (Mxx+)"].iloc[0]["FEM Mu* (kN·m/m)"] == pytest.approx(735.0, rel=1e-3)
+    assert "중심" in add_zero_sum["pf_filter_mode"]
+
+    pf_nodal_only = {
+        "Spread_Footing_Plate_Force_UL": {
+            "FORCE": "KN",
+            "DIST": "M",
+            "HEAD": ["Index", "Elem", "Load", "Node", "Mxx", "Myy", "Mxy"],
+            "DATA": [
+                ["1", str(center_eid), "ULT2_45(ST)", "101", "1400.0", "1400.0", "200.0"],
+                ["2", str(center_eid), "ULT2_45(ST)", "102", "600.0", "600.0", "200.0"],
+                ["3", str(center_eid), "ULT2_45(ST)", "118", "600.0", "600.0", "200.0"],
+                ["4", str(center_eid), "ULT2_45(ST)", "117", "600.0", "600.0", "200.0"],
+            ],
+        }
+    }
+    add_avg_df, add_avg_sum = evaluate_spread_fem_add_rebar(
+        design_input=inp_16,
+        evaluation=ev,
+        plateforce_resp=pf_nodal_only,
+        elem_centers_xy_m=bundle.elem_centers_xy_m,
+        unit_sys=us,
+        use_wood_armer=True,
+    )
+    # Average of [1400, 600, 600, 600] = 800 + |200| Mxy = 1000.0 kN·m/m
+    assert add_avg_df.loc[add_avg_df["검토 면 (방향)"] == "하부 X방향 (Mxx+)"].iloc[0]["FEM Mu* (kN·m/m)"] == pytest.approx(1000.0, rel=1e-3)
+    assert "평균" in add_avg_sum["pf_filter_mode"]

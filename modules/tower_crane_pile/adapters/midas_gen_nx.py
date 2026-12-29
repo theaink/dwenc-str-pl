@@ -251,6 +251,67 @@ def _distribute_wrench_to_leg_nodes_si(
     return [(fallback_nid, fx_kN, fy_kN, fz_kN, mx_kNm, my_kNm, mz_kNm)]
 
 
+def _build_leg_patch_weights(
+    leg_nid: int,
+    leg_xy_m: tuple[float, float],
+    node_xy_m: dict[int, tuple[float, float]],
+    patch_radius_m: float,
+) -> list[tuple[int, float]]:
+    """픽싱앵글 정착폭(약 0.5~0.6m)을 모사해 단일 레그 하중을 반경 patch_radius_m 내 인접 절점 패치에 분산.
+
+    - 중심 절점 약 50~60%, 인접 절점 약 40~50%의 양(+) 가중치를 부여한 뒤,
+      Lagrange 투영으로 Σ p_j = 1, Σ (x_j - x0)·p_j = 0, Σ (y_j - y0)·p_j = 0 을
+      기계 정밀도(1e-12)로 만족시켜 전체 6자유도 합력·모멘트 평형을 오차 0으로 보존함.
+    - 경계 절단 등으로 양의 평형 가중치 구성이 불가하면 해당 레그 단독(1.0)으로 안전 폴백.
+    """
+    if patch_radius_m <= 1e-6:
+        return [(leg_nid, 1.0)]
+
+    x0, y0 = float(leg_xy_m[0]), float(leg_xy_m[1])
+    patch_nodes: list[tuple[int, float, float, float]] = []
+    for nid, (xm, ym) in node_xy_m.items():
+        dist = math.hypot(xm - x0, ym - y0)
+        if dist <= patch_radius_m + 1e-6:
+            patch_nodes.append((nid, xm, ym, dist))
+
+    m = len(patch_nodes)
+    if m < 3:
+        return [(leg_nid, 1.0)]
+
+    xs = np.array([p[1] for p in patch_nodes], dtype=float)
+    ys = np.array([p[2] for p in patch_nodes], dtype=float)
+    dists = np.array([p[3] for p in patch_nodes], dtype=float)
+
+    p0 = np.where(dists < 1e-6, 1.0, np.maximum(0.15, 0.5 * (1.0 - dists / (patch_radius_m * 1.35))))
+    p0_sum = float(np.sum(p0))
+    if p0_sum <= 1e-12:
+        return [(leg_nid, 1.0)]
+    p0 = p0 / p0_sum
+
+    a_mat = np.vstack([np.ones(m, dtype=float), xs - x0, ys - y0])  # (3, m)
+    g_mat = (a_mat * p0) @ a_mat.T  # (3, 3)
+    if int(np.linalg.matrix_rank(g_mat, tol=1e-9)) < 3:
+        return [(leg_nid, 1.0)]
+
+    try:
+        res = np.array([1.0, 0.0, 0.0], dtype=float) - (a_mat @ p0)
+        lam = np.linalg.solve(g_mat, res)
+        p_vec = p0 + p0 * (a_mat.T @ lam)
+    except np.linalg.LinAlgError:
+        return [(leg_nid, 1.0)]
+
+    if (
+        not np.all(np.isfinite(p_vec))
+        or float(np.min(p_vec)) <= 1e-6
+        or abs(float(np.sum(p_vec)) - 1.0) > 1e-6
+        or abs(float(np.sum((xs - x0) * p_vec))) > 1e-6
+        or abs(float(np.sum((ys - y0) * p_vec))) > 1e-6
+    ):
+        return [(leg_nid, 1.0)]
+
+    return [(patch_nodes[i][0], float(p_vec[i])) for i in range(m)]
+
+
 def _subdivide_axis_coordinates(
     raw_coords: set[float],
     bound_min: float,
@@ -1235,6 +1296,16 @@ class MidasGenNxAdapter:
         if not mast_leg_node_ids:
             mast_leg_node_ids = [mast_center_node_id]
         mast_leg_nodes_xy = [(nid, node_xy_m[nid][0], node_xy_m[nid][1]) for nid in mast_leg_node_ids]
+        # 각 픽싱앵글(마스트 레그) 정착폭(약 0.55m) 등가 패치 분산 가중치 사전 산정
+        leg_patch_radius_m = (
+            min(max(0.55, 1.05 * cfg.mesh_size_m), 0.42 * min(mx_m, my_m))
+            if (len(mast_leg_node_ids) >= 3 and min(mx_m, my_m) > 0.5)
+            else 0.0
+        )
+        leg_patch_map: dict[int, list[tuple[int, float]]] = {
+            nid: _build_leg_patch_weights(nid, (lx, ly), node_xy_m, leg_patch_radius_m)
+            for nid, lx, ly in mast_leg_nodes_xy
+        }
 
         _add(
             "POST",
@@ -1486,16 +1557,34 @@ class MidasGenNxAdapter:
                 ref_xy_m=(ox_m, oy_m),
             )
             for l_nid, l_fx_kN, l_fy_kN, l_fz_kN, l_mx_kNm, l_my_kNm, l_mz_kNm in leg_loads_si:
-                _append_cnld(
-                    nid=l_nid,
-                    lc_name=lc_name,
-                    fx=us.kN_to_force(l_fx_kN),
-                    fy=us.kN_to_force(l_fy_kN),
-                    fz=us.kN_to_force(l_fz_kN),
-                    mx=us.kNm_to_moment(l_mx_kNm),
-                    my=us.kNm_to_moment(l_my_kNm),
-                    mz=us.kNm_to_moment(l_mz_kNm),
-                )
+                if (
+                    abs(l_mx_kNm) < 1e-9
+                    and abs(l_my_kNm) < 1e-9
+                    and abs(l_mz_kNm) < 1e-9
+                    and l_nid in leg_patch_map
+                ):
+                    for p_nid, p_wt in leg_patch_map[l_nid]:
+                        _append_cnld(
+                            nid=p_nid,
+                            lc_name=lc_name,
+                            fx=us.kN_to_force(l_fx_kN * p_wt),
+                            fy=us.kN_to_force(l_fy_kN * p_wt),
+                            fz=us.kN_to_force(l_fz_kN * p_wt),
+                            mx=0.0,
+                            my=0.0,
+                            mz=0.0,
+                        )
+                else:
+                    _append_cnld(
+                        nid=l_nid,
+                        lc_name=lc_name,
+                        fx=us.kN_to_force(l_fx_kN),
+                        fy=us.kN_to_force(l_fy_kN),
+                        fz=us.kN_to_force(l_fz_kN),
+                        mx=us.kNm_to_moment(l_mx_kNm),
+                        my=us.kNm_to_moment(l_my_kNm),
+                        mz=us.kNm_to_moment(l_mz_kNm),
+                    )
             for c_nid, col_p_kN, _ in extra_col_nodes:
                 _append_cnld(
                     nid=c_nid,
@@ -1521,8 +1610,9 @@ class MidasGenNxAdapter:
             f"각 하중케이스별 자중 계수(-1.0 / -1.2 / -0.9, -Z 방향) 동시 등록",
             {"Assign": bodf_assign},
         )
+        patch_node_cnt = len({p_nid for pts in leg_patch_map.values() for p_nid, _ in pts})
         cnld_target_desc = (
-            f"마스트 4모서리 픽싱앵글 절점({mast_leg_node_ids}) 등가 우력 분산"
+            f"마스트 4모서리 픽싱앵글 정착폭 패치(R={leg_patch_radius_m:.2f}m, 총 {patch_node_cnt}절점) 등가 우력 분산"
             if len(mast_leg_node_ids) >= 3
             else f"마스트 중앙 절점(Node #{mast_center_node_id}) 집중하중"
         )
@@ -2026,20 +2116,65 @@ def build_phase1_vs_midas_comparison(
     return pd.DataFrame(rows)
 
 
-def _filter_plateforce_center_rows(df_pf: pd.DataFrame) -> pd.DataFrame:
-    """MIDAS PLATEFORCEUL 테이블에서 모서리 절점(Node i,j,k,l) 국부 피크를 배제하고
-    요소 중심(Center) 설계모멘트 행만 추출 (Center 행이 없는 약식 테이블은 원본 유지).
+def _filter_plateforce_center_rows(df_pf: pd.DataFrame) -> tuple[pd.DataFrame, str]:
+    """MIDAS PLATEFORCEUL 테이블에서 모서리 절점(Node i,j,k,l) 외삽 피크를 배제하고
+    요소 중심(Center) 설계모멘트 행만 추출.
+
+    - 1순위: Node/Part 컬럼의 명시적 중심 표기('Center', 'Cen', '0', '0.0', 'Avg', 공란/하이픈) 필터링
+    - 2순위: 중심 행 없이 요소별 다중 절점(3~4개 코너) 행만 존재 시 (Elem, Load)별 평균(요소 중심 등가값) 자동 환산
+    - 3순위: Node 컬럼이 없는 약식 테이블은 원본 유지
     """
     if df_pf.empty:
-        return df_pf
-    c_loc = _find_col(df_pf, ["Node", "NODE", "Part", "PART", "Position"])
+        return df_pf, "데이터 없음"
+    c_loc = _find_col(df_pf, ["Node", "NODE", "Part", "PART", "Position", "Pos"])
     if not c_loc:
-        return df_pf
-    loc_upper = df_pf[c_loc].astype(str).str.strip().str.upper()
-    center_mask = loc_upper.isin(["CENTER", "CENTRE", "CEN"])
-    if center_mask.any():
-        return df_pf.loc[center_mask].copy()
-    return df_pf
+        return df_pf, f"약식 테이블 전체 ({len(df_pf)}행)"
+
+    s_raw = df_pf[c_loc].fillna("").astype(str).str.strip()
+    s_up = s_raw.str.upper()
+
+    explicit_center = s_up.isin({"CENTER", "CENTRE", "CEN", "0", "0.0", "AVG", "AVERAGE"}) | s_up.str.contains(
+        "CENTER", regex=False
+    )
+    if explicit_center.any():
+        tokens = sorted({tok or "(공란)" for tok in s_raw[explicit_center].tolist()})[:3]
+        return (
+            df_pf.loc[explicit_center].copy(),
+            f"요소 중심 행 필터링 ({'/'.join(tokens)} · {int(explicit_center.sum())}/{len(df_pf)}행)",
+        )
+
+    blank_center = s_up.isin({"", "-"})
+    if blank_center.any() and (int(blank_center.sum()) / max(len(df_pf), 1)) >= 0.15:
+        return (
+            df_pf.loc[blank_center].copy(),
+            f"요소 중심(공란) 행 필터링 ({int(blank_center.sum())}/{len(df_pf)}행)",
+        )
+
+    # Center 행 없이 요소별 다중 절점 행만 존재하는 경우 → (Elem, Load)별 평균으로 요소 중심 모멘트 복원
+    c_elem = _find_col(df_pf, ["Elem", "ELEM", "Element"])
+    c_load = _find_col(df_pf, ["Load", "LOAD", "LC"])
+    if c_elem:
+        group_cols = [c_elem, c_load] if c_load else [c_elem]
+        n_groups = int(df_pf.groupby(group_cols, dropna=False).ngroups)
+        if n_groups > 0 and len(df_pf) > n_groups:
+            work = df_pf.copy()
+            num_cols: list[str] = []
+            for col in work.columns:
+                if col in group_cols or col == c_loc:
+                    continue
+                coerced = pd.to_numeric(work[col], errors="coerce")
+                if coerced.notna().any():
+                    work[col] = coerced
+                    num_cols.append(col)
+            if num_cols:
+                agg_df = work.groupby(group_cols, as_index=False, sort=False)[num_cols].mean()
+                return (
+                    agg_df,
+                    f"요소별 절점 평균 환산 ({len(agg_df)}요소·케이스 ← 원본 {len(df_pf)}절점행)",
+                )
+
+    sample_vals = sorted(set(s_raw.tolist()))[:3]
+    return df_pf, f"원본 유지 (Node={','.join(sample_vals)} · {len(df_pf)}행)"
 
 
 def extract_spread_midas_metrics(
@@ -2101,7 +2236,7 @@ def extract_spread_midas_metrics(
 
     if plateforce_resp:
         df_pf_raw, u_pf = parse_post_table_response(plateforce_resp)
-        df_pf = _filter_plateforce_center_rows(df_pf_raw)
+        df_pf, _ = _filter_plateforce_center_rows(df_pf_raw)
         if not df_pf.empty:
             c_mxx = _find_col(df_pf, ["Mxx", "MXX", "Mx"])
             c_myy = _find_col(df_pf, ["Myy", "MYY", "My"])
@@ -2298,9 +2433,10 @@ def evaluate_spread_fem_add_rebar(
     # PLATEFORCEUL에서 면별 최대 모멘트 및 지배 요소/하중 추출 (요소 Center 기준)
     fem_peaks: dict[str, dict[str, Any]] = {}
     has_mxy = False
+    pf_filter_mode = "대기"
     if plateforce_resp:
         df_pf_raw, u_pf = parse_post_table_response(plateforce_resp)
-        df_pf = _filter_plateforce_center_rows(df_pf_raw)
+        df_pf, pf_filter_mode = _filter_plateforce_center_rows(df_pf_raw)
         if not df_pf.empty:
             c_elem = _find_col(df_pf, ["Elem", "ELEM", "Element"])
             c_load = _find_col(df_pf, ["Load", "LOAD", "LC"])
@@ -2441,5 +2577,6 @@ def evaluate_spread_fem_add_rebar(
         "has_mxy": has_mxy,
         "any_add_needed": any_add_needed,
         "add_recommendations": add_recommendations,
+        "pf_filter_mode": pf_filter_mode,
     }
     return pd.DataFrame(rows), summary

@@ -1291,7 +1291,7 @@ def render_spread_expert_workspace(
                 st.dataframe(comp_df, width="stretch", hide_index=True)
                 st.caption(
                     "💡 단위폭 최대 휨모멘트(`Mu/m`)는 **Phase 1: KDS 14 20 70 중앙 주열대(75% 집중) 단위폭 설계모멘트** vs "
-                    "**Phase 2: 마스트 4모서리 픽싱앵글 등가 우력 분산 모델의 Plate 요소 중심(`Center`) 최대 모멘트** 기준으로 대등 비교됩니다."
+                    "**Phase 2: 마스트 4모서리 픽싱앵글 정착폭 패치(R≈0.55m) 분산 모델의 Plate 요소 중심(`Center`) 최대 모멘트** 기준으로 대등 비교됩니다."
                 )
 
                 st.markdown("##### ② 2차 FEM 판요소(`PLATEFORCEUL`) 기반 KDS 휨철근 · 중앙부 보강근(ADD) 자동 산정")
@@ -1310,6 +1310,9 @@ def render_spread_expert_workspace(
                     use_wood_armer=use_wa,
                 )
                 if fem_rebar_sum["has_results"]:
+                    pf_mode_txt = fem_rebar_sum.get("pf_filter_mode", "")
+                    if pf_mode_txt:
+                        st.caption(f"🔎 `PLATEFORCEUL` 추출 기준: **{pf_mode_txt}**")
                     if fem_rebar_sum["any_add_needed"]:
                         rec_lines = "  \n".join(f"- {r}" for r in fem_rebar_sum["add_recommendations"])
                         st.warning(f"⚠️ **2차 FEM 국부 모멘트 집중 — 보강근(ADD) 추가 권장:**  \n{rec_lines}")
