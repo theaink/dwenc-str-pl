@@ -42,8 +42,22 @@ _CAD_HTML = """
       <button id="cad_apply" type="button" class="cad-btn primary">✅ 기초판·말뚝 반영</button>
     </div>
   </div>
+  <div class="cad-cmdbar" id="cad_cmdbar">
+    <div class="cad-group">
+      <span class="cad-lbl">📏 수치입력</span>
+      <input id="cad_cmd_in" type="text" class="cad-inp" placeholder="거리(예: 7.5) · @dx,dy · x,y · c(닫기)" />
+      <button id="cad_cmd_go" type="button" class="cad-btn">↵ 입력</button>
+    </div>
+    <div class="cad-group" id="cad_move_grp">
+      <span class="cad-lbl">✥ 기초판 이동</span>
+      <input id="cad_dx" type="number" step="0.1" value="0" class="cad-num" title="X 이동량 (m)" />
+      <input id="cad_dy" type="number" step="0.1" value="0" class="cad-num" title="Y 이동량 (m)" />
+      <button id="cad_shift_btn" type="button" class="cad-btn">이동(m)</button>
+      <button id="cad_center_btn" type="button" class="cad-btn" title="기초판 외접 중심을 마스트(0,0)에 맞춤">🎯 중심정렬</button>
+    </div>
+  </div>
   <div class="cad-canvas-wrap">
-    <canvas id="cad_cv"></canvas>
+    <canvas id="cad_cv" tabindex="0"></canvas>
   </div>
   <div class="cad-foot">
     <span id="cad_status">기초판 모드: 클릭하여 꼭짓점을 찍고 시작점(초록 원)을 클릭하면 닫힙니다. 닫힌 후 꼭짓점 드래그 이동 가능.</span>
@@ -150,6 +164,46 @@ _CAD_CSS = """
 .cad-btn.primary:hover {
   background: #073b39;
 }
+.cad-cmdbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+}
+.cad-inp {
+  width: 215px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 3.5px 8px;
+  outline: none;
+}
+.cad-inp:focus {
+  border-color: #0a4f4d;
+  box-shadow: 0 0 0 2px rgba(10, 79, 77, 0.16);
+}
+.cad-num {
+  width: 60px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 3.5px 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#cad_cv:focus {
+  outline: none;
+}
 .cad-canvas-wrap {
   width: 100%;
   height: 455px;
@@ -194,6 +248,12 @@ export default function(component) {
   const btnClear = parentElement.querySelector("#cad_clear");
   const btnRect = parentElement.querySelector("#cad_rect");
   const btnApply = parentElement.querySelector("#cad_apply");
+  const inpCmd = parentElement.querySelector("#cad_cmd_in");
+  const btnCmdGo = parentElement.querySelector("#cad_cmd_go");
+  const inpDx = parentElement.querySelector("#cad_dx");
+  const inpDy = parentElement.querySelector("#cad_dy");
+  const btnShift = parentElement.querySelector("#cad_shift_btn");
+  const btnCenter = parentElement.querySelector("#cad_center_btn");
   const elStatus = parentElement.querySelector("#cad_status");
   const elMetrics = parentElement.querySelector("#cad_metrics");
   if (!cv || !wrap) return;
@@ -211,8 +271,13 @@ export default function(component) {
       ortho: true,
       snap: 0.1,
       hover: null,
+      lastDir: [1, 0],
+      typedBuf: "",
       dragType: null,
       dragIdx: -1,
+      moveOriginWld: null,
+      moveOrigPts: null,
+      moveDelta: [0, 0],
       didDrag: false,
       initSig: "",
     };
@@ -597,7 +662,34 @@ export default function(component) {
       ctx.restore();
     });
 
-    // 5. Cursor preview & live readout
+    // 5. Cursor preview, direct distance preview & live readout
+    if (st.mode === "poly" && !st.closed && st.pts.length > 0 && st.typedBuf) {
+      const distPreview = parseFloat(st.typedBuf);
+      if (isFinite(distPreview) && distPreview > 0 && !st.typedBuf.includes(",") && !st.typedBuf.startsWith("@")) {
+        const lastPt = st.pts[st.pts.length - 1];
+        const [ux, uy] = getCurrentDirection(lastPt);
+        const tx = Math.round((lastPt[0] + ux * distPreview) * 1000) / 1000;
+        const ty = Math.round((lastPt[1] + uy * distPreview) * 1000) / 1000;
+        const [lsx, lsy] = toScr(lastPt[0], lastPt[1]);
+        const [tsx, tsy] = toScr(tx, ty);
+        ctx.save();
+        ctx.strokeStyle = "#0d6efd";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(lsx, lsy);
+        ctx.lineTo(tsx, tsy);
+        ctx.stroke();
+        ctx.fillStyle = "#0d6efd";
+        ctx.beginPath();
+        ctx.arc(tsx, tsy, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     if (st.hover) {
       const [hx, hy] = toScr(st.hover[0], st.hover[1]);
       ctx.save();
@@ -623,7 +715,11 @@ export default function(component) {
       }
 
       let cTxt = `(${st.hover[0].toFixed(2)}, ${st.hover[1].toFixed(2)}) m`;
-      if (st.mode === "pile") {
+      if (st.dragType === "poly_move" && st.moveDelta) {
+        cTxt = `전체 이동 ΔX=${st.moveDelta[0] >= 0 ? "+" : ""}${st.moveDelta[0].toFixed(2)}, ΔY=${st.moveDelta[1] >= 0 ? "+" : ""}${st.moveDelta[1].toFixed(2)} m`;
+      } else if (st.mode === "poly" && !st.closed && st.typedBuf) {
+        cTxt = `입력: ${st.typedBuf}_  [Enter]`;
+      } else if (st.mode === "pile") {
         const sNear = minPileDist(st.hover[0], st.hover[1], st.dragType === "pile" ? st.dragIdx : -1);
         const eNear = st.pts.length >= 3 ? distToPolyEdges(st.hover[0], st.hover[1], st.pts) : Infinity;
         const sPart = isFinite(sNear) ? ` · S=${sNear.toFixed(2)}m` : "";
@@ -634,7 +730,7 @@ export default function(component) {
       const tw = ctx.measureText(cTxt).width + 10;
       const bx = Math.min(W - tw - 6, Math.max(6, hx + 10));
       const by = Math.max(20, hy - 14);
-      ctx.fillStyle = "#0f172a";
+      ctx.fillStyle = (st.mode === "poly" && !st.closed && st.typedBuf) ? "#0d6efd" : "#0f172a";
       ctx.fillRect(bx, by - 12, tw, 17);
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "left";
@@ -692,16 +788,124 @@ export default function(component) {
     }
   };
 
+  function round3(v) {
+    return Math.round(v * 1000) / 1000;
+  }
+
+  function getCurrentDirection(lastPt) {
+    if (st.hover && lastPt) {
+      const dx = st.hover[0] - lastPt[0];
+      const dy = st.hover[1] - lastPt[1];
+      const len = Math.hypot(dx, dy);
+      if (len > 1e-4) {
+        st.lastDir = [dx / len, dy / len];
+        return st.lastDir;
+      }
+    }
+    return st.lastDir || [1, 0];
+  }
+
+  function applyCommandInput(rawStr) {
+    const s = String(rawStr || "").trim();
+    if (!s) return;
+    if (st.mode !== "poly") {
+      st.mode = "poly";
+      syncToolbarUI();
+    }
+    if (s.toLowerCase() === "c") {
+      if (st.pts.length >= 3) {
+        st.typedBuf = "";
+        if (inpCmd) inpCmd.value = "";
+        emitAll("✅ 닫기(C) 명령으로 기초판이 좌표표에 반영되었습니다.");
+      } else {
+        elStatus.textContent = "⚠️ 닫기(C)는 꼭짓점이 3개 이상일 때 가능합니다.";
+      }
+      return;
+    }
+    if (st.closed) {
+      elStatus.textContent = "ℹ️ 기초판이 이미 닫혀 있습니다. 새로 그리려면 [✏️ 기초판 새로 그리기] 후 입력하세요.";
+      return;
+    }
+
+    let nextPt = null;
+    if (s.startsWith("@") && s.includes(",")) {
+      const parts = s.slice(1).split(",");
+      const dx = parseFloat(parts[0]);
+      const dy = parseFloat(parts[1]);
+      if (isFinite(dx) && isFinite(dy)) {
+        const base = st.pts.length > 0 ? st.pts[st.pts.length - 1] : [0, 0];
+        nextPt = [round3(base[0] + dx), round3(base[1] + dy)];
+      }
+    } else if (s.includes(",")) {
+      const parts = s.split(",");
+      const ax = parseFloat(parts[0]);
+      const ay = parseFloat(parts[1]);
+      if (isFinite(ax) && isFinite(ay)) {
+        nextPt = [round3(ax), round3(ay)];
+      }
+    } else {
+      const dist = parseFloat(s);
+      if (isFinite(dist) && Math.abs(dist) > 1e-5) {
+        if (st.pts.length === 0) {
+          elStatus.textContent = "⚠️ 거리 입력 전 먼저 시작점(V1)을 클릭하거나 절대좌표(예: -3.75,-3.8)를 입력하세요.";
+          return;
+        }
+        const lastPt = st.pts[st.pts.length - 1];
+        const [ux, uy] = getCurrentDirection(lastPt);
+        nextPt = [round3(lastPt[0] + ux * dist), round3(lastPt[1] + uy * dist)];
+      }
+    }
+
+    if (!nextPt) {
+      elStatus.textContent = "⚠️ 입력 형식 오류 — 거리(예: 7.5), 상대좌표(@-0.8,0), 절대좌표(-3.75,-3.8), 닫기(c) 중 입력";
+      return;
+    }
+
+    // 시작점(V1)과 일치하면 자동 닫기
+    if (st.pts.length >= 3 && Math.hypot(nextPt[0] - st.pts[0][0], nextPt[1] - st.pts[0][1]) <= 0.02) {
+      st.typedBuf = "";
+      if (inpCmd) inpCmd.value = "";
+      emitAll("✅ 시작점(V1)에 도달하여 기초판이 자동 닫힘·반영되었습니다.");
+      return;
+    }
+
+    st.pts.push(nextPt);
+    st.typedBuf = "";
+    if (inpCmd) inpCmd.value = "";
+    elStatus.textContent = `V${st.pts.length} (${nextPt[0].toFixed(2)}, ${nextPt[1].toFixed(2)}) m 입력됨 — 다음 방향 가리키고 숫자+Enter (닫기: c)`;
+    draw();
+  }
+
+  function shiftWholePolygon(dx, dy, msg) {
+    if (st.pts.length < 3) {
+      elStatus.textContent = "⚠️ 이동할 기초판 다각형이 없습니다.";
+      return;
+    }
+    st.pts = st.pts.map(([x, y]) => [round3(x + dx), round3(y + dy)]);
+    elStatus.textContent = msg || `✥ 기초판 전체를 (ΔX=${dx >= 0 ? "+" : ""}${dx.toFixed(2)}, ΔY=${dy >= 0 ? "+" : ""}${dy.toFixed(2)}) m 이동했습니다. [✅ 반영]으로 저장하세요.`;
+    draw();
+  }
+
   cv.onmousedown = (ev) => {
     if (ev.button !== 0) return;
+    cv.focus();
     st.didDrag = false;
     const [sx, sy] = getMouseCanvasPos(ev);
+    const { toWld } = getTransform();
+    const [rwx, rwy] = toWld(sx, sy);
     if (st.mode === "poly" && st.closed) {
       const idx = findNearVertex(sx, sy, 12);
       if (idx >= 0) {
         st.dragType = "poly";
         st.dragIdx = idx;
         cv.style.cursor = "grabbing";
+        draw();
+      } else if (pointInPoly(rwx, rwy, st.pts)) {
+        st.dragType = "poly_move";
+        st.moveOriginWld = [rwx, rwy];
+        st.moveOrigPts = st.pts.map(p => [p[0], p[1]]);
+        st.moveDelta = [0, 0];
+        cv.style.cursor = "move";
         draw();
       }
     } else if (st.mode === "pile") {
@@ -727,6 +931,19 @@ export default function(component) {
     const { toWld, toScr } = getTransform();
     const [rwx, rwy] = toWld(sx, sy);
 
+    if (st.dragType === "poly_move" && st.moveOriginWld && st.moveOrigPts) {
+      const rawDx = rwx - st.moveOriginWld[0];
+      const rawDy = rwy - st.moveOriginWld[1];
+      const sdx = snapVal(rawDx, st.snap);
+      const sdy = snapVal(rawDy, st.snap);
+      if (Math.abs(sdx) > 1e-6 || Math.abs(sdy) > 1e-6) st.didDrag = true;
+      st.moveDelta = [sdx, sdy];
+      st.pts = st.moveOrigPts.map(([x, y]) => [round3(x + sdx), round3(y + sdy)]);
+      st.hover = [rwx, rwy];
+      draw();
+      return;
+    }
+
     if (st.dragType === "poly" && st.dragIdx >= 0) {
       const [nx, ny] = resolvePoint(rwx, rwy, null);
       if (nx !== st.pts[st.dragIdx][0] || ny !== st.pts[st.dragIdx][1]) st.didDrag = true;
@@ -750,7 +967,9 @@ export default function(component) {
     if (st.mode === "poly") {
       if (st.closed) {
         const near = findNearVertex(sx, sy, 12);
-        cv.style.cursor = near >= 0 ? "grab" : "default";
+        if (near >= 0) cv.style.cursor = "grab";
+        else if (pointInPoly(rwx, rwy, st.pts)) cv.style.cursor = "move";
+        else cv.style.cursor = "default";
         st.hover = resolvePoint(rwx, rwy, null);
       } else {
         cv.style.cursor = "crosshair";
@@ -761,6 +980,7 @@ export default function(component) {
           if (Math.hypot(sx - s0x, sy - s0y) <= 14) pt = [st.pts[0][0], st.pts[0][1]];
         }
         st.hover = pt;
+        if (refPt) getCurrentDirection(refPt);
       }
     } else {
       const nearP = findNearPile(sx, sy, 14);
@@ -773,17 +993,90 @@ export default function(component) {
   cv.onmouseup = () => {
     if (st.dragType) {
       const kind = st.dragType;
+      const dMove = st.moveDelta ? [...st.moveDelta] : [0, 0];
       st.dragType = null;
       st.dragIdx = -1;
-      cv.style.cursor = "grab";
+      st.moveOriginWld = null;
+      st.moveOrigPts = null;
+      cv.style.cursor = kind === "poly_move" ? "move" : "grab";
       if (st.didDrag) {
-        elStatus.textContent = kind === "pile"
-          ? "말뚝 위치를 이동했습니다. [✅ 기초판·말뚝 반영]을 누르면 아래 표에 반영됩니다."
-          : "꼭짓점을 이동했습니다. [✅ 기초판·말뚝 반영]을 누르면 아래 표에 반영됩니다.";
+        if (kind === "poly_move") {
+          elStatus.textContent = `✥ 기초판 전체를 (ΔX=${dMove[0] >= 0 ? "+" : ""}${dMove[0].toFixed(2)}, ΔY=${dMove[1] >= 0 ? "+" : ""}${dMove[1].toFixed(2)}) m 이동했습니다. [✅ 반영]으로 저장하세요.`;
+        } else {
+          elStatus.textContent = kind === "pile"
+            ? "말뚝 위치를 이동했습니다. [✅ 기초판·말뚝 반영]을 누르면 아래 표에 반영됩니다."
+            : "꼭짓점을 이동했습니다. [✅ 반영]을 누르면 아래 표에 반영됩니다.";
+        }
       }
       draw();
     }
   };
+
+  // AutoCAD식 캔버스 위 직접 숫자 타이핑 + Enter (그리기 중 마우스 방향 거리 즉시 입력)
+  cv.onkeydown = (ev) => {
+    if (st.mode !== "poly" || st.closed) return;
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (st.typedBuf) applyCommandInput(st.typedBuf);
+      return;
+    }
+    if (ev.key === "Escape") {
+      st.typedBuf = "";
+      if (inpCmd) inpCmd.value = "";
+      draw();
+      return;
+    }
+    if (ev.key === "Backspace") {
+      ev.preventDefault();
+      st.typedBuf = st.typedBuf.slice(0, -1);
+      if (inpCmd) inpCmd.value = st.typedBuf;
+      draw();
+      return;
+    }
+    if (/^[0-9.\-,@cC]$/.test(ev.key)) {
+      ev.preventDefault();
+      st.typedBuf += ev.key;
+      if (inpCmd) inpCmd.value = st.typedBuf;
+      draw();
+    }
+  };
+
+  if (inpCmd) {
+    inpCmd.oninput = () => {
+      st.typedBuf = inpCmd.value;
+      draw();
+    };
+    inpCmd.onkeydown = (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        applyCommandInput(inpCmd.value);
+      }
+    };
+  }
+  if (btnCmdGo) {
+    btnCmdGo.onclick = () => applyCommandInput(inpCmd ? inpCmd.value : st.typedBuf);
+  }
+  if (btnShift) {
+    btnShift.onclick = () => {
+      const dx = parseFloat(inpDx ? inpDx.value : "0") || 0;
+      const dy = parseFloat(inpDy ? inpDy.value : "0") || 0;
+      if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) {
+        elStatus.textContent = "ℹ️ 이동할 ΔX 또는 ΔY (m) 값을 입력한 뒤 [이동(m)]을 누르세요 (또는 기초판 내부를 직접 드래그).";
+        return;
+      }
+      shiftWholePolygon(dx, dy);
+    };
+  }
+  if (btnCenter) {
+    btnCenter.onclick = () => {
+      if (st.pts.length < 3) return;
+      const xs = st.pts.map(p => p[0]);
+      const ys = st.pts.map(p => p[1]);
+      const cxB = 0.5 * (Math.min(...xs) + Math.max(...xs));
+      const cyB = 0.5 * (Math.min(...ys) + Math.max(...ys));
+      shiftWholePolygon(-cxB, -cyB, "🎯 기초판 외접 중심을 마스트 중심(0, 0)에 정렬했습니다. [✅ 반영]으로 저장하세요.");
+    };
+  }
 
   cv.onmouseleave = () => {
     st.hover = null;
@@ -824,9 +1117,12 @@ export default function(component) {
     const pt = resolvePoint(rwx, rwy, refPt);
     if (refPt && Math.hypot(pt[0] - refPt[0], pt[1] - refPt[1]) < 1e-4) return;
     st.pts.push(pt);
+    st.typedBuf = "";
+    if (inpCmd) inpCmd.value = "";
+    cv.focus();
     elStatus.textContent = st.pts.length >= 3
-      ? `꼭짓점 ${st.pts.length}개 입력됨 — 시작점 V1(초록 원) 클릭으로 닫거나 [✅ 기초판·말뚝 반영]을 누르세요.`
-      : `꼭짓점 ${st.pts.length}개 입력됨 — 다음 꼭짓점을 클릭하세요.`;
+      ? `꼭짓점 ${st.pts.length}개 입력됨 — 방향 가리키고 숫자+Enter (예: 7.5), 또는 V1(초록 원) 클릭·'c'+Enter로 닫기`
+      : `꼭짓점 ${st.pts.length}개 입력됨 — 마우스로 방향을 가리킨 채 바로 거리(m) 입력 후 Enter 또는 다음 점 클릭`;
     draw();
   };
 
@@ -880,9 +1176,12 @@ export default function(component) {
     } else {
       st.pts = [];
       st.closed = false;
+      st.typedBuf = "";
+      if (inpCmd) inpCmd.value = "";
       st.dragType = null;
       st.dragIdx = -1;
-      elStatus.textContent = "새로 그리기 모드 — 첫 번째 기초판 꼭짓점을 클릭하세요.";
+      cv.focus();
+      elStatus.textContent = "새로 그리기 모드 — 시작점(V1) 클릭 후 마우스 방향으로 숫자+Enter로 정확한 거리 입력 가능!";
     }
     draw();
   };
