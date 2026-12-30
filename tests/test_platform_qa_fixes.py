@@ -133,6 +133,7 @@ def test_shell_navigation_persistence_admin_reset_and_independent_project_metada
 
     # Run calc + unlock expert mode (Tab 2 hosts manual layout + MIDAS + Excel)
     at.button(key="tc_btn_run_auto_calc_top").click().run()
+    at.radio(key="tc_review_mode").set_value("expert").run()
     at.text_input(key="tc_expert_sec_code_in").set_value(ADMIN_SECURITY_CODE)
     at.button(key="tc_expert_sec_unlock_btn").click().run()
     assert len(at.exception) == 0

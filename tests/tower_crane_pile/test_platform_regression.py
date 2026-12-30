@@ -107,7 +107,9 @@ def test_platform_apptest_all_three_modules_and_specialist_security_gate() -> No
     assert "tc_midas_ping_btn" not in exposed_btn_keys_locked
     assert "tc_auto_tab_sec_unlock_btn" not in exposed_btn_keys_locked
 
-    # 7. Wrong specialist code in Tab 2 (전문가 모드) must be rejected and remain locked
+    # 7. Switch STEP 2 mode to expert; wrong specialist code must be rejected and remain locked
+    at.radio(key="tc_review_mode").set_value("expert").run()
+    assert len(at.exception) == 0
     at.text_input(key="tc_expert_sec_code_in").set_value("wrong_code")
     at.button(key="tc_expert_sec_unlock_btn").click().run()
     assert len(at.exception) == 0

@@ -18,6 +18,7 @@ from core.auth import (
     unlock_admin_mode,
     verify_admin_security_code,
 )
+from core.layout import ModuleLayout
 from core.theme import (
     render_html_preview,
     render_input_panel_header,
@@ -45,6 +46,13 @@ from modules.equip_load.engine import (
     evaluate_equipment_item,
     evaluate_mat_bearing,
     evaluate_zone,
+)
+from modules.equip_load.project_io import (
+    apply_eq_project_payload_to_session,
+    build_eq_project_filename,
+    format_eq_project_preview,
+    parse_eq_project_json,
+    serialize_eq_project_json,
 )
 from modules.equip_load.report import (
     build_excel_workbook_bytes,
@@ -613,6 +621,12 @@ def _render_step0_conditions() -> None:
 def render() -> None:
     _init_state()
 
+    pending_eq_proj = st.session_state.pop("_eq_pending_project_payload", None)
+    if isinstance(pending_eq_proj, dict):
+        apply_eq_project_payload_to_session(pending_eq_proj, st.session_state)
+        loaded_site = str((st.session_state.get("eq_project") or {}).get("site_name") or "검토 파일")
+        st.toast(f"📂 '{loaded_site}' 검토 조건을 복원했습니다.", icon="✅")
+
     with st.container():
         ordered_db, equip_map = load_equipment_db()
         rep_count = sum(1 for x in ordered_db if x.get("is_rep"))
@@ -622,11 +636,11 @@ def render() -> None:
         # 상단 1줄 슬림 헤더 슬롯 (결과 계산 후 OK/NG 요약 1줄 자동 채움)
         header_slot = st.container()
 
-        tab1, tab2, tab3, tab4 = st.tabs([
+        tab1, tab2, tab3, tab4 = ModuleLayout.tabs([
             "1. 검토 입력 · 판정",
             f"2. 장비 DB 관리 ({len(ordered_db):,}종)",
-            "3. 검토의견서 · 관리자 모드",
-            "4. KDS 산정기준 · 배근표",
+            "3. 검토의견서 작성",
+            "4. 참고기준 · 자재규격",
         ])
 
         # =====================================================================
@@ -965,16 +979,19 @@ def render() -> None:
 
 
             # -----------------------------------------------------------------
-            # STEP 3: 선택 장비 SVG 단면 모식도 + 계산근거 + 기초 아웃리거 지압검토 (단일 박스 내 소분류 구성)
+            # STEP 3: 검토 결과 (1) 선택장비 단면 개요도 / 2) 산정근거 펼쳐보기)
             # -----------------------------------------------------------------
             st.markdown('<div style="height:0.65rem;"></div>', unsafe_allow_html=True)
             render_section_header(
-                "검토 장비 개요도",
-                right_badge="실시간 SVG 시각화 · 기초 아웃리거 지압검토",
+                "검토 결과",
+                right_badge="선택장비 단면 개요도 · 상세 산정근거",
                 step_label="STEP 3",
             )
             with st.container(border=False, key="dw_step_box_3"):
-                # [소분류 1] 선택 케이스 장비 개요도 및 KDS 3단계 상세 산정근거
+                sel_res: Dict[str, Any] | None = None
+                sel_zone: Dict[str, Any] | None = None
+
+                # [소분류 1] 선택장비 단면 개요도
                 if results:
                     case_labels = [
                         f"[No.{i+1}] {r['model']} ({r['category']} {r['spec_text']})  @  {r['zone']}  →  {r['final_status']}"
@@ -986,7 +1003,7 @@ def render() -> None:
                     _hdr_res = results[_cur_idx]
                     st.markdown(
                         f'<div class="dw-subsec-hdr">'
-                        f'<span class="dw-subsec-title">1. 선택 장비 단면 개요도 및 KDS 3단계 상세 산정근거</span>'
+                        f'<span class="dw-subsec-title">1) 선택장비 단면 개요도</span>'
                         f'{_badge_html(_hdr_res["final_status"], _hdr_res["final_level"])}'
                         f'</div>',
                         unsafe_allow_html=True,
@@ -1000,62 +1017,55 @@ def render() -> None:
                     sel_res = results[sel_idx]
                     sel_zone = zones_by_name.get(sel_res["zone"])
                     svg_code = render_equipment_svg(sel_res, sel_zone, cmn)
-                    st.markdown(f'<div style="text-align:center; margin:0.4rem 0 0.8rem 0;">{svg_code}</div>', unsafe_allow_html=True)
-
-                    with st.expander("📐 선택 케이스 KDS 3단계 상세 산정근거 펼쳐보기", expanded=False):
-                        st.markdown(
-                            _build_case_calc_sheet_html(sel_res, sel_zone, cmn),
-                            unsafe_allow_html=True,
-                        )
+                    st.markdown(f'<div style="text-align:center; margin:0.4rem 0 0.6rem 0;">{svg_code}</div>', unsafe_allow_html=True)
                 else:
                     st.markdown(
                         '<div class="dw-subsec-hdr">'
-                        '<span class="dw-subsec-title">1. 선택 장비 단면 개요도 및 KDS 3단계 상세 산정근거</span>'
+                        '<span class="dw-subsec-title">1) 선택장비 단면 개요도</span>'
                         '</div>',
                         unsafe_allow_html=True,
                     )
                     st.info("STEP 2에서 검토할 장비를 추가하면 단면 개요도와 상세 산정근거가 표시됩니다.")
 
-                # [소분류 2] 기초(내수압포함) 아웃리거 지압강도 자동 검토
+                # [소분류 2] 산정근거 펼쳐보기 (장비운행 구조검토 / 지압강도 구조검토)
                 st.markdown(
                     f'<hr class="dw-subsec-divider" />'
                     f'<div class="dw-subsec-hdr">'
-                    f'<span class="dw-subsec-title">2. 기초(내수압포함) 아웃리거 지압강도 자동 검토 (KDS 14 20 20)</span>'
+                    f'<span class="dw-subsec-title">2) 산정근거 펼쳐보기</span>'
                     f'{_badge_html(mat_eval["status"], mat_eval["level"])}'
                     f'</div>',
                     unsafe_allow_html=True,
                 )
-                with st.expander("📐 기초(내수압포함) 아웃리거 지압강도 상세 산정근거 펼쳐보기", expanded=False):
+                with st.expander("📐 장비운행 구조검토", expanded=False):
+                    if sel_res is not None:
+                        st.markdown(
+                            _build_case_calc_sheet_html(sel_res, sel_zone, cmn),
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        st.info("STEP 2에서 검토할 장비를 추가하면 장비운행 구조검토 산정근거가 표시됩니다.")
+
+                with st.expander("📐 지압강도 구조검토", expanded=False):
                     st.markdown(
                         _build_mat_bearing_sheet_html(mat_eval),
                         unsafe_allow_html=True,
                     )
 
-        # 상단 1줄 슬림 헤더 요약 (기존 KPI 카드 4개 대체 — 모든 핵심 수치를 1줄로 간결하게 표시)
-        ok_cnt = sum(1 for r in results if r["final_status"].startswith("OK"))
-        cond_cnt = sum(1 for r in results if r["final_status"].startswith("조건부"))
-        ng_cnt = sum(1 for r in results if r["final_status"].startswith("NG"))
-        active_z_cnt = sum(1 for z in zones_eval if z["is_active"])
-        mat_chip = f"지압 fck≥{mat_eval['fck_req']:.2f}" if mat_eval["P_max"] > 0 else "지압 미전개"
+        # 상단 1줄 콤팩트 헤더 (좌측 모듈명+KDS / 우측 검토 저장·불러오기)
         with header_slot:
-            st.markdown(
-                f'<div class="dw-slim-header">'
-                f'<div><span class="dw-slim-title">골조 건설장비 운행 구조검토</span>'
-                f'<span class="dw-slim-sub">KDS 41 10 15 · KDS 14 20 20/22</span></div>'
-                f'<div class="dw-slim-summary">'
-                f'<span>구역 {active_z_cnt} · 장비 {len(results)}건</span>'
-                f'<span class="dw-sum-sep">|</span>'
-                f'<span class="dw-sum-ok">OK {ok_cnt}</span>'
-                f'<span class="dw-sum-sep">/</span>'
-                f'<span class="dw-sum-warn">조건부 {cond_cnt}</span>'
-                f'<span class="dw-sum-sep">/</span>'
-                f'<span class="{"dw-sum-ng" if ng_cnt else ""}">NG {ng_cnt}</span>'
-                f'<span class="dw-sum-sep">|</span>'
-                f'<span>J/S: {js_badge}</span>'
-                f'<span class="dw-sum-sep">|</span>'
-                f'<span>{mat_chip}</span>'
-                f'</div></div>',
-                unsafe_allow_html=True,
+            ModuleLayout.header(
+                title="슬래브 장비 운행 구조검토",
+                kds_caption="KDS 41 10 15 · KDS 14 20 20/22",
+                right_actions=lambda: ModuleLayout.project_io_actions(
+                    key_prefix="eq",
+                    save_json_str=serialize_eq_project_json(st.session_state),
+                    save_filename=build_eq_project_filename(st.session_state),
+                    save_help="현재 기본정보·공통조건·검토구역·투입장비 목록·의견서 문구를 .json 파일로 저장합니다.",
+                    parse_fn=parse_eq_project_json,
+                    preview_fn=format_eq_project_preview,
+                    pending_session_key="_eq_pending_project_payload",
+                ),
+                key="equip_load",
             )
 
         # =====================================================================

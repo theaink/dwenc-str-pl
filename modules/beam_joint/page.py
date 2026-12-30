@@ -17,6 +17,8 @@ from core.auth import (
     unlock_admin_mode,
     verify_admin_security_code,
 )
+from core.kds_store import render_kds_reference_viewer
+from core.layout import ModuleLayout
 from core.theme import render_html_preview, render_input_panel_header, render_section_header
 from modules.beam_joint.diagram import (
     render_beam_svg,
@@ -41,6 +43,13 @@ from modules.beam_joint.engine import (
     evaluate_horizontal_joint,
     evaluate_horizontal_joint_anchorage,
     get_vertical_joint_recommendation,
+)
+from modules.beam_joint.project_io import (
+    apply_bj_project_payload_to_session,
+    build_bj_project_filename,
+    format_bj_project_preview,
+    parse_bj_project_json,
+    serialize_bj_project_json,
 )
 from modules.beam_joint.report import (
     build_horizontal_joint_opinion_report,
@@ -90,6 +99,7 @@ _BEAM_SYNC_KEYS = (
 
 _DEFAULT_BACKUP: Dict[str, Any] = {
     "bj_fck": 27,
+    "bj_joint_dir": "↔️ 수직 이어치기 검토",
     "bj_fy": 500,
     "bj_fyt": 500,
     "bj_cover": 50.0,
@@ -184,8 +194,108 @@ def _save_bj_backup() -> None:
             bkp[wk] = st.session_state[wk]
 
 
+def _render_bj_kds_reference_tab() -> None:
+    """TAB 4: RC 보 이어치기 적용 KDS 설계기준 · 산정식 · 자재규격(KS D 3504) 안내."""
+    render_section_header(
+        "보 이어치기 적용 KDS 설계기준 및 산정식 근거",
+        right_badge="KDS 14 20 22 · KDS 14 20 52 · KDS 14 20 50",
+    )
+    criteria_rows = [
+        {
+            "검토 단계 / 항목": "단면 설계전단강도 (φVn)",
+            "적용 산정식": "φVn = φ(Vc + Vs), φ = 0.75 | √fck ≤ 8.4 MPa, 전단철근 fyt ≤ 500 MPa 상한 적용",
+            "설계기준": "KDS 14 20 22 (§4.1.2, §4.2, §4.3)",
+            "비고": "1차 현장검토는 Vu = φVn 보수 가정, 2차 본사검토는 경간 위치별 선형 저감(최소 0.20·φVn)",
+        },
+        {
+            "검토 단계 / 항목": "수직 이어치기 전단마찰 (Avf)",
+            "적용 산정식": "Avf = Vu / (φ·fy·μ), φ = 0.75, fy ≤ 500 MPa | 추가 보강근 = max(0, Avf − Ast)",
+            "설계기준": "KDS 14 20 22 (§4.6.3)",
+            "비고": "인장측 기존 주근(Ast)을 전단마찰 저항철근으로 반영, 부족분만 추가 보강",
+        },
+        {
+            "검토 단계 / 항목": "전단마찰 콘크리트 상한강도",
+            "적용 산정식": "조면(μ≥1.0): φ·min(0.2fck, 3.3+0.08fck, 11.0)·Ac | 미조면(μ<1.0): φ·min(0.2fck, 5.5)·Ac",
+            "설계기준": "KDS 14 20 22 (§4.6.4)",
+            "비고": "콘크리트 압축파괴 상한 초과 시 보강근 추가 불가 (단면 증대 또는 조면 처리 필요)",
+        },
+        {
+            "검토 단계 / 항목": "수평 이어치기 전단흐름 · 보강",
+            "적용 산정식": "일반: Vnh,1m = Vn·(1000/d) | 정밀: αq·Vn·(1000/d) (압축대 Q/I 포물선 저감), Avf = Vnh / (fy·μ)",
+            "설계기준": "KDS 14 20 22 (§4.6)",
+            "비고": "기존 폐쇄형 스터럽 환산량(Asv,1m) 및 영구 압축력(P) 공제 후 스터럽 간격 축소 또는 다우얼바 산정",
+        },
+        {
+            "검토 단계 / 항목": "보강근 · 다우얼 정착길이 (ld, ldh)",
+            "적용 산정식": "직선 정착(ld) 및 90° 표준갈고리 정착(ldh ≥ max(8db, 150 mm)), 피복 0.7 · 초과배근 저감 선택",
+            "설계기준": "KDS 14 20 52 (§4.1.2, §4.1.4)",
+            "비고": "수평 이어치기면 상·하부 가용 깊이(h_joint − cc, H − h_joint − cc)와 1:1 정착 가능 여부 검증",
+        },
+        {
+            "검토 단계 / 항목": "주근 최소 순간격 및 다단 배근",
+            "적용 산정식": "s_min = max(25 mm, db, (4/3)·Gmax) (Gmax = 25 mm 기준 33.3 mm 이상)",
+            "설계기준": "KDS 14 20 50 (§4.3.2)",
+            "비고": "기존 1열 사이 삽입 시 순간격 미달(과밀)이면 안쪽 열(2단 이상) 분산 배근 자동 제안",
+        },
+    ]
+    st.dataframe(pd.DataFrame(criteria_rows), width="stretch", hide_index=True)
+
+    st.markdown('<div style="height:0.5rem;"></div>', unsafe_allow_html=True)
+    ref_c1, ref_c2 = st.columns([1.35, 1.0], gap="medium")
+    with ref_c1:
+        render_section_header(
+            "KS 표준 이형철근 단면 제원표 (KS D 3504)",
+            right_badge="D10 ~ D35 공칭지름 · 단면적",
+        )
+        rebar_rows = []
+        for dia in BAR_LIST:
+            ab = REBAR_AREA[dia]
+            rebar_rows.append({
+                "규격": f"D{dia}",
+                "공칭지름 db (mm)": f"{REBAR_DB[dia]:.2f}",
+                "1본 단면적 (mm²)": f"{ab:,.2f}",
+                "2본 (mm²)": f"{ab * 2:,.1f}",
+                "4본 (mm²)": f"{ab * 4:,.1f}",
+                "6본 (mm²)": f"{ab * 6:,.1f}",
+            })
+        st.dataframe(pd.DataFrame(rebar_rows), width="stretch", hide_index=True)
+
+    with ref_c2:
+        render_section_header(
+            "이어치기면 표면 상태별 마찰계수 (μ)",
+            right_badge="KDS 14 20 22 표 4.6-1",
+        )
+        mu_rows = [
+            {
+                "표면 처리 상태": k,
+                "마찰계수 μ": f"{v:.1f}",
+                "상한강도 적용 구분": "일체/조면 상한 (최대 11.0 MPa)" if v >= 1.0 else "미조면 상한 (최대 5.5 MPa)",
+            }
+            for k, v in ROUGHNESS_FACTOR.items()
+        ]
+        st.dataframe(pd.DataFrame(mu_rows), width="stretch", hide_index=True)
+        st.caption(
+            "💡 **현장 적용 참고:** 수직·수평 이어치기면은 칩핑·와이어브러시·고압수 등으로 골재가 노출되도록 **표면 거칠기 6 mm 이상 조면 확보(μ = 1.0)** 시 보강근량 및 상한강도 여유가 크게 개선됩니다."
+        )
+
+    render_kds_reference_viewer(
+        default_codes=["142022", "142052", "142050", "142020"],
+        key_prefix="bj_kds_viewer",
+    )
+
+
 def render() -> None:
     _restore_bj_session_state()
+
+    pending_bj_proj = st.session_state.pop("_bj_pending_project_payload", None)
+    if isinstance(pending_bj_proj, dict):
+        apply_bj_project_payload_to_session(pending_bj_proj, st.session_state)
+        loaded_site = str(
+            (st.session_state.get("bj_project") or {}).get("site_name")
+            or st.session_state.get("selected_beam_label")
+            or "검토 파일"
+        )
+        st.toast(f"📂 '{loaded_site}' 검토 조건을 복원했습니다.", icon="✅")
 
     def _sync_vj_to_hj(k: str) -> None:
         st.session_state[f"hj_{k}"] = st.session_state[k]
@@ -203,243 +313,238 @@ def render() -> None:
         )
 
     with st.container():
-        dxf_status_str = (
-            f"현재 도면: {escape(str(st.session_state.dxf_filename))}"
-            if st.session_state.dxf_filename
-            else "도면 미 업로드 (직접 입력 모드)"
-        )
-        sel_lbl_esc = escape(str(st.session_state.selected_beam_label))
-        st.markdown(
-            f'<div class="dw-topbar">'
-            f'<div><span class="dw-topbar-badge">KDS 구조기준 적용</span></div>'
-            f'<div class="dw-topbar-right">'
-            f'<span style="color:var(--color-text-muted); font-size:0.8rem;">{dxf_status_str}</span>'
-            f'<span style="color:var(--color-border-strong);">|</span>'
-            f"<span>대우건설 건축기술팀</span>"
-            f"</div></div>"
-            f'<div class="dw-page-header">'
-            f"<div>"
-            f"<h1>RC 보 이어치기 보강 검토 시스템</h1>"
-            f"<p>CAD(DXF) 보 일람표 · KDS 기준 이어치기 전단마찰 보강 검토</p>"
-            f"</div>"
-            f'<div class="dw-member-pill">검토 대상 부재: <span style="color:var(--color-brand-primary); font-weight:800;">{sel_lbl_esc}</span></div>'
-            f"</div>",
-            unsafe_allow_html=True,
-        )
+        header_slot = st.container()
 
-        # STEP 0: 공통 재료·표면 조건 및 보 일람표(DXF) 업로드 (장비하중 모듈과 동일한 위→아래 전폭 흐름)
-        render_section_header(
-            "공통 재료 강도 · 표면 상태 및 보 일람표(DXF) 도면 로드",
-            right_badge="위→아래 순차 입력 · DXF 업로드 또는 직접 입력",
-            step_label="STEP 0",
-        )
-        with st.container(border=True, key="dw_step_box_bj_0"):
-            # 1행 (균등 4열 [1, 1, 1, 1]): 재료 강도 및 순피복
-            m1, m2, m3, m4 = st.columns(4, gap="small")
-            with m1:
-                fck = st.selectbox(
-                    "콘크리트 fck (MPa)",
-                    [21, 24, 27, 30, 35, 40, 50, 60, 70, 80],
-                    key="bj_fck",
-                    on_change=_save_bj_backup,
-                )
-            with m2:
-                fy = st.selectbox(
-                    "주철근 fy (MPa)",
-                    [400, 500, 600],
-                    key="bj_fy",
-                    on_change=_save_bj_backup,
-                )
-            with m3:
-                stirrup_fy = st.selectbox(
-                    "스터럽 fyt (MPa)",
-                    [400, 500, 600],
-                    key="bj_fyt",
-                    on_change=_save_bj_backup,
-                )
-            with m4:
-                cover = st.number_input(
-                    "순피복 cc (mm)",
-                    min_value=20.0,
-                    max_value=120.0,
-                    step=5.0,
-                    key="bj_cover",
-                    on_change=_save_bj_backup,
-                )
-
-            # 2행 (균등 2+2열): 표면상태 + DXF 도면 로드 (1행 세로선과 정확히 일치)
-            d_surf_col, d_up_col = st.columns(2, gap="small")
-            with d_surf_col:
-                surface_cond = st.selectbox(
-                    "이어치기면 표면 상태 (마찰계수 μ)",
-                    list(ROUGHNESS_FACTOR.keys()),
-                    key="bj_surface_cond",
-                    on_change=_save_bj_backup,
-                )
-                mu = ROUGHNESS_FACTOR[surface_cond]
-                if st.session_state.extracted_beams:
-                    floors_found = list(dict.fromkeys(split_floor_and_beam(k)[0] for k in st.session_state.extracted_beams.keys()))
-                    floors_str = escape(", ".join(floors_found))
-                    dxf_fn_disp = escape(str(st.session_state.dxf_filename or ""))
-                    st.markdown(
-                        f'<div style="background:var(--color-success-bg); border:1px solid rgba(22, 163, 74, 0.28); border-radius:var(--radius-md); '
-                        f'padding:0.45rem 0.7rem; margin-top:0.2rem; color:var(--color-success-text); font-size:0.75rem; line-height:1.4;">'
-                        f'✅ <b>{dxf_fn_disp}</b> — 부재 <b>{len(st.session_state.extracted_beams)}개</b> · 층 <b>{floors_str}</b>'
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
-                else:
-                    st.caption("💡 도면(DXF)이 없으면 아래 탭에서 보 단면·배근을 직접 입력해 검토합니다.")
-
-            with d_up_col:
-                uploaded_file = st.file_uploader(
-                    "보 일람표 CAD(DXF) 도면 업로드 (선택)",
-                    type=["dxf"],
-                )
-                if uploaded_file is not None:
-                    if st.session_state.dxf_filename != uploaded_file.name or st.session_state.get("schema_ver") != 14:
-                        with st.spinner(f"🛠️ '{uploaded_file.name}' 도면 층별 보 일람표 정밀 분석 중..."):
-                            try:
-                                beams, ent_cnt = cached_parse_dxf(uploaded_file.getvalue(), uploaded_file.name, schema_ver=14)
-                                st.session_state.extracted_beams = beams
-                                st.session_state.dxf_filename = uploaded_file.name
-                                st.session_state.entity_count = ent_cnt
-                                st.session_state.schema_ver = 14
-                                st.session_state.last_synced_beam_sec = None
-                                st.toast(f"✅ '{uploaded_file.name}' 분석 완료! ({len(beams)}개 층별 보 추출)", icon="🏗️")
-                            except Exception as e:
-                                st.error(f"DXF 분석 오류: {e}")
-                elif st.session_state.extracted_beams:
-                    if st.button("↩️ 도면 해제 (직접 입력 전환)", key="bj_clear_dxf_btn"):
-                        st.session_state.extracted_beams = {}
-                        st.session_state.dxf_filename = None
-                        st.session_state.entity_count = 0
-                        st.session_state.last_synced_beam_sec = None
-                        st.session_state.selected_beam_label = "직접 입력"
-                        st.session_state.top_layers = [int(st.session_state.get("top_bars", 6))]
-                        st.session_state.bot_layers = [int(st.session_state.get("bot_bars", 5))]
-                        st.rerun()
-
-        # DXF 보/단면 선택 영역
-        if st.session_state.extracted_beams:
-            with st.container():
-                st.markdown(
-                    '<div class="dw-section-card" style="margin-bottom:0.6rem;">'
-                    '<div class="dw-section-header">'
-                    '<div class="dw-section-title"><span class="dw-accent-bar"></span>보 부재 선택</div>'
-                    "</div></div>",
-                    unsafe_allow_html=True,
-                )
-                c_sel0, c_sel1, c_sel2, c_sel3 = st.columns([1.2, 1.8, 1.5, 1.6])
-
-                all_beam_keys = list(st.session_state.extracted_beams.keys())
-                floor_list = ["전체 층"] + list(dict.fromkeys(split_floor_and_beam(k)[0] for k in all_beam_keys))
-
-                with c_sel0:
-                    selected_floor = st.selectbox("▶ 층(Floor) 선택", floor_list)
-                    auto_sync = st.checkbox(
-                        "선택 시 즉시 반영",
-                        value=True,
-                        help="부재 또는 단면 위치를 바꾸면 아래 구조검토 입력값에 즉시 자동 반영합니다.",
-                    )
-
-                filtered_beam_list = (
-                    all_beam_keys
-                    if selected_floor == "전체 층"
-                    else [k for k in all_beam_keys if split_floor_and_beam(k)[0] == selected_floor]
-                )
-
-                with c_sel1:
-                    selected_beam = st.selectbox("▶ 층별 보 부호 (Floor + Mark)", filtered_beam_list)
-
-                sections = st.session_state.extracted_beams[selected_beam]
-                section_list = list(sections.keys())
-                with c_sel2:
-                    selected_section = st.selectbox("▶ 단면 위치 (Zone)", section_list)
-
-                sec_data = sections[selected_section]
-
-                def _apply_sec_to_state(b_label: str, s_label: str, s_dict: Dict[str, Any]) -> None:
-                    m_dia = BAR_LIST[min(int(s_dict["main_bar_idx"]), len(BAR_LIST) - 1)]
-                    st.session_state.bw = min(max(float(s_dict["bw"]), 150.0), 5000.0)
-                    st.session_state.beam_depth = min(max(float(s_dict["depth"]), 200.0), 5000.0)
-                    if m_dia in BAR_LIST:
-                        st.session_state.main_bar = m_dia
-                    b_dia = int(s_dict.get("bot_dia", m_dia))
-                    st.session_state.bot_bar = b_dia if b_dia in BAR_LIST else st.session_state.main_bar
-                    st.session_state.top_bars = min(max(int(s_dict["top_count"]), 1), 120)
-                    st.session_state.bot_bars = min(max(int(s_dict["bot_count"]), 1), 120)
-                    st.session_state.top_layers = s_dict.get("top_layers", [int(s_dict["top_count"])])
-                    st.session_state.bot_layers = s_dict.get("bot_layers", [int(s_dict["bot_count"])])
-                    if any(k in s_label.upper() for k in ("CENTER", "CEN", "MID")) or ("중앙" in s_label):
-                        st.session_state.tension_zone = "하부 인장 (정모멘트 +M)"
-                    else:
-                        st.session_state.tension_zone = "상부 인장 (부모멘트 -M)"
-                    if int(s_dict["st_dia"]) in STIRRUP_BAR_LIST:
-                        st.session_state.st_dia = int(s_dict["st_dia"])
-                    st.session_state.st_spacing = min(max(float(s_dict["st_spacing"]), 50.0), 1000.0)
-                    st.session_state.st_legs = min(max(int(s_dict["st_legs"]), 1), 24)
-                    st.session_state.selected_beam_label = f"{b_label} ({s_label})"
-                    st.session_state.last_synced_beam_sec = (b_label, s_label)
-                    for _sk in _BEAM_SYNC_KEYS:
-                        st.session_state[f"hj_{_sk}"] = st.session_state[_sk]
-                    _save_bj_backup()
-
-                was_clamped_to_one = (
-                    (st.session_state.get("top_bars") == 1 and int(sec_data["top_count"]) > 1)
-                    or (st.session_state.get("bot_bars") == 1 and int(sec_data["bot_count"]) > 1)
-                    or st.session_state.get("top_layers") != sec_data.get("top_layers")
-                    or st.session_state.get("bot_layers") != sec_data.get("bot_layers")
-                )
-                if auto_sync and (
-                    st.session_state.get("last_synced_beam_sec") != (selected_beam, selected_section)
-                    or was_clamped_to_one
-                ):
-                    _apply_sec_to_state(selected_beam, selected_section, sec_data)
-
-                with c_sel3:
-                    st.markdown('<div style="height:28px;"></div>', unsafe_allow_html=True)
-                    if st.button(
-                        "📥 제원표 강제 재반영",
-                        type="primary",
-                        width="stretch",
-                        help=f"'{selected_beam} [{selected_section}]' CAD 추출 제원을 아래 입력표에 다시 반영합니다.",
-                    ):
-                        _apply_sec_to_state(selected_beam, selected_section, sec_data)
-                        st.toast(f"'{selected_beam} - {selected_section}' 제원이 적용되었습니다!", icon="✅")
-                        st.rerun()
-
-                with st.expander(f"[원본 근거 화면] '{selected_beam} — {selected_section}' (클릭하여 펼치기)", expanded=False):
-                    ev_col_cad, ev_col_tbl = st.columns([1.25, 1])
-                    with ev_col_cad:
-                        cad_cell_svg = render_dxf_cell_svg(selected_beam, selected_section, sections)
-                        st.markdown(cad_cell_svg, unsafe_allow_html=True)
-                    with ev_col_tbl:
-                        st.markdown(f"**📋 `{selected_beam} [{selected_section}]` DXF 원본 객체 ↔ 파싱 결과 1:1 대조표**")
-                        ev_rows = sec_data.get("evidence_rows", [])
-                        if ev_rows:
-                            st.dataframe(pd.DataFrame(ev_rows), width="stretch", hide_index=True, height=310)
-                        st.caption(
-                            f"💡 **원본 검증 안내:** 좌측 화면은 업로드된 DXF 파일의 해당 보 셀 영역(CAD 좌표 "
-                            f"`X={sec_data.get('cell_meta', {}).get('start_x', 0):.0f}~{sec_data.get('cell_meta', {}).get('end_x', 0):.0f}`, "
-                            f"`Y={sec_data.get('cell_meta', {}).get('bottom_y', 0):.0f}~{sec_data.get('cell_meta', {}).get('top_y', 0):.0f}`)에 그려진 "
-                            f"**실제 선분(LINE/LWPOLYLINE), 치수선(DIMENSION), 문자(TEXT)를 원본 좌표 그대로 투영한 화면**입니다."
-                        )
-
-        tab_v, tab_h = st.tabs([
-            "↔️ 수직 이어치기 검토",
-            "↕️ 수평 이어치기 검토",
+        tab_detail, tab_schedule, tab_report, tab_kds = ModuleLayout.tabs([
+            "1. 부재별 검토",
+            "2. 전체 보 일괄 구조검토표",
+            "3. 검토의견서 작성",
+            "4. 참고기준 · 자재규격",
         ])
 
+        # STEP 0: 이어치기 방향 · 공통 재료·표면 조건 및 보 일람표(DXF) 업로드 (탭 바로 아래 평탄 배치)
+        with tab_detail:
+            render_section_header(
+                "이어치기 방향 · 공통 재료 강도 · 표면 상태 및 보 일람표(DXF) 도면 로드",
+                right_badge="위→아래 순차 입력 · DXF 업로드 또는 직접 입력",
+                step_label="STEP 0",
+            )
+            with st.container(border=False, key="dw_step_box_bj_0"):
+                dir_c1, dir_c2 = st.columns([2.2, 1.8], gap="small", vertical_alignment="center")
+                with dir_c1:
+                    joint_dir = st.radio(
+                        "이어치기 검토 방향 선택",
+                        options=["↔️ 수직 이어치기 검토", "↕️ 수평 이어치기 검토"],
+                        horizontal=True,
+                        key="bj_joint_dir",
+                        on_change=_save_bj_backup,
+                    )
+                with dir_c2:
+                    st.caption(
+                        "💡 선택한 방향(수직/수평)이 아래 **STEP 1~3** 및 상단 **일괄 구조검토표 · 검토의견서** 탭에 일괄 연동됩니다."
+                    )
+
+                # 1행 (균등 4열 [1, 1, 1, 1]): 재료 강도 및 순피복
+                m1, m2, m3, m4 = st.columns(4, gap="small")
+                with m1:
+                    fck = st.selectbox(
+                        "콘크리트 fck (MPa)",
+                        [21, 24, 27, 30, 35, 40, 50, 60, 70, 80],
+                        key="bj_fck",
+                        on_change=_save_bj_backup,
+                    )
+                with m2:
+                    fy = st.selectbox(
+                        "주철근 fy (MPa)",
+                        [400, 500, 600],
+                        key="bj_fy",
+                        on_change=_save_bj_backup,
+                    )
+                with m3:
+                    stirrup_fy = st.selectbox(
+                        "스터럽 fyt (MPa)",
+                        [400, 500, 600],
+                        key="bj_fyt",
+                        on_change=_save_bj_backup,
+                    )
+                with m4:
+                    cover = st.number_input(
+                        "순피복 cc (mm)",
+                        min_value=20.0,
+                        max_value=120.0,
+                        step=5.0,
+                        key="bj_cover",
+                        on_change=_save_bj_backup,
+                    )
+
+                # 2행 (균등 2+2열): 표면상태 + DXF 도면 로드 (1행 세로선과 정확히 일치)
+                d_surf_col, d_up_col = st.columns(2, gap="small")
+                with d_surf_col:
+                    surface_cond = st.selectbox(
+                        "이어치기면 표면 상태 (마찰계수 μ)",
+                        list(ROUGHNESS_FACTOR.keys()),
+                        key="bj_surface_cond",
+                        on_change=_save_bj_backup,
+                    )
+                    mu = ROUGHNESS_FACTOR[surface_cond]
+                    if st.session_state.extracted_beams:
+                        floors_found = list(dict.fromkeys(split_floor_and_beam(k)[0] for k in st.session_state.extracted_beams.keys()))
+                        floors_str = escape(", ".join(floors_found))
+                        dxf_fn_disp = escape(str(st.session_state.dxf_filename or ""))
+                        st.markdown(
+                            f'<div style="background:var(--color-success-bg); border:1px solid rgba(22, 163, 74, 0.28); border-radius:var(--radius-md); '
+                            f'padding:0.45rem 0.7rem; margin-top:0.2rem; color:var(--color-success-text); font-size:0.75rem; line-height:1.4;">'
+                            f'✅ <b>{dxf_fn_disp}</b> — 부재 <b>{len(st.session_state.extracted_beams)}개</b> · 층 <b>{floors_str}</b>'
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        st.caption("💡 도면(DXF)이 없으면 아래 STEP 1에서 보 단면·배근을 직접 입력해 검토합니다.")
+
+                with d_up_col:
+                    uploaded_file = st.file_uploader(
+                        "보 일람표 CAD(DXF) 도면 업로드 (선택)",
+                        type=["dxf"],
+                    )
+                    if uploaded_file is not None:
+                        if st.session_state.dxf_filename != uploaded_file.name or st.session_state.get("schema_ver") != 14:
+                            with st.spinner(f"🛠️ '{uploaded_file.name}' 도면 층별 보 일람표 정밀 분석 중..."):
+                                try:
+                                    beams, ent_cnt = cached_parse_dxf(uploaded_file.getvalue(), uploaded_file.name, schema_ver=14)
+                                    st.session_state.extracted_beams = beams
+                                    st.session_state.dxf_filename = uploaded_file.name
+                                    st.session_state.entity_count = ent_cnt
+                                    st.session_state.schema_ver = 14
+                                    st.session_state.last_synced_beam_sec = None
+                                    st.toast(f"✅ '{uploaded_file.name}' 분석 완료! ({len(beams)}개 층별 보 추출)", icon="🏗️")
+                                except Exception as e:
+                                    st.error(f"DXF 분석 오류: {e}")
+                    elif st.session_state.extracted_beams:
+                        if st.button("↩️ 도면 해제 (직접 입력 전환)", key="bj_clear_dxf_btn"):
+                            st.session_state.extracted_beams = {}
+                            st.session_state.dxf_filename = None
+                            st.session_state.entity_count = 0
+                            st.session_state.last_synced_beam_sec = None
+                            st.session_state.selected_beam_label = "직접 입력"
+                            st.session_state.top_layers = [int(st.session_state.get("top_bars", 6))]
+                            st.session_state.bot_layers = [int(st.session_state.get("bot_bars", 5))]
+                            st.rerun()
+
+            # DXF 보/단면 선택 영역
+            if st.session_state.extracted_beams:
+                with st.container():
+                    st.markdown(
+                        '<div class="dw-section-card" style="margin-bottom:0.6rem;">'
+                        '<div class="dw-section-header">'
+                        '<div class="dw-section-title"><span class="dw-accent-bar"></span>보 부재 선택</div>'
+                        "</div></div>",
+                        unsafe_allow_html=True,
+                    )
+                    c_sel0, c_sel1, c_sel2, c_sel3 = st.columns([1.2, 1.8, 1.5, 1.6])
+
+                    all_beam_keys = list(st.session_state.extracted_beams.keys())
+                    floor_list = ["전체 층"] + list(dict.fromkeys(split_floor_and_beam(k)[0] for k in all_beam_keys))
+
+                    with c_sel0:
+                        selected_floor = st.selectbox("▶ 층(Floor) 선택", floor_list)
+                        auto_sync = st.checkbox(
+                            "선택 시 즉시 반영",
+                            value=True,
+                            help="부재 또는 단면 위치를 바꾸면 아래 구조검토 입력값에 즉시 자동 반영합니다.",
+                        )
+
+                    filtered_beam_list = (
+                        all_beam_keys
+                        if selected_floor == "전체 층"
+                        else [k for k in all_beam_keys if split_floor_and_beam(k)[0] == selected_floor]
+                    )
+
+                    with c_sel1:
+                        selected_beam = st.selectbox("▶ 층별 보 부호 (Floor + Mark)", filtered_beam_list)
+
+                    sections = st.session_state.extracted_beams[selected_beam]
+                    section_list = list(sections.keys())
+                    with c_sel2:
+                        selected_section = st.selectbox("▶ 단면 위치 (Zone)", section_list)
+
+                    sec_data = sections[selected_section]
+
+                    def _apply_sec_to_state(b_label: str, s_label: str, s_dict: Dict[str, Any]) -> None:
+                        m_dia = BAR_LIST[min(int(s_dict["main_bar_idx"]), len(BAR_LIST) - 1)]
+                        st.session_state.bw = min(max(float(s_dict["bw"]), 150.0), 5000.0)
+                        st.session_state.beam_depth = min(max(float(s_dict["depth"]), 200.0), 5000.0)
+                        if m_dia in BAR_LIST:
+                            st.session_state.main_bar = m_dia
+                        b_dia = int(s_dict.get("bot_dia", m_dia))
+                        st.session_state.bot_bar = b_dia if b_dia in BAR_LIST else st.session_state.main_bar
+                        st.session_state.top_bars = min(max(int(s_dict["top_count"]), 1), 120)
+                        st.session_state.bot_bars = min(max(int(s_dict["bot_count"]), 1), 120)
+                        st.session_state.top_layers = s_dict.get("top_layers", [int(s_dict["top_count"])])
+                        st.session_state.bot_layers = s_dict.get("bot_layers", [int(s_dict["bot_count"])])
+                        if any(k in s_label.upper() for k in ("CENTER", "CEN", "MID")) or ("중앙" in s_label):
+                            st.session_state.tension_zone = "하부 인장 (정모멘트 +M)"
+                        else:
+                            st.session_state.tension_zone = "상부 인장 (부모멘트 -M)"
+                        if int(s_dict["st_dia"]) in STIRRUP_BAR_LIST:
+                            st.session_state.st_dia = int(s_dict["st_dia"])
+                        st.session_state.st_spacing = min(max(float(s_dict["st_spacing"]), 50.0), 1000.0)
+                        st.session_state.st_legs = min(max(int(s_dict["st_legs"]), 1), 24)
+                        st.session_state.selected_beam_label = f"{b_label} ({s_label})"
+                        st.session_state.last_synced_beam_sec = (b_label, s_label)
+                        for _sk in _BEAM_SYNC_KEYS:
+                            st.session_state[f"hj_{_sk}"] = st.session_state[_sk]
+                        _save_bj_backup()
+
+                    was_clamped_to_one = (
+                        (st.session_state.get("top_bars") == 1 and int(sec_data["top_count"]) > 1)
+                        or (st.session_state.get("bot_bars") == 1 and int(sec_data["bot_count"]) > 1)
+                        or st.session_state.get("top_layers") != sec_data.get("top_layers")
+                        or st.session_state.get("bot_layers") != sec_data.get("bot_layers")
+                    )
+                    if auto_sync and (
+                        st.session_state.get("last_synced_beam_sec") != (selected_beam, selected_section)
+                        or was_clamped_to_one
+                    ):
+                        _apply_sec_to_state(selected_beam, selected_section, sec_data)
+
+                    with c_sel3:
+                        st.markdown('<div style="height:28px;"></div>', unsafe_allow_html=True)
+                        if st.button(
+                            "📥 제원표 강제 재반영",
+                            type="primary",
+                            width="stretch",
+                            help=f"'{selected_beam} [{selected_section}]' CAD 추출 제원을 아래 입력표에 다시 반영합니다.",
+                        ):
+                            _apply_sec_to_state(selected_beam, selected_section, sec_data)
+                            st.toast(f"'{selected_beam} - {selected_section}' 제원이 적용되었습니다!", icon="✅")
+                            st.rerun()
+
+                    with st.expander(f"[원본 근거 화면] '{selected_beam} — {selected_section}' (클릭하여 펼치기)", expanded=False):
+                        ev_col_cad, ev_col_tbl = st.columns([1.25, 1])
+                        with ev_col_cad:
+                            cad_cell_svg = render_dxf_cell_svg(selected_beam, selected_section, sections)
+                            st.markdown(cad_cell_svg, unsafe_allow_html=True)
+                        with ev_col_tbl:
+                            st.markdown(f"**📋 `{selected_beam} [{selected_section}]` DXF 원본 객체 ↔ 파싱 결과 1:1 대조표**")
+                            ev_rows = sec_data.get("evidence_rows", [])
+                            if ev_rows:
+                                st.dataframe(pd.DataFrame(ev_rows), width="stretch", hide_index=True, height=310)
+                            st.caption(
+                                f"💡 **원본 검증 안내:** 좌측 화면은 업로드된 DXF 파일의 해당 보 셀 영역(CAD 좌표 "
+                                f"`X={sec_data.get('cell_meta', {}).get('start_x', 0):.0f}~{sec_data.get('cell_meta', {}).get('end_x', 0):.0f}`, "
+                                f"`Y={sec_data.get('cell_meta', {}).get('bottom_y', 0):.0f}~{sec_data.get('cell_meta', {}).get('top_y', 0):.0f}`)에 그려진 "
+                                f"**실제 선분(LINE/LWPOLYLINE), 치수선(DIMENSION), 문자(TEXT)를 원본 좌표 그대로 투영한 화면**입니다."
+                            )
+
+        is_vertical = joint_dir == "↔️ 수직 이어치기 검토"
+        res: Dict[str, Any] | None = None
+        hj_res: Dict[str, Any] | None = None
+        hj_can_render = True
+
         # =====================================================
-        # [메인 탭 1] 수직 이어치기 검토 (Vertical Joint)
+        # [분기 1] 수직 이어치기 검토 (Vertical Joint)
         # =====================================================
-        with tab_v:
-            tab_detail, tab_schedule, tab_report = st.tabs([
-                "부재별 검토",
-                "전체 보 일괄 구조검토표",
-                "검토의견서 · 관리자 모드",
-            ])
+        if is_vertical:
 
             with tab_detail:
                 col_in_v, col_vis = st.columns([1.25, 1])
@@ -1535,20 +1640,14 @@ def render() -> None:
                     render_html_preview(html_report, height=vj_est_h)
 
         # =====================================================
-        # [메인 탭 2] 수평 이어치기 검토 (Horizontal Joint)
+        # [분기 2] 수평 이어치기 검토 (Horizontal Joint)
         # =====================================================
-        with tab_h:
-            tab_h_detail, tab_h_schedule, tab_h_report = st.tabs([
-                "부재별 검토",
-                "전체 보 일괄 구조검토표",
-                "검토의견서 · 관리자 모드",
-            ])
-
+        else:
             hj_can_render = True
             is_hj_precision_selected = False
             hj_p_perm = 0.0
 
-            with tab_h_detail:
+            with tab_detail:
                 hj_col_in, hj_col_vis = st.columns([1.25, 1])
 
                 with hj_col_in:
@@ -2253,7 +2352,7 @@ def render() -> None:
                         st.info("🔒 좌측 STEP 2에서 관리자 코드를 인증하면 정밀 검토 단면도 및 결과가 표시됩니다.")
 
             # 수평 일괄 구조검토표
-            with tab_h_schedule:
+            with tab_schedule:
                 if not hj_can_render:
                     st.info("🔒 관리자 전용 정밀 검토 모드가 잠겨 있습니다. '부재별 검토' 탭에서 관리자 코드를 입력하거나 '일반 검토 모드'로 전환해 주세요.")
                 else:
@@ -2448,7 +2547,7 @@ def render() -> None:
                         )
 
             # 수평 이어치기 구조검토의견서
-            with tab_h_report:
+            with tab_report:
                 if not hj_can_render:
                     st.info("🔒 관리자 전용 정밀 검토 모드가 잠겨 있습니다. '부재별 검토' 탭에서 관리자 코드를 입력하거나 '일반 검토 모드'로 전환해 주세요.")
                 else:
@@ -2866,15 +2965,37 @@ def render() -> None:
                     with st.expander(f"👁️ 구조검토의견서(갑지 {len(hj_report_items)}개소{hj_appx_lbl}) 실시간 미리보기", expanded=True):
                         render_html_preview(hj_html_report, height=hj_est_h)
 
+        # [탭 4] 참고기준 · 자재규격
+        with tab_kds:
+            _render_bj_kds_reference_tab()
+
+        # 상단 1줄 콤팩트 헤더 렌더링 (좌측 모듈명+KDS / 우측 검토 저장·불러오기)
+        with header_slot:
+            ModuleLayout.header(
+                title="보 이어치기 구조검토",
+                kds_caption="KDS 14 20 22 · KDS 14 20 52",
+                right_actions=lambda: ModuleLayout.project_io_actions(
+                    key_prefix="bj",
+                    save_json_str=serialize_bj_project_json(st.session_state),
+                    save_filename=build_bj_project_filename(st.session_state),
+                    save_help="현재 이어치기 방향·재료·단면·배근·검토옵션·DXF 보 일람표·문서정보를 .json 파일로 저장합니다.",
+                    parse_fn=parse_bj_project_json,
+                    preview_fn=format_bj_project_preview,
+                    pending_session_key="_bj_pending_project_payload",
+                ),
+                key="beam_joint",
+            )
+
         # 미니 도우미용 현재 NG 진단 동기화
         bj_ng_list: List[str] = []
-        if not res["sf_max_ok"]:
-            bj_ng_list.append("수직이어치기 전단마찰 상한강도 초과")
-        elif not res["sf_ok"]:
-            bj_ng_list.append(f"수직이어치기 전단마찰 보강 필요 (+{res['add_ea']}EA)")
-        if not res["spacing_ok"]:
-            bj_ng_list.append("주근 최소 순간격 미달 (분산 배근)")
-        if hj_can_render:
+        if is_vertical and res is not None:
+            if not res["sf_max_ok"]:
+                bj_ng_list.append("수직이어치기 전단마찰 상한강도 초과")
+            elif not res["sf_ok"]:
+                bj_ng_list.append(f"수직이어치기 전단마찰 보강 필요 (+{res['add_ea']}EA)")
+            if not res["spacing_ok"]:
+                bj_ng_list.append("주근 최소 순간격 미달 (분산 배근)")
+        elif (not is_vertical) and hj_can_render and hj_res is not None:
             if not hj_res["hj_max_ok"]:
                 bj_ng_list.append("수평이어치기 콘크리트 압괴 상한 초과")
             elif hj_res.get("joint_in_cover_warn"):

@@ -155,8 +155,8 @@ def _load_tower_crane_pile():
 ACTIVE_MODULES: List[PlatformModule] = [
     PlatformModule(
         id="equip_load",
-        name="장비 운행 구조검토",
-        short_name="장비하중 검토",
+        name="슬래브 장비 운행 구조검토",
+        short_name="슬래브 장비 운행 구조검토",
         category="시공·가설 검토",
         icon="🚜",
         version="v2.1",
@@ -167,10 +167,10 @@ ACTIVE_MODULES: List[PlatformModule] = [
     ),
     PlatformModule(
         id="beam_joint",
-        name="RC 보 이어치기 보강 검토",
-        short_name="보 이어치기 검토",
+        name="보 이어치기 구조검토",
+        short_name="보 이어치기 구조검토",
         category="골조·타설 검토",
-        icon="🏗️",
+        icon="🧱",
         version="v1.5",
         summary="수직·수평 이어치기 전단마찰 보강근 및 정착길이 산정",
         kds_refs=["KDS 14 20 22", "KDS 14 20 52", "DXF 자동인식"],
@@ -179,8 +179,8 @@ ACTIVE_MODULES: List[PlatformModule] = [
     ),
     PlatformModule(
         id="tower_crane_pile",
-        name="타워크레인 기초 검토",
-        short_name="타워크레인 기초",
+        name="타워크레인 기초 구조검토",
+        short_name="타워크레인 기초 구조검토",
         category="가설·기초 검토",
         icon="🏗️",
         version="v1.0",

@@ -232,22 +232,33 @@ PLATFORM_CSS = """
         margin: 0.55rem 0 0.3rem 0.35rem;
     }
 
-    /* 좌측 사이드바 메뉴 버튼 — Deep Teal / Soft Teal 활성 상태 */
+    /* 좌측 사이드바 메뉴 버튼 — Deep Teal / Soft Teal 활성 상태 (완전 좌측 정렬) */
     [data-testid="stSidebar"] [data-testid="stButton"] > button {
         width: 100% !important;
-        padding-left: 0.65rem !important;
-        padding-right: 0.65rem !important;
+        padding-left: 0.6rem !important;
+        padding-right: 0.55rem !important;
         justify-content: flex-start !important;
         text-align: left !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stButton"] > button > div,
+    [data-testid="stSidebar"] [data-testid="stButton"] > button [data-testid="stMarkdownContainer"] {
+        width: 100% !important;
+        display: flex !important;
+        justify-content: flex-start !important;
+        text-align: left !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stButton"] > button p {
+        text-align: left !important;
+        width: 100% !important;
     }
     [data-testid="stSidebar"] button[kind="secondary"] {
         background-color: transparent !important;
         border: 1px solid transparent !important;
         color: var(--color-text-body) !important;
         font-weight: var(--fw-semibold) !important;
-        font-size: 0.85rem !important;
+        font-size: 0.81rem !important;
         border-radius: var(--radius-md) !important;
-        padding: 0.5rem 0.65rem !important;
+        padding: 0.48rem 0.55rem !important;
         box-shadow: none !important;
         transition: background var(--duration-fast) var(--ease-standard),
             color var(--duration-fast) var(--ease-standard),
@@ -255,7 +266,7 @@ PLATFORM_CSS = """
     }
     [data-testid="stSidebar"] button[kind="secondary"] p {
         color: var(--color-text-body) !important;
-        font-size: 0.84rem !important;
+        font-size: 0.80rem !important;
         font-weight: var(--fw-semibold) !important;
         white-space: nowrap !important;
     }
@@ -272,14 +283,14 @@ PLATFORM_CSS = """
         border: 1px solid rgba(10, 79, 77, 0.28) !important;
         color: var(--color-brand-primary) !important;
         font-weight: var(--fw-extrabold) !important;
-        font-size: 0.85rem !important;
+        font-size: 0.81rem !important;
         border-radius: var(--radius-md) !important;
-        padding: 0.52rem 0.65rem !important;
+        padding: 0.50rem 0.55rem !important;
         box-shadow: var(--shadow-xs) !important;
     }
     [data-testid="stSidebar"] button[kind="primary"] p {
         color: var(--color-brand-primary) !important;
-        font-size: 0.84rem !important;
+        font-size: 0.80rem !important;
         font-weight: var(--fw-extrabold) !important;
         white-space: nowrap !important;
     }
@@ -288,14 +299,20 @@ PLATFORM_CSS = """
         border-color: var(--color-brand-primary) !important;
     }
     /* 화면 잠금 버튼은 유틸리티 스타일로 구분 */
-    [data-testid="stSidebar"] [class*="st-key-platform_logout_btn"] button {
+    [data-testid="stSidebar"] [class*="st-key-platform_logout_btn"] button,
+    [data-testid="stSidebar"] [class*="st-key-platform_logout_btn"] button > div,
+    [data-testid="stSidebar"] [class*="st-key-platform_logout_btn"] button [data-testid="stMarkdownContainer"] {
         justify-content: center !important;
+        text-align: center !important;
+    }
+    [data-testid="stSidebar"] [class*="st-key-platform_logout_btn"] button {
         background-color: var(--color-bg-subtle) !important;
         border: 1px solid var(--color-border-default) !important;
         color: var(--color-text-secondary) !important;
     }
     [data-testid="stSidebar"] [class*="st-key-platform_logout_btn"] button p {
         color: var(--color-text-secondary) !important;
+        text-align: center !important;
     }
     [data-testid="stSidebar"] [class*="st-key-platform_logout_btn"] button:hover {
         background-color: var(--color-danger-soft) !important;
@@ -616,7 +633,7 @@ PLATFORM_CSS = """
         white-space: nowrap;
     }
 
-    /* 미니멀 1줄 슬림 헤더 */
+    /* 미니멀 1줄 슬림 헤더 (공통 ModuleHeader) */
     .dw-slim-header {
         display: flex;
         flex-wrap: wrap;
@@ -627,28 +644,92 @@ PLATFORM_CSS = """
         margin-bottom: 0.7rem;
         border-bottom: 1.5px solid var(--color-brand-primary);
     }
+    .dw-slim-title-wrap {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.5rem;
+        min-width: 0;
+    }
     .dw-slim-title {
-        font-size: 1.3rem;
+        font-size: 1.54rem;
         font-weight: var(--fw-extrabold);
         color: var(--color-text-primary);
         letter-spacing: -0.03em;
-        line-height: 1.2;
+        line-height: 1.18;
+        white-space: nowrap;
     }
     .dw-slim-sub {
-        font-size: 0.78rem;
+        font-size: 0.80rem;
         font-weight: var(--fw-semibold);
         color: var(--color-text-muted);
-        margin-left: 0.55rem;
+        white-space: nowrap;
     }
     .dw-slim-summary {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 0.5rem;
+        justify-content: flex-end;
+        gap: 0.48rem;
         font-size: 0.80rem;
         font-weight: var(--fw-bold);
         color: var(--color-text-secondary);
         font-variant-numeric: tabular-nums;
+    }
+    .dw-slim-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 9px;
+        border-radius: var(--radius-pill);
+        font-size: 0.74rem;
+        font-weight: var(--fw-extrabold);
+        line-height: 1.35;
+        white-space: nowrap;
+        background: var(--color-bg-subtle);
+        color: var(--color-text-secondary);
+        border: 1px solid var(--color-border-default);
+    }
+    .dw-slim-chip.teal {
+        background: var(--color-brand-primary-soft);
+        color: var(--color-brand-primary);
+        border-color: rgba(10, 79, 77, 0.25);
+    }
+    .dw-slim-chip.blue {
+        background: #EFF6FF;
+        color: #1D4ED8;
+        border-color: #93C5FD;
+    }
+    .dw-slim-chip.amber {
+        background: #FEF3C7;
+        color: #92400E;
+        border-color: #F59E0B;
+    }
+    /* 액션 버튼(저장/불러오기 등)이 포함된 1줄 공통 헤더 래퍼 */
+    [class*="st-key-dw_module_header"] {
+        padding-bottom: 0.48rem !important;
+        margin-bottom: 0.65rem !important;
+        border-bottom: 1.5px solid var(--color-brand-primary) !important;
+    }
+    [class*="st-key-dw_module_header"] [data-testid="stHorizontalBlock"] {
+        align-items: center !important;
+    }
+    [class*="st-key-dw_module_header"] [data-testid="stElementContainer"] {
+        margin-bottom: 0 !important;
+    }
+    [class*="st-key-dw_module_header"] button {
+        min-height: 1.78rem !important;
+        height: 1.82rem !important;
+        padding: 0.12rem 0.5rem !important;
+        font-size: 0.74rem !important;
+        line-height: 1.2 !important;
+        font-weight: var(--fw-bold) !important;
+        border-radius: var(--radius-md) !important;
+        white-space: nowrap !important;
+    }
+    [class*="st-key-dw_module_header"] button p {
+        font-size: 0.74rem !important;
+        line-height: 1.2 !important;
     }
     .dw-sum-sep {
         color: var(--color-border-strong);
@@ -657,6 +738,24 @@ PLATFORM_CSS = """
     .dw-sum-ok { color: var(--color-success-text); font-weight: var(--fw-extrabold); }
     .dw-sum-warn { color: var(--color-warning-text); font-weight: var(--fw-extrabold); }
     .dw-sum-ng { color: var(--color-danger); font-weight: var(--fw-extrabold); }
+
+    /* 공통 최하단(Footer) 엔지니어링 면책 고지 */
+    .dw-footer-disclaimer {
+        margin-top: 1.35rem;
+        padding: 0.58rem 0.95rem;
+        background: var(--color-bg-subtle);
+        border: 1px solid var(--color-border-default);
+        border-left: 3px solid var(--color-warning);
+        border-radius: var(--radius-md);
+        color: var(--color-text-secondary);
+        font-size: 0.76rem;
+        font-weight: var(--fw-medium);
+        line-height: 1.48;
+    }
+    .dw-footer-disclaimer b {
+        color: var(--color-warning-text);
+        font-weight: var(--fw-bold);
+    }
 
     /* 섹션 헤더 — 미니멀 구분선 */
     .dw-section-card {
